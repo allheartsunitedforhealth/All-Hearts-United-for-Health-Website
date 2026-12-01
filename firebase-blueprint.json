@@ -1,0 +1,1215 @@
+{
+  "entities": {
+    "SiteStats": {
+      "title": "SiteStats",
+      "description": "Public aggregate community counters for All Hearts United.",
+      "type": "object",
+      "properties": {
+        "memberCount": {
+          "type": "number",
+          "description": "Total registered community members."
+        },
+        "totalHoursLogged": {
+          "type": "number",
+          "description": "Total cardiovascular community and research volunteer hours."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last counter update."
+        }
+      },
+      "required": ["memberCount", "totalHoursLogged", "updatedAt"]
+    },
+    "MemberProfile": {
+      "title": "MemberProfile",
+      "description": "Registered member profile, location, and volunteer hour summary.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "track": {
+          "type": "string",
+          "enum": [
+            "Community Outreach",
+            "Cardio Research",
+            "CPR & Education",
+            "General Member"
+          ]
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "totalHours": {
+          "type": "number"
+        },
+        "goalHours": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "track",
+        "totalHours",
+        "goalHours",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HourLog": {
+      "title": "HourLog",
+      "description": "Individual volunteer or research service hour log entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "submitterEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "opportunityTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Digital Graphic Design",
+            "Social Media Post / Short Video",
+            "Short Research Article",
+            "Long Research Essay",
+            "Personal Story Essay",
+            "Cardiovascular Disease Impact Statement",
+            "Physical Get-Well Card Creation",
+            "Digital Get-Well Card Creation",
+            "Social Event Attendance",
+            "Cardiac Crusades AED Mapping"
+          ]
+        },
+        "hours": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "supervisor": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "projectUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "submissionText": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "instagramOptIn": {
+          "type": "boolean"
+        },
+        "publicationConsent": {
+          "type": "string",
+          "enum": ["", "anonymous", "first_name", "full_name", "internal_only"]
+        },
+        "copyrightTermsAccepted": {
+          "type": "boolean",
+          "description": "Explicit author acceptance of nonprofit research publishing & copyright license terms."
+        },
+        "aiVerdict": {
+          "type": "string",
+          "enum": ["approved", "denied", "manual_pending"]
+        },
+        "aiFeedback": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "violatedRules": {
+          "type": "array",
+          "description": "Specific rules violated (if denied)."
+        },
+        "attachedFileNames": {
+          "type": "array",
+          "description": "Uploaded supporting photo/file names attached for review."
+        },
+        "attachmentCount": {
+          "type": "number",
+          "description": "Total number of photos and files attached to this submission."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "denied"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "memberName",
+        "opportunityTitle",
+        "category",
+        "hours",
+        "date",
+        "supervisor",
+        "notes",
+        "status",
+        "createdAt"
+      ]
+    },
+    "CourseItem": {
+      "title": "CourseItem",
+      "description": "Editable cardiovascular education course or coming-soon placeholder.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 500
+        },
+        "level": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "externalUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["coming_soon", "published"]
+        },
+        "order": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "level",
+        "duration",
+        "externalUrl",
+        "status",
+        "order",
+        "updatedAt"
+      ]
+    },
+    "VolunteerTrack": {
+      "title": "VolunteerTrack",
+      "description": "Volunteer slide detailing tutorials, templates, rules, and restrictions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Volunteer", "Research"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 500
+        },
+        "commitment": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "tutorials": {
+          "type": "array",
+          "description": "Step-by-step tutorials (max 15 items)."
+        },
+        "templates": {
+          "type": "array",
+          "description": "Downloadable or copyable templates (max 15 items)."
+        },
+        "rules": {
+          "type": "array",
+          "description": "Program rules (max 15 items)."
+        },
+        "restrictions": {
+          "type": "array",
+          "description": "Safety and eligibility restrictions (max 15 items)."
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "summary",
+        "commitment",
+        "tutorials",
+        "templates",
+        "rules",
+        "restrictions",
+        "isActive",
+        "order",
+        "updatedAt"
+      ]
+    },
+    "FunFact": {
+      "title": "FunFact",
+      "description": "Daily cardiovascular fun fact with research citation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fact": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500
+        },
+        "sourceCitation": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 240
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "activeDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "isFeatured": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "fact",
+        "sourceCitation",
+        "category",
+        "activeDate",
+        "isFeatured",
+        "createdAt"
+      ]
+    },
+    "VolunteerSignup": {
+      "title": "VolunteerSignup",
+      "description": "Volunteer and free member sign-up intake with City, State, Country location tracking.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "location": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "signupType": {
+          "type": "string",
+          "enum": ["Volunteer", "Research", "Volunteer & Research"]
+        },
+        "trackId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "trackTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "selectedActivities": {
+          "type": "array",
+          "description": "Multiple selected volunteer & research activities (max 10)."
+        },
+        "noPreference": {
+          "type": "boolean"
+        },
+        "biweeklyEmailOptIn": {
+          "type": "boolean"
+        },
+        "eventReminderOptIn": {
+          "type": "boolean"
+        },
+        "availability": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "experienceNotes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "agreedToRules": {
+          "type": "boolean"
+        },
+        "emailRoutedTo": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notificationStatus": {
+          "type": "string",
+          "enum": ["queued", "dispatched", "reviewed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "fullName",
+        "email",
+        "location",
+        "state",
+        "country",
+        "signupType",
+        "trackId",
+        "trackTitle",
+        "availability",
+        "experienceNotes",
+        "agreedToRules",
+        "emailRoutedTo",
+        "notificationStatus",
+        "createdAt"
+      ]
+    },
+    "ChapterApplication": {
+      "title": "ChapterApplication",
+      "description": "Private chapter proposal intake including applicant and sponsor contact info.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "applicantEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "chapterName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "location": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "hasSponsor": {
+          "type": "boolean"
+        },
+        "sponsorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "sponsorAffiliation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "sponsorEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "ideasAndOfferings": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 800
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "declined"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "applicantName",
+        "applicantEmail",
+        "chapterName",
+        "location",
+        "city",
+        "state",
+        "country",
+        "hasSponsor",
+        "sponsorName",
+        "sponsorAffiliation",
+        "sponsorEmail",
+        "ideasAndOfferings",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ChapterDirectoryEntry": {
+      "title": "ChapterDirectoryEntry",
+      "description": "Public non-PII chapter proposal & pending approval directory card.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapterName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "founderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "location": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "sponsorSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "ideasAndOfferings": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 800
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "declined"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "chapterName",
+        "location",
+        "city",
+        "state",
+        "country",
+        "sponsorSummary",
+        "ideasAndOfferings",
+        "status",
+        "createdAt"
+      ]
+    },
+    "GeographicReach": {
+      "title": "GeographicReach",
+      "description": "Non-PII state and country reach record for tracking global outreach.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["member", "volunteer", "chapter"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "state", "country", "sourceType", "createdAt"]
+    },
+    "PartnershipRequest": {
+      "title": "PartnershipRequest",
+      "description": "Partnership inquiry routed to the Partnerships inbox.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contactName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "organizationName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "whoTheyAre": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 600
+        },
+        "whatTheyWantToDo": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 600
+        },
+        "howToPartner": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 600
+        },
+        "emailFolder": {
+          "type": "string",
+          "enum": ["Partnerships"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "contacted", "active"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "contactName",
+        "organizationName",
+        "email",
+        "whoTheyAre",
+        "whatTheyWantToDo",
+        "howToPartner",
+        "emailFolder",
+        "status",
+        "createdAt"
+      ]
+    },
+    "CommunitySuggestion": {
+      "title": "CommunitySuggestion",
+      "description": "User-submitted fun facts with research backing, event ideas, or volunteer catalog ideas.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "authorEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Research-Backed Fun Fact",
+            "Community Event Idea",
+            "Volunteer Catalog Addition"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "details": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 800
+        },
+        "researchCitation": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "approved", "archived"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "authorName",
+        "authorEmail",
+        "category",
+        "title",
+        "details",
+        "researchCitation",
+        "status",
+        "createdAt"
+      ]
+    },
+    "EmailNotification": {
+      "title": "EmailNotification",
+      "description": "Automated email dispatch record for Partnerships, Sign-ups, Chapters, Reports, and Suggestions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "Partnerships",
+            "Volunteer & Research Sign-ups",
+            "Biweekly Opportunities",
+            "Event Reminders (Mon/Thu)",
+            "Community Suggestions",
+            "Chapter Applications",
+            "Monthly Member Reports",
+            "Project Review Feedback",
+            "Certificates",
+            "Test Emails",
+            "System Test Runs"
+          ]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "recipientEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "senderEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["queued", "emailed", "sent_via_webhook", "logged"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "channel",
+        "subject",
+        "recipientEmail",
+        "senderName",
+        "senderEmail",
+        "summary",
+        "deliveryStatus",
+        "createdAt"
+      ]
+    },
+    "IntegrationSettings": {
+      "title": "IntegrationSettings",
+      "description": "Admin settings for email notification routing.",
+      "type": "object",
+      "properties": {
+        "appsScriptWebhookUrl": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "googleSheetUrl": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "partnershipsLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "signupsLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "appsScriptWebhookUrl",
+        "googleSheetUrl",
+        "partnershipsLabel",
+        "signupsLabel",
+        "updatedAt"
+      ]
+    },
+    "UpcomingEvent": {
+      "title": "UpcomingEvent",
+      "description": "Editable upcoming or past community event with optional flyer and countdown date.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "eventDateTime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["coming_soon", "scheduled"]
+        },
+        "flyerUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "flyerLink": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "rsvpUrl": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "location",
+        "eventDateTime",
+        "status",
+        "flyerUrl",
+        "flyerLink",
+        "rsvpUrl",
+        "updatedAt"
+      ]
+    },
+    "SiteMedia": {
+      "title": "SiteMedia",
+      "description": "Editable website photograph slot managed by the founder.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "altText": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "label", "imageUrl", "altText", "updatedAt"]
+    },
+    "PreRegisteredMemberRecord": {
+      "title": "PreRegisteredMemberRecord",
+      "description": "Private founder-managed pre-registered member directory record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "altEmails": {
+          "type": "array",
+          "description": "Alternate email addresses for the same member (max 5)."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "roleOrTrack": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "fullName",
+        "email",
+        "location",
+        "state",
+        "country",
+        "roleOrTrack",
+        "createdAt"
+      ]
+    },
+    "PublishedWork": {
+      "title": "PublishedWork",
+      "description": "Non-PII research article, essay, or statement published publicly with explicit author permission and signed copyright terms.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceHourLogId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Short Research Article",
+            "Long Research Essay",
+            "Personal Story Essay",
+            "Cardiovascular Disease Impact Statement"
+          ]
+        },
+        "authorDisplay": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "projectUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "publicationConsent": {
+          "type": "string",
+          "enum": ["anonymous", "first_name", "full_name"]
+        },
+        "copyrightTermsAccepted": {
+          "type": "boolean"
+        },
+        "publishedAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sourceHourLogId",
+        "title",
+        "category",
+        "authorDisplay",
+        "content",
+        "projectUrl",
+        "publicationConsent",
+        "copyrightTermsAccepted",
+        "publishedAtIso",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/site_stats/{statId}": {
+      "schema": { "$ref": "#/entities/SiteStats" },
+      "description": "Public aggregate member and hour statistics (document ID: overview)."
+    },
+    "/members/{uid}": {
+      "schema": { "$ref": "#/entities/MemberProfile" },
+      "description": "Private member account profile and Helper Helper-style hour summary."
+    },
+    "/hour_logs/{logId}": {
+      "schema": { "$ref": "#/entities/HourLog" },
+      "description": "Individual volunteer hour log entries belonging to a member."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/CourseItem" },
+      "description": "Cardiovascular education courses (editable by organizer)."
+    },
+    "/volunteer_tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/VolunteerTrack" },
+      "description": "Volunteer and research catalog items with tutorials, templates, rules, and restrictions."
+    },
+    "/fun_facts/{factId}": {
+      "schema": { "$ref": "#/entities/FunFact" },
+      "description": "Daily cardiovascular fun facts with research backing."
+    },
+    "/volunteer_signups/{signupId}": {
+      "schema": { "$ref": "#/entities/VolunteerSignup" },
+      "description": "Submitted volunteer and free member sign-up records with location."
+    },
+    "/chapter_applications/{chapterId}": {
+      "schema": { "$ref": "#/entities/ChapterApplication" },
+      "description": "Private chapter applications containing applicant and sponsor contact emails."
+    },
+    "/chapter_directory/{chapterId}": {
+      "schema": { "$ref": "#/entities/ChapterDirectoryEntry" },
+      "description": "Public non-PII chapter pending-approval and active chapter cards."
+    },
+    "/geographic_reach/{reachId}": {
+      "schema": { "$ref": "#/entities/GeographicReach" },
+      "description": "Public non-PII state and country reach tracking entries."
+    },
+    "/partnership_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PartnershipRequest" },
+      "description": "Submitted partnership requests routed to Partnerships email label."
+    },
+    "/suggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/CommunitySuggestion" },
+      "description": "Community-submitted fun facts, events, and volunteer catalog ideas."
+    },
+    "/email_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/EmailNotification" },
+      "description": "Automated email notification queue and audit log."
+    },
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/IntegrationSettings" },
+      "description": "Organizer settings."
+    },
+    "/upcoming_events/{eventId}": {
+      "schema": { "$ref": "#/entities/UpcomingEvent" },
+      "description": "Public upcoming and past events archive with flyers and countdowns (editable by founder)."
+    },
+    "/site_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/SiteMedia" },
+      "description": "Public editable website photo slots (managed by founder)."
+    },
+    "/pre_registered_members/{memberId}": {
+      "schema": { "$ref": "#/entities/PreRegisteredMemberRecord" },
+      "description": "Private founder-managed existing member directory rows."
+    },
+    "/published_works/{workId}": {
+      "schema": { "$ref": "#/entities/PublishedWork" },
+      "description": "Publicly readable Published Works slide deck containing research & writings with explicit author copyright permission."
+    }
+  }
+}

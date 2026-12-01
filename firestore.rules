@@ -1,0 +1,651 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email in [
+          'allheartsunited.official@gmail.com',
+          'allheartsunited_official@gmail.com',
+          'pari.desaii18@gmail.com'
+        ] ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 300));
+    }
+
+    // Entity validation blueprints
+    function isValidSiteStats(data) {
+      return data.keys().hasAll(['memberCount', 'totalHoursLogged', 'updatedAt'])
+        && data.keys().hasOnly(['memberCount', 'totalHoursLogged', 'updatedAt'])
+        && data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 10000000
+        && data.totalHoursLogged is number && data.totalHoursLogged >= 0 && data.totalHoursLogged <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'track', 'totalHours', 'goalHours', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'track', 'location', 'state', 'country', 'totalHours', 'goalHours', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.track in ['Community Outreach', 'Cardio Research', 'CPR & Education', 'General Member']
+        && (!('location' in data) || (data.location is string && data.location.size() <= 140))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 60))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 60))
+        && data.totalHours is number && data.totalHours >= 0 && data.totalHours <= 10000
+        && data.goalHours is number && data.goalHours >= 1 && data.goalHours <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHourLog(data) {
+      return data.keys().hasAll(['id', 'uid', 'memberName', 'opportunityTitle', 'category', 'hours', 'date', 'supervisor', 'notes', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'memberName', 'submitterEmail', 'opportunityTitle', 'category', 'hours', 'date', 'supervisor', 'notes', 'projectUrl', 'submissionText', 'instagramOptIn', 'publicationConsent', 'copyrightTermsAccepted', 'aiVerdict', 'aiFeedback', 'violatedRules', 'attachedFileNames', 'attachmentCount', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
+        && (!('submitterEmail' in data) || (data.submitterEmail is string && data.submitterEmail.size() <= 120))
+        && data.opportunityTitle is string && data.opportunityTitle.size() >= 2 && data.opportunityTitle.size() <= 120
+        && data.category in [
+          'Digital Graphic Design',
+          'Social Media Post / Short Video',
+          'Short Research Article',
+          'Long Research Essay',
+          'Personal Story Essay',
+          'Cardiovascular Disease Impact Statement',
+          'Physical Get-Well Card Creation',
+          'Digital Get-Well Card Creation',
+          'Social Event Attendance',
+          'Cardiac Crusades AED Mapping'
+        ]
+        && data.hours is number && data.hours > 0 && data.hours <= 24
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.supervisor is string && data.supervisor.size() <= 80
+        && data.notes is string && data.notes.size() <= 400
+        && (!('projectUrl' in data) || (data.projectUrl is string && data.projectUrl.size() <= 300))
+        && (!('submissionText' in data) || (data.submissionText is string && data.submissionText.size() <= 8000))
+        && (!('instagramOptIn' in data) || data.instagramOptIn is bool)
+        && (!('publicationConsent' in data) || data.publicationConsent in ['', 'anonymous', 'first_name', 'full_name', 'internal_only'])
+        && (!('copyrightTermsAccepted' in data) || data.copyrightTermsAccepted is bool)
+        && (!(('publicationConsent' in data) && data.publicationConsent in ['anonymous', 'first_name', 'full_name']) || (('copyrightTermsAccepted' in data) && data.copyrightTermsAccepted == true))
+        && (!('aiVerdict' in data) || data.aiVerdict in ['approved', 'denied', 'manual_pending'])
+        && (!('aiFeedback' in data) || (data.aiFeedback is string && data.aiFeedback.size() <= 1500))
+        && (!('violatedRules' in data) || isValidStringList(data.violatedRules, 15))
+        && (!('attachedFileNames' in data) || isValidStringList(data.attachedFileNames, 20))
+        && (!('attachmentCount' in data) || (data.attachmentCount is int && data.attachmentCount >= 0 && data.attachmentCount <= 50))
+        && data.status in ['pending', 'verified', 'denied']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCourse(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'level', 'duration', 'externalUrl', 'status', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'level', 'duration', 'externalUrl', 'status', 'order', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 500
+        && data.level is string && data.level.size() <= 40
+        && data.duration is string && data.duration.size() <= 40
+        && data.externalUrl is string && data.externalUrl.size() <= 300
+        && data.status in ['coming_soon', 'published']
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVolunteerTrack(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'summary', 'commitment', 'tutorials', 'templates', 'rules', 'restrictions', 'isActive', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'summary', 'commitment', 'tutorials', 'templates', 'rules', 'restrictions', 'isActive', 'order', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.category in ['Volunteer', 'Research']
+        && data.summary is string && data.summary.size() >= 4 && data.summary.size() <= 500
+        && data.commitment is string && data.commitment.size() <= 80
+        && isValidStringList(data.tutorials, 15)
+        && isValidStringList(data.templates, 15)
+        && isValidStringList(data.rules, 15)
+        && isValidStringList(data.restrictions, 15)
+        && data.isActive is bool
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFunFact(data) {
+      return data.keys().hasAll(['id', 'fact', 'sourceCitation', 'category', 'activeDate', 'isFeatured', 'createdAt'])
+        && data.keys().hasOnly(['id', 'fact', 'sourceCitation', 'category', 'activeDate', 'isFeatured', 'createdAt'])
+        && isValidId(data.id)
+        && data.fact is string && data.fact.size() >= 10 && data.fact.size() <= 500
+        && data.sourceCitation is string && data.sourceCitation.size() >= 3 && data.sourceCitation.size() <= 240
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && data.activeDate is string && data.activeDate.size() <= 20
+        && data.isFeatured is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVolunteerSignup(data) {
+      return data.keys().hasAll(['id', 'uid', 'fullName', 'email', 'location', 'state', 'country', 'signupType', 'trackId', 'trackTitle', 'availability', 'experienceNotes', 'agreedToRules', 'emailRoutedTo', 'notificationStatus', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'fullName', 'email', 'location', 'state', 'country', 'signupType', 'trackId', 'trackTitle', 'selectedActivities', 'noPreference', 'biweeklyEmailOptIn', 'eventReminderOptIn', 'availability', 'experienceNotes', 'agreedToRules', 'emailRoutedTo', 'notificationStatus', 'createdAt'])
+        && isValidId(data.id)
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.location is string && data.location.size() >= 3 && data.location.size() <= 140
+        && data.state is string && data.state.size() <= 60
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 60
+        && data.signupType in ['Volunteer', 'Research', 'Volunteer & Research']
+        && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 200
+        && data.trackTitle is string && data.trackTitle.size() >= 2 && data.trackTitle.size() <= 400
+        && (!('selectedActivities' in data) || (
+          isValidStringList(data.selectedActivities, 10) &&
+          data.selectedActivities.hasOnly([
+            'Digital Graphic Design',
+            'Social Media Post / Short Video',
+            'Short Research Article',
+            'Long Research Essay',
+            'Personal Story Essay',
+            'Cardiovascular Disease Impact Statement',
+            'Physical Get-Well Card Creation',
+            'Digital Get-Well Card Creation',
+            'Social Event Attendance',
+            'Cardiac Crusades AED Mapping'
+          ])
+        ))
+        && (!('noPreference' in data) || data.noPreference is bool)
+        && (!('biweeklyEmailOptIn' in data) || data.biweeklyEmailOptIn is bool)
+        && (!('eventReminderOptIn' in data) || data.eventReminderOptIn is bool)
+        && data.availability is string && data.availability.size() <= 160
+        && data.experienceNotes is string && data.experienceNotes.size() <= 600
+        && data.agreedToRules == true
+        && data.emailRoutedTo is string && data.emailRoutedTo.size() <= 120
+        && data.notificationStatus in ['queued', 'dispatched', 'reviewed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChapterApplication(data) {
+      return data.keys().hasAll(['id', 'applicantName', 'applicantEmail', 'chapterName', 'location', 'city', 'state', 'country', 'hasSponsor', 'sponsorName', 'sponsorAffiliation', 'sponsorEmail', 'ideasAndOfferings', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'applicantName', 'applicantEmail', 'chapterName', 'location', 'city', 'state', 'country', 'hasSponsor', 'sponsorName', 'sponsorAffiliation', 'sponsorEmail', 'ideasAndOfferings', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 100
+        && data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 120
+        && data.chapterName is string && data.chapterName.size() >= 3 && data.chapterName.size() <= 120
+        && data.location is string && data.location.size() >= 3 && data.location.size() <= 140
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 60
+        && data.state is string && data.state.size() >= 1 && data.state.size() <= 60
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 60
+        && data.hasSponsor == true
+        && data.sponsorName is string && data.sponsorName.size() >= 2 && data.sponsorName.size() <= 100
+        && data.sponsorAffiliation is string && data.sponsorAffiliation.size() >= 2 && data.sponsorAffiliation.size() <= 120
+        && data.sponsorEmail is string && data.sponsorEmail.size() >= 3 && data.sponsorEmail.size() <= 120
+        && data.ideasAndOfferings is string && data.ideasAndOfferings.size() >= 10 && data.ideasAndOfferings.size() <= 800
+        && data.status in ['pending', 'approved', 'declined']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChapterDirectory(data) {
+      return data.keys().hasAll(['id', 'chapterName', 'location', 'city', 'state', 'country', 'sponsorSummary', 'ideasAndOfferings', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'chapterName', 'founderName', 'location', 'city', 'state', 'country', 'sponsorSummary', 'ideasAndOfferings', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.chapterName is string && data.chapterName.size() >= 3 && data.chapterName.size() <= 120
+        && (!('founderName' in data) || (data.founderName is string && data.founderName.size() >= 2 && data.founderName.size() <= 100))
+        && data.location is string && data.location.size() >= 3 && data.location.size() <= 140
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 60
+        && data.state is string && data.state.size() >= 1 && data.state.size() <= 60
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 60
+        && data.sponsorSummary is string && data.sponsorSummary.size() >= 2 && data.sponsorSummary.size() <= 140
+        && data.ideasAndOfferings is string && data.ideasAndOfferings.size() >= 10 && data.ideasAndOfferings.size() <= 800
+        && data.status in ['pending', 'approved', 'declined']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGeographicReach(data) {
+      return data.keys().hasAll(['id', 'state', 'country', 'sourceType', 'createdAt'])
+        && data.keys().hasOnly(['id', 'state', 'country', 'sourceType', 'createdAt'])
+        && isValidId(data.id)
+        && data.state is string && data.state.size() <= 60
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 60
+        && data.sourceType in ['member', 'volunteer', 'chapter']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPartnership(data) {
+      return data.keys().hasAll(['id', 'contactName', 'organizationName', 'email', 'whoTheyAre', 'whatTheyWantToDo', 'howToPartner', 'emailFolder', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'contactName', 'organizationName', 'email', 'whoTheyAre', 'whatTheyWantToDo', 'howToPartner', 'emailFolder', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 100
+        && data.organizationName is string && data.organizationName.size() >= 2 && data.organizationName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.whoTheyAre is string && data.whoTheyAre.size() >= 4 && data.whoTheyAre.size() <= 600
+        && data.whatTheyWantToDo is string && data.whatTheyWantToDo.size() >= 4 && data.whatTheyWantToDo.size() <= 600
+        && data.howToPartner is string && data.howToPartner.size() >= 4 && data.howToPartner.size() <= 600
+        && data.emailFolder == 'Partnerships'
+        && data.status in ['new', 'contacted', 'active']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSuggestion(data) {
+      return data.keys().hasAll(['id', 'uid', 'authorName', 'authorEmail', 'category', 'title', 'details', 'researchCitation', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'authorName', 'authorEmail', 'category', 'title', 'details', 'researchCitation', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 100
+        && data.authorEmail is string && data.authorEmail.size() <= 120
+        && data.category in ['Research-Backed Fun Fact', 'Community Event Idea', 'Volunteer Catalog Addition']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.details is string && data.details.size() >= 6 && data.details.size() <= 800
+        && data.researchCitation is string && data.researchCitation.size() <= 300
+        && data.status in ['submitted', 'approved', 'archived']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEmailNotification(data) {
+      return data.keys().hasAll(['id', 'channel', 'subject', 'recipientEmail', 'senderName', 'senderEmail', 'summary', 'deliveryStatus', 'createdAt'])
+        && data.keys().hasOnly(['id', 'channel', 'subject', 'recipientEmail', 'senderName', 'senderEmail', 'summary', 'deliveryStatus', 'createdAt'])
+        && isValidId(data.id)
+        && data.channel in ['Partnerships', 'Volunteer & Research Sign-ups', 'Biweekly Opportunities', 'Event Reminders (Mon/Thu)', 'Community Suggestions', 'Chapter Applications', 'Monthly Member Reports', 'Project Review Feedback', 'Certificates', 'Test Emails', 'System Test Runs']
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 160
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 120
+        && data.senderName is string && data.senderName.size() <= 100
+        && data.senderEmail is string && data.senderEmail.size() <= 120
+        && data.summary is string && data.summary.size() <= 600
+        && data.deliveryStatus in ['queued', 'emailed', 'sent_via_webhook', 'logged']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIntegrationSettings(data) {
+      return data.keys().hasAll(['appsScriptWebhookUrl', 'googleSheetUrl', 'partnershipsLabel', 'signupsLabel', 'updatedAt'])
+        && data.keys().hasOnly(['appsScriptWebhookUrl', 'googleSheetUrl', 'partnershipsLabel', 'signupsLabel', 'updatedAt'])
+        && data.appsScriptWebhookUrl is string && data.appsScriptWebhookUrl.size() <= 400
+        && data.googleSheetUrl is string && data.googleSheetUrl.size() <= 400
+        && data.partnershipsLabel is string && data.partnershipsLabel.size() <= 60
+        && data.signupsLabel is string && data.signupsLabel.size() <= 60
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUpcomingEvent(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 1000
+        && data.location is string && data.location.size() <= 160
+        && data.eventDateTime is string && data.eventDateTime.size() <= 40
+        && data.status in ['coming_soon', 'scheduled']
+        && data.flyerUrl is string && data.flyerUrl.size() <= 500
+        && data.flyerLink is string && data.flyerLink.size() <= 400
+        && data.rsvpUrl is string && data.rsvpUrl.size() <= 400
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteMedia(data) {
+      return data.keys().hasAll(['id', 'label', 'imageUrl', 'altText', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'imageUrl', 'altText', 'updatedAt'])
+        && isValidId(data.id)
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 100
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500
+        && data.altText is string && data.altText.size() >= 2 && data.altText.size() <= 240
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreRegisteredMember(data) {
+      return data.keys().hasAll(['id', 'fullName', 'email', 'location', 'state', 'country', 'roleOrTrack', 'createdAt'])
+        && data.keys().hasOnly(['id', 'fullName', 'email', 'altEmails', 'location', 'state', 'country', 'roleOrTrack', 'createdAt'])
+        && isValidId(data.id)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+        && data.email is string && data.email.size() <= 120
+        && (!('altEmails' in data) || isValidStringList(data.altEmails, 5))
+        && data.location is string && data.location.size() <= 140
+        && data.state is string && data.state.size() <= 60
+        && data.country is string && data.country.size() <= 60
+        && data.roleOrTrack is string && data.roleOrTrack.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublishedWork(data) {
+      return data.keys().hasAll(['id', 'sourceHourLogId', 'title', 'category', 'authorDisplay', 'content', 'projectUrl', 'publicationConsent', 'copyrightTermsAccepted', 'publishedAtIso', 'createdAt'])
+        && data.keys().hasOnly(['id', 'sourceHourLogId', 'title', 'category', 'authorDisplay', 'content', 'projectUrl', 'publicationConsent', 'copyrightTermsAccepted', 'publishedAtIso', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.sourceHourLogId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.category in [
+          'Short Research Article',
+          'Long Research Essay',
+          'Personal Story Essay',
+          'Cardiovascular Disease Impact Statement'
+        ]
+        && data.authorDisplay is string && data.authorDisplay.size() >= 2 && data.authorDisplay.size() <= 80
+        && data.content is string && data.content.size() <= 8000
+        && data.projectUrl is string && data.projectUrl.size() <= 300
+        && (data.content.size() >= 10 || data.projectUrl.size() >= 8)
+        && data.publicationConsent in ['anonymous', 'first_name', 'full_name']
+        && data.copyrightTermsAccepted == true
+        && data.publishedAtIso is string && data.publishedAtIso.size() >= 10 && data.publishedAtIso.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Public Aggregate Site Stats (Member count & total hours)
+    match /site_stats/{statId} {
+      allow get: if statId == 'overview';
+      allow list: if false;
+      allow create: if statId == 'overview' && isValidSiteStats(incoming()) && incoming().updatedAt == request.time && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          incoming().memberCount == 1 &&
+          incoming().totalHoursLogged == 0 &&
+          existsAfter(/databases/$(database)/documents/members/$(request.auth.uid))
+        )
+      );
+      allow update: if statId == 'overview' && isValidSiteStats(incoming()) && incoming().updatedAt == request.time && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']) &&
+          incoming().memberCount == existing().memberCount + 1 &&
+          incoming().totalHoursLogged == existing().totalHoursLogged &&
+          !exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+          existsAfter(/databases/$(database)/documents/members/$(request.auth.uid))
+        ) || (
+          isVerifiedUser() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['totalHoursLogged', 'updatedAt']) &&
+          incoming().memberCount == existing().memberCount &&
+          incoming().totalHoursLogged > existing().totalHoursLogged &&
+          incoming().totalHoursLogged <= existing().totalHoursLogged + 24 &&
+          exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 2. Private Member Profiles (PII protected)
+    match /members/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow create: if isOwner(uid) && isValidId(uid) && isValidMember(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().totalHours == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (isOwner(uid) || isAdmin()) && isValidId(uid) && isValidMember(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'track', 'location', 'state', 'country', 'goalHours', 'updatedAt'])
+          ) || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalHours', 'updatedAt']) &&
+            incoming().totalHours >= 0 &&
+            incoming().totalHours <= existing().totalHours + 24
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 3. Helper Helper-style Volunteer Hour & Project Logs
+    match /hour_logs/{logId} {
+      allow get: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(logId) && isValidHourLog(incoming())
+        && incoming().id == logId
+        && incoming().uid == request.auth.uid
+        && incoming().status in ['pending', 'verified', 'denied']
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(logId) && isValidHourLog(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'aiVerdict', 'aiFeedback', 'violatedRules']);
+      allow delete: if isVerifiedUser() && isValidId(logId) && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    // 4. Courses (Publicly readable catalog; admin editable)
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(courseId) && isValidCourse(incoming())
+        && incoming().id == courseId
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(courseId) && isValidCourse(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(courseId);
+    }
+
+    // 5. Volunteer Slide / Tracks (Tutorials, Templates, Rules, Restrictions)
+    match /volunteer_tracks/{trackId} {
+      allow get: if isValidId(trackId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(trackId) && isValidVolunteerTrack(incoming())
+        && incoming().id == trackId
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(trackId) && isValidVolunteerTrack(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(trackId);
+    }
+
+    // 6. Fun Fact of the Day (Public educational archive; admin curated)
+    match /fun_facts/{factId} {
+      allow get: if isValidId(factId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(factId) && isValidFunFact(incoming())
+        && incoming().id == factId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(factId) && isValidFunFact(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(factId);
+    }
+
+    // 7. Volunteer & Member Sign-ups (Write-only public intake; read restricted to owner or admin)
+    match /volunteer_signups/{signupId} {
+      allow get: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(signupId) && isValidVolunteerSignup(incoming())
+        && incoming().id == signupId
+        && incoming().notificationStatus == 'queued'
+        && incoming().createdAt == request.time
+        && (incoming().uid == 'guest' || (isVerifiedUser() && incoming().uid == request.auth.uid));
+      allow update: if isAdmin() && isValidId(signupId) && isValidVolunteerSignup(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['notificationStatus']);
+      allow delete: if isAdmin() && isValidId(signupId);
+    }
+
+    // 8. Private Chapter Applications (Atomic split collection with chapter_directory)
+    match /chapter_applications/{chapterId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(chapterId) && isValidChapterApplication(incoming())
+        && incoming().id == chapterId
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/chapter_directory/$(chapterId));
+      allow update: if isAdmin() && isValidId(chapterId) && isValidChapterApplication(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(chapterId);
+    }
+
+    // 9. Public Non-PII Chapter Directory (Pending approval & approved chapters)
+    match /chapter_directory/{chapterId} {
+      allow get: if isValidId(chapterId);
+      allow list: if true;
+      allow create: if isValidId(chapterId) && isValidChapterDirectory(incoming())
+        && incoming().id == chapterId
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            incoming().status == 'pending'
+            && existsAfter(/databases/$(database)/documents/chapter_applications/$(chapterId))
+          )
+        );
+      allow update: if isAdmin() && isValidId(chapterId) && isValidChapterDirectory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'founderName']);
+      allow delete: if isAdmin() && isValidId(chapterId);
+    }
+
+    // 10. Non-PII Geographic Reach (States & countries tracked)
+    match /geographic_reach/{reachId} {
+      allow get: if isValidId(reachId);
+      allow list: if true;
+      allow create: if isValidId(reachId) && isValidGeographicReach(incoming())
+        && incoming().id == reachId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(reachId);
+    }
+
+    // 11. Partnership Requests (Write-only public intake; PII isolated to admin)
+    match /partnership_requests/{requestId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId) && isValidPartnership(incoming())
+        && incoming().id == requestId
+        && incoming().emailFolder == 'Partnerships'
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(requestId) && isValidPartnership(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // 12. Community Suggestions (Write-only public intake; read isolated to admin)
+    match /suggestions/{suggestionId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(suggestionId) && isValidSuggestion(incoming())
+        && incoming().id == suggestionId
+        && incoming().status == 'submitted'
+        && incoming().createdAt == request.time
+        && (incoming().uid == 'guest' || (isVerifiedUser() && incoming().uid == request.auth.uid));
+      allow update: if isAdmin() && isValidId(suggestionId) && isValidSuggestion(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(suggestionId);
+    }
+
+    // 13. Automated Email Notification Queue (Write-only intake; read/manage isolated to admin)
+    match /email_notifications/{notifId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(notifId) && isValidEmailNotification(incoming())
+        && incoming().id == notifId
+        && incoming().deliveryStatus == 'queued'
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            !(incoming().channel in ['Monthly Member Reports', 'System Test Runs', 'Test Emails', 'Biweekly Opportunities', 'Event Reminders (Mon/Thu)', 'Certificates']) &&
+            incoming().recipientEmail == 'allheartsunited.official@gmail.com'
+          ) || (
+            isVerifiedUser() &&
+            incoming().channel in ['Project Review Feedback', 'Certificates'] &&
+            incoming().recipientEmail == request.auth.token.email &&
+            incoming().senderEmail == 'allheartsunited.official@gmail.com'
+          )
+        );
+      allow update: if isAdmin() && isValidId(notifId) && isValidEmailNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus']);
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    // 14. Organizer Integration Settings (Admin only)
+    match /site_settings/{settingId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidIntegrationSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // 15. Upcoming & Past Events (Publicly readable; founder editable)
+    match /upcoming_events/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(eventId) && isValidUpcomingEvent(incoming())
+        && incoming().id == eventId
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(eventId) && isValidUpcomingEvent(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    // 16. Editable Website Photographs (Publicly readable; founder editable)
+    match /site_media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(mediaId) && isValidSiteMedia(incoming())
+        && incoming().id == mediaId
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(mediaId) && isValidSiteMedia(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // 17. Pre-Registered Member Directory Rows (Admin-only PII protection)
+    match /pre_registered_members/{memberId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(memberId) && isValidPreRegisteredMember(incoming())
+        && incoming().id == memberId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(memberId) && isValidPreRegisteredMember(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    // 18. Published Works Slide Archive (Publicly readable non-PII; founder publishes only with explicit copyright acceptance)
+    match /published_works/{workId} {
+      allow get: if isValidId(workId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(workId) && isValidPublishedWork(incoming())
+        && incoming().id == workId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(workId) && isValidPublishedWork(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(workId);
+    }
+  }
+}

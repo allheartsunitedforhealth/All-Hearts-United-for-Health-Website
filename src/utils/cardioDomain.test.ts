@@ -1,0 +1,840 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ACTIVITY_ALLOTMENTS,
+  BASELINE_HOURS_LOGGED,
+  buildMemberLocationSheet,
+  buildMemberLocationSheetCsv,
+  buildMonthlyMemberReport,
+  buildMonthlyReportCsv,
+  buildPersonalizedDenialEmail,
+  calculateAllottedHours,
+  calculateVolunteerStats,
+  canPublishHourLogWork,
+  classifyAndSortEvents,
+  computeGeographicReach,
+  deduplicateMembers,
+  formatDaysAgo,
+  formatEventCountdown,
+  FOUNDER_NAME,
+  getLocalIsoDateInTimeZone,
+  getMilestoneSummary,
+  getMillisecondsUntilNextMidnight,
+  inferTimeZoneFromLocation,
+  isFounderAdminEmail,
+  isWritingResearchCategory,
+  parseLocationString,
+  PUBLISHING_TERMS_AND_CONDITIONS,
+  resolvePublishedAuthorCredit,
+  resolveUserTimeZone,
+  runWebsiteSystemTestSuite,
+  selectDailyFunFact,
+  SOCIAL_LINKS,
+  validateChapterApplicationInput,
+  validateHourLogInput,
+  validatePartnershipInput,
+  validateSuggestionInput,
+  validateVolunteerSignupInput,
+} from './cardioDomain';
+import {
+  findPreRegisteredMemberByEmail,
+  inferLocationFromEmailDomain,
+  normalizeMemberEmail,
+  parseBulkRosterText,
+  PRE_REGISTERED_MEMBERS,
+} from '../data/preRegisteredMembers';
+import type { FunFact, HourLog, MemberProfile, UpcomingEvent } from '../types';
+
+test('BASELINE_HOURS_LOGGED starts at 0 until members log verified service', () => {
+  assert.equal(BASELINE_HOURS_LOGGED, 0);
+});
+
+test('parseLocationString enforces City, State, Country format and normalizes states & countries', () => {
+  const valid = parseLocationString('Allen, Texas, United States of America');
+  assert.equal(valid.valid, true);
+  assert.equal(valid.city, 'Allen');
+  assert.equal(valid.state, 'TX');
+  assert.equal(valid.country, 'USA');
+
+  const canada = parseLocationString('Toronto, ON, Canada');
+  assert.equal(canada.valid, true);
+  assert.equal(canada.state, 'ON');
+  assert.equal(canada.country, 'Canada');
+
+  const invalid = parseLocationString('Dallas, TX');
+  assert.equal(invalid.valid, false);
+});
+
+test('computeGeographicReach starts at 4 countries and 15 US states from current sheets', () => {
+  const baseline = computeGeographicReach({});
+  assert.equal(baseline.countryCount, 4);
+  assert.equal(baseline.stateCount, 15);
+  assert.deepEqual(baseline.countries, ['Canada', 'Germany', 'UK', 'USA']);
+
+  const expanded = computeGeographicReach({
+    reachEntries: [
+      { id: 'r1', state: 'New York', country: 'United States', sourceType: 'volunteer' },
+      { id: 'r2', state: 'ON', country: 'Canada', sourceType: 'chapter' },
+    ],
+  });
+  assert.equal(expanded.countryCount, 4);
+  assert.equal(expanded.stateCount, 16);
+  assert.ok(expanded.states.includes('NY'));
+  assert.ok(!expanded.states.includes('ON'));
+});
+
+test('selectDailyFunFact prefers exact activeDate match and rotates deterministically otherwise', () => {
+  const facts: FunFact[] = [
+    {
+      id: 'f1',
+      fact: 'A healthy adult heart pumps roughly 2,000 gallons of blood each day.',
+      sourceCitation: 'AHA 2025',
+      category: 'Physiology',
+      activeDate: '2026-11-26',
+      isFeatured: true,
+    },
+    {
+      id: 'f2',
+      fact: 'Walking briskly for 30 minutes daily lowers cardiovascular risk significantly.',
+      sourceCitation: 'NHLBI 2025',
+      category: 'Prevention',
+      activeDate: '2026-11-27',
+      isFeatured: true,
+    },
+  ];
+
+  const match = selectDailyFunFact(facts, '2026-11-27');
+  assert.equal(match?.id, 'f2');
+
+  const fallback = selectDailyFunFact(facts, '2026-12-01');
+  const nextDayFallback = selectDailyFunFact(facts, '2026-12-02');
+  assert.ok(fallback !== null);
+  assert.ok(nextDayFallback !== null);
+  assert.notEqual(fallback?.id, nextDayFallback?.id);
+  assert.equal(selectDailyFunFact([], '2026-11-27'), null);
+});
+
+test('timezone helpers flip date cleanly at 12:00 AM local time and infer signed-in user timezones', () => {
+  // 2026-11-30T07:59:59Z is 23:59:59 PST on 2026-11-29 in Los Angeles, but already 2026-11-30 in New York
+  const beforeMidnightLa = new Date('2026-11-30T07:59:59.000Z');
+  const atMidnightLa = new Date('2026-11-30T08:00:00.000Z');
+  assert.equal(getLocalIsoDateInTimeZone(beforeMidnightLa, 'America/Los_Angeles'), '2026-11-29');
+  assert.equal(getLocalIsoDateInTimeZone(atMidnightLa, 'America/Los_Angeles'), '2026-11-30');
+  assert.equal(getLocalIsoDateInTimeZone(beforeMidnightLa, 'America/New_York'), '2026-11-30');
+
+  const thirtySecondsBeforeMidnightLa = new Date('2026-11-30T07:59:30.000Z');
+  assert.equal(
+    getMillisecondsUntilNextMidnight(thirtySecondsBeforeMidnightLa, 'America/Los_Angeles'),
+    30_000
+  );
+
+  assert.equal(inferTimeZoneFromLocation('Dallas, TX, United States'), 'America/Chicago');
+  assert.equal(inferTimeZoneFromLocation('Los Angeles, CA, United States'), 'America/Los_Angeles');
+  assert.equal(inferTimeZoneFromLocation('London, United Kingdom'), 'Europe/London');
+
+  assert.equal(
+    resolveUserTimeZone({
+      browserTimeZone: 'America/New_York',
+      savedTimeZone: 'America/Chicago',
+      profileLocation: 'Dallas, TX, United States',
+    }),
+    'America/New_York'
+  );
+  assert.equal(
+    resolveUserTimeZone({
+      browserTimeZone: 'Invalid/Zone',
+      savedTimeZone: null,
+      profileLocation: 'Dallas, TX, United States',
+    }),
+    'America/Chicago'
+  );
+});
+
+test('calculateAllottedHours computes fixed, per-card, per-AED, and duration allotments accurately', () => {
+  assert.equal(ACTIVITY_ALLOTMENTS.length, 10);
+  assert.equal(calculateAllottedHours('Digital Graphic Design', 1), 1);
+  assert.equal(calculateAllottedHours('Short Research Article', 1), 2);
+  assert.equal(calculateAllottedHours('Long Research Essay', 1), 3);
+  assert.equal(calculateAllottedHours('Physical Get-Well Card Creation', 6), 2);
+  assert.equal(calculateAllottedHours('Physical Get-Well Card Creation', 3), 1);
+  assert.equal(calculateAllottedHours('Digital Get-Well Card Creation', 4), 1);
+  assert.equal(calculateAllottedHours('Digital Get-Well Card Creation', 8), 2);
+  assert.equal(calculateAllottedHours('Cardiac Crusades AED Mapping', 4), 4);
+  assert.equal(calculateAllottedHours('Social Event Attendance', 2.5), 2.5);
+});
+
+test('calculateVolunteerStats and getMilestoneSummary compute milestones accurately', () => {
+  const logs: HourLog[] = [
+    {
+      id: 'l1',
+      uid: 'u1',
+      memberName: 'Jane Doe',
+      opportunityTitle: 'Hospital Card Drive',
+      category: 'Physical Get-Well Card Creation',
+      hours: 2,
+      date: '2026-11-20',
+      supervisor: 'Jane Doe',
+      notes: 'Created 6 handmade cards',
+      status: 'verified',
+    },
+    {
+      id: 'l2',
+      uid: 'u1',
+      memberName: 'Jane Doe',
+      opportunityTitle: 'Hypertension Disparities Essay',
+      category: 'Long Research Essay',
+      hours: 3,
+      date: '2026-11-22',
+      supervisor: 'Research Lead',
+      notes: 'APA 7th citations included',
+      status: 'pending',
+    },
+    {
+      id: 'l3',
+      uid: 'u1',
+      memberName: 'Jane Doe',
+      opportunityTitle: 'Unverified Canva Graphic',
+      category: 'Digital Graphic Design',
+      hours: 1,
+      date: '2026-11-23',
+      supervisor: 'Social Media Lead',
+      notes: 'Draft',
+      status: 'denied',
+    },
+  ];
+
+  const stats = calculateVolunteerStats(logs, 20);
+  assert.equal(stats.totalHours, 5);
+  assert.equal(stats.verifiedHours, 2);
+  assert.equal(stats.pendingHours, 3);
+  assert.equal(stats.deniedCount, 1);
+  assert.equal(stats.goalProgressPercent, 25);
+
+  const ms0 = getMilestoneSummary(12);
+  assert.equal(ms0.currentTier, 0);
+  assert.equal(ms0.nextTier, 50);
+  assert.equal(ms0.remainingToNext, 38);
+
+  const ms100 = getMilestoneSummary(125);
+  assert.equal(ms100.currentTier, 100);
+  assert.equal(ms100.nextTier, 250);
+  assert.deepEqual(ms100.unlockedTiers, [50, 100]);
+});
+
+test('deduplicateMembers and buildMonthlyMemberReport aggregate monthly roster, location, and chapters', () => {
+  const members: MemberProfile[] = [
+    {
+      uid: 'u1',
+      displayName: 'Jane Doe',
+      email: 'Jane@example.com',
+      location: 'Austin, TX, USA',
+      state: 'TX',
+      country: 'USA',
+      track: 'Cardio Research',
+      totalHours: 55,
+      goalHours: 60,
+      createdAt: '2026-11-05T10:00:00Z',
+    },
+    {
+      uid: 'u1_dup',
+      displayName: 'Jane D.',
+      email: 'jane@example.com',
+      track: 'Cardio Research',
+      totalHours: 55,
+      goalHours: 60,
+      createdAt: '2026-11-05T10:00:00Z',
+    },
+  ];
+
+  assert.equal(deduplicateMembers(members).length, 1);
+
+  const hourLogs: HourLog[] = [
+    {
+      id: 'h1',
+      uid: 'u1',
+      memberName: 'Jane Doe',
+      opportunityTitle: 'Health Policy Essay',
+      category: 'Long Research Essay',
+      hours: 52,
+      date: '2026-11-10',
+      supervisor: 'Pari Desai',
+      notes: '',
+      status: 'verified',
+    },
+  ];
+
+  const report = buildMonthlyMemberReport({
+    monthKey: '2026-11',
+    members,
+    hourLogs,
+    signups: [],
+    partnerships: [],
+    suggestions: [],
+    chapters: [
+      {
+        id: 'c1',
+        chapterName: 'Austin Chapter',
+        location: 'Austin, TX, USA',
+        city: 'Austin',
+        state: 'TX',
+        country: 'USA',
+        sponsorSummary: 'Jane Doe · Advisor',
+        ideasAndOfferings: 'Monthly heart drives',
+        status: 'pending',
+      },
+    ],
+    nowIso: '2026-11-27T18:50:00Z',
+  });
+
+  assert.equal(report.totalMembers, 1);
+  assert.equal(report.chaptersPending, 1);
+  assert.equal(report.memberRows[0].location, 'Austin, TX, USA');
+  assert.equal(report.memberRows[0].milestoneTier, 50);
+  assert.ok(report.htmlBody.includes('Pari Desai'));
+
+  const csv = buildMonthlyReportCsv(report);
+  assert.ok(csv.includes('Jane Doe'));
+  assert.ok(csv.includes('Austin, TX, USA'));
+});
+
+test('runWebsiteSystemTestSuite passes all end-to-end pure workflow checks', () => {
+  const results = runWebsiteSystemTestSuite({
+    members: [],
+    hourLogs: [],
+    signups: [],
+    partnerships: [],
+    suggestions: [],
+    chapters: [],
+    reachEntries: [],
+  });
+  assert.ok(results.length >= 6);
+  for (const r of results) {
+    assert.equal(r.passed, true, `Expected test check "${r.name}" to pass: ${r.detail}`);
+  }
+});
+
+test('branding constants reflect founder and official social handles', () => {
+  assert.equal(FOUNDER_NAME, 'Pari Desai');
+  assert.equal(SOCIAL_LINKS.instagram.handle, '@allheartsunited_official');
+  assert.equal(SOCIAL_LINKS.tiktok.handle, '@allheartsunited');
+  assert.equal(isFounderAdminEmail('pari.desaii18@gmail.com'), true);
+  assert.equal(isFounderAdminEmail('allheartsunited_official@gmail.com'), true);
+  assert.equal(isFounderAdminEmail('allheartsunited.official@gmail.com'), true);
+  assert.equal(isFounderAdminEmail('Pari.Desaii18@gmail.com'), true);
+  assert.equal(isFounderAdminEmail('member@example.com'), false);
+  assert.equal(isFounderAdminEmail(null), false);
+});
+
+test('form validators validate location, chapter sponsors, partnerships, and volunteer signups', () => {
+  assert.ok(
+    validatePartnershipInput({
+      contactName: 'A',
+      organizationName: 'Clinic',
+      email: 'bad-email',
+      whoTheyAre: 'Health clinic',
+      whatTheyWantToDo: 'Host screening',
+      howToPartner: 'Monthly event',
+    }) !== null
+  );
+
+  assert.equal(
+    validateVolunteerSignupInput({
+      fullName: 'Jane Doe',
+      email: 'jane@example.com',
+      location: 'Dallas, TX, USA',
+      trackId: 't1',
+      availability: 'Weekends',
+      experienceNotes: '',
+      agreedToRules: true,
+    }),
+    null
+  );
+
+  assert.equal(
+    validateVolunteerSignupInput({
+      fullName: 'Jane Doe',
+      email: 'jane@example.com',
+      location: 'Dallas, TX, USA',
+      selectedActivities: ['Digital Graphic Design', 'Short Research Article'],
+      noPreference: false,
+      availability: '',
+      experienceNotes: '',
+      agreedToRules: true,
+    }),
+    null
+  );
+
+  assert.equal(
+    validateVolunteerSignupInput({
+      fullName: 'Jane Doe',
+      email: 'jane@example.com',
+      location: 'Dallas, TX, USA',
+      selectedActivities: [],
+      noPreference: true,
+      availability: '',
+      experienceNotes: '',
+      agreedToRules: true,
+    }),
+    null
+  );
+
+  assert.ok(
+    validateVolunteerSignupInput({
+      fullName: 'Jane Doe',
+      email: 'jane@example.com',
+      location: 'Dallas, TX, USA',
+      trackId: '',
+      selectedActivities: [],
+      noPreference: false,
+      availability: '',
+      experienceNotes: '',
+      agreedToRules: true,
+    }) !== null
+  );
+
+  assert.ok(
+    validateVolunteerSignupInput({
+      fullName: 'Jane Doe',
+      email: 'jane@example.com',
+      location: 'Dallas TX',
+      trackId: 't1',
+      availability: 'Weekends',
+      experienceNotes: '',
+      agreedToRules: true,
+    }) !== null
+  );
+
+  assert.ok(
+    validateChapterApplicationInput({
+      applicantName: 'Jane Doe',
+      applicantEmail: 'jane@example.com',
+      chapterName: 'Westlake Chapter',
+      location: 'Austin, TX, USA',
+      hasSponsor: false,
+      sponsorName: 'Jane Doe',
+      sponsorAffiliation: 'Advisor',
+      sponsorEmail: 'advisor@school.edu',
+      ideasAndOfferings: 'CPR awareness and card making events every month.',
+    }) !== null
+  );
+
+  assert.equal(
+    validateChapterApplicationInput({
+      applicantName: 'Jane Doe',
+      applicantEmail: 'jane@example.com',
+      chapterName: 'Westlake Chapter',
+      location: 'Austin, TX, USA',
+      hasSponsor: true,
+      sponsorName: 'Jane Doe',
+      sponsorAffiliation: 'Biology Teacher',
+      sponsorEmail: 'advisor@school.edu',
+      ideasAndOfferings: 'CPR awareness and card making events every month.',
+    }),
+    null
+  );
+
+  assert.equal(
+    validateHourLogInput({
+      opportunityTitle: 'Mapped 2 campus AED stations',
+      hours: 2,
+      date: '2026-11-27',
+      supervisor: 'Cardiac Crusades Lead',
+      notes: 'Uploaded photos and coordinates.',
+    }),
+    null
+  );
+
+  assert.ok(
+    validateHourLogInput({
+      opportunityTitle: 'Spring Chapter Bonding Social',
+      category: 'Social Event Attendance',
+      hours: 1.5,
+      date: '2026-11-27',
+      supervisor: 'Alexandra Dunlap',
+      notes: 'Attended Q&A and team bonding.',
+      hasProofImage: false,
+    }) !== null
+  );
+
+  assert.equal(
+    validateHourLogInput({
+      opportunityTitle: 'Spring Chapter Bonding Social',
+      category: 'Social Event Attendance',
+      hours: 1.5,
+      date: '2026-11-27',
+      supervisor: 'Alexandra Dunlap',
+      notes: 'Attended Q&A and team bonding.',
+      hasProofImage: true,
+    }),
+    null
+  );
+
+  assert.ok(
+    validateSuggestionInput({
+      authorName: 'Jane Doe',
+      authorEmail: '',
+      category: 'Research-Backed Fun Fact',
+      title: 'Sleep and blood pressure',
+      details: 'Consistent sleep reduces nocturnal blood pressure dipping disruptions.',
+      researchCitation: '',
+    }) !== null
+  );
+});
+
+test('buildMemberLocationSheet and buildPersonalizedDenialEmail aggregate members and craft feedback', () => {
+  const sheet = buildMemberLocationSheet({
+    members: [
+      {
+        uid: 'm1',
+        displayName: 'Alex Kim',
+        email: 'alex@example.com',
+        location: 'Austin, TX, USA',
+        state: 'TX',
+        country: 'USA',
+        track: 'Community Outreach',
+        totalHours: 4,
+        goalHours: 20,
+      },
+    ],
+    signups: [
+      {
+        id: 's1',
+        uid: 'm2',
+        fullName: 'Maya Patel',
+        email: 'maya@example.com',
+        location: 'Toronto, ON, Canada',
+        state: 'ON',
+        country: 'Canada',
+        signupType: 'Research',
+        trackId: 'track_short_research',
+        trackTitle: 'Short Research Article',
+        availability: 'Weekends',
+        experienceNotes: '',
+        agreedToRules: true,
+        emailRoutedTo: 'allheartsunited.official@gmail.com',
+        notificationStatus: 'queued',
+      },
+    ],
+    hourLogs: [
+      {
+        id: 'h1',
+        uid: 'm1',
+        memberName: 'Alex Kim',
+        opportunityTitle: '4 Digital Cards',
+        category: 'Digital Get-Well Card Creation',
+        hours: 1,
+        date: '2026-11-26',
+        supervisor: 'Outreach Lead',
+        notes: 'Submitted cards',
+        status: 'verified',
+      },
+      {
+        id: 'h2',
+        uid: 'm1',
+        memberName: 'Alex Kim',
+        opportunityTitle: 'Graphic Without Logo',
+        category: 'Digital Graphic Design',
+        hours: 1,
+        date: '2026-11-27',
+        supervisor: 'Social Lead',
+        notes: 'Missing AHU logo',
+        status: 'denied',
+      },
+    ],
+  });
+
+  assert.equal(sheet.length, 2);
+  const alex = sheet.find((r) => r.email === 'alex@example.com');
+  assert.ok(alex);
+  assert.equal(alex.verifiedHours, 1);
+  assert.equal(alex.deniedEntries, 1);
+  assert.equal(alex.location, 'Austin, TX, USA');
+  assert.equal(alex.state, 'TX');
+  assert.equal(alex.country, 'USA');
+
+  const csv = buildMemberLocationSheetCsv(sheet);
+  assert.ok(csv.includes('Maya Patel'));
+  assert.ok(csv.includes('Toronto'));
+
+  const email = buildPersonalizedDenialEmail({
+    memberName: 'Alex Kim',
+    opportunityTitle: 'Graphic Without Logo',
+    category: 'Digital Graphic Design',
+    violatedRules: ['Include the official AHU Health logo in a corner'],
+    aiFeedback:
+      'Your graphic looks clean, but it is missing the official AHU Health logo and source citation at the bottom.',
+  });
+
+  assert.ok(email.subject.includes('Graphic Without Logo'));
+  assert.ok(email.htmlBody.includes('Include the official AHU Health logo'));
+  assert.ok(email.htmlBody.includes('missing the official AHU Health logo'));
+});
+
+test('validateHourLogInput requires uploaded photo for Physical Get-Well Card Creation', () => {
+  const missingPhotoErr = validateHourLogInput({
+    opportunityTitle: 'Hospital Card Drive (6 cards)',
+    category: 'Physical Get-Well Card Creation',
+    hours: 2,
+    date: '2026-11-28',
+    supervisor: 'Outreach Lead',
+    notes: 'Created 6 handmade cards',
+    hasProofImage: false,
+  });
+  assert.ok(missingPhotoErr !== null);
+
+  const okWithPhoto = validateHourLogInput({
+    opportunityTitle: 'Hospital Card Drive (6 cards)',
+    category: 'Physical Get-Well Card Creation',
+    hours: 2,
+    date: '2026-11-28',
+    supervisor: 'Outreach Lead',
+    notes: 'Created 6 handmade cards',
+    hasProofImage: true,
+  });
+  assert.equal(okWithPhoto, null);
+});
+
+test('classifyAndSortEvents pins closest upcoming event first, separates coming_soon, and sorts past events most-recent first', () => {
+  const nowMs = Date.parse('2026-11-28T12:00:00Z');
+  const events: UpcomingEvent[] = [
+    {
+      id: 'ev_soon',
+      title: 'Winter Card Drive',
+      description: 'Coming soon details',
+      location: 'Virtual',
+      eventDateTime: '',
+      status: 'coming_soon',
+      flyerUrl: '',
+      flyerLink: '',
+      rsvpUrl: '',
+    },
+    {
+      id: 'ev_far',
+      title: 'Spring Symposium',
+      description: 'Future workshop',
+      location: 'Allen, TX',
+      eventDateTime: '2026-12-15T18:00:00Z',
+      status: 'scheduled',
+      flyerUrl: '',
+      flyerLink: '',
+      rsvpUrl: '',
+    },
+    {
+      id: 'ev_close',
+      title: 'CPR Community Night',
+      description: 'Closest event',
+      location: 'Dallas, TX',
+      eventDateTime: '2026-11-30T14:30:00Z',
+      status: 'scheduled',
+      flyerUrl: '',
+      flyerLink: '',
+      rsvpUrl: '',
+    },
+    {
+      id: 'ev_past_old',
+      title: 'Fall Kickoff',
+      description: 'Older past event',
+      location: 'Allen, TX',
+      eventDateTime: '2026-11-20T12:00:00Z',
+      status: 'scheduled',
+      flyerUrl: '',
+      flyerLink: '',
+      rsvpUrl: '',
+    },
+    {
+      id: 'ev_past_recent',
+      title: 'Thanksgiving Card Workshop',
+      description: 'Yesterday event',
+      location: 'Virtual',
+      eventDateTime: '2026-11-27T12:00:00Z',
+      status: 'scheduled',
+      flyerUrl: '',
+      flyerLink: '',
+      rsvpUrl: '',
+    },
+  ];
+
+  const sorted = classifyAndSortEvents(events, nowMs);
+  assert.equal(sorted.closestUpcoming?.id, 'ev_close');
+  assert.deepEqual(
+    sorted.otherUpcoming.map((e) => e.id),
+    ['ev_far']
+  );
+  assert.deepEqual(
+    sorted.comingSoon.map((e) => e.id),
+    ['ev_soon']
+  );
+  assert.deepEqual(
+    sorted.pastEvents.map((e) => e.id),
+    ['ev_past_recent', 'ev_past_old']
+  );
+
+  assert.equal(formatEventCountdown('2026-11-30T14:30:00Z', nowMs), '2d 2h 30m left');
+  assert.equal(formatDaysAgo('2026-11-27T12:00:00Z', nowMs), '1 day ago');
+  assert.equal(formatDaysAgo('2026-11-20T12:00:00Z', nowMs), '8 days ago');
+  assert.equal(formatDaysAgo('2026-11-28T08:00:00Z', nowMs), 'Earlier today');
+});
+
+test('preRegisteredMembers normalizes emails, infers school-district locations, and deduplicates aliases in MemberLocationSheet', () => {
+  assert.equal(normalizeMemberEmail('greysonsharp944&gmail.com'), 'greysonsharp944@gmail.com');
+  assert.equal(normalizeMemberEmail('vanshmevada414@gnail.com'), 'vanshmevada414@gmail.com');
+  assert.equal(normalizeMemberEmail('niamsavaliya@gmail.com (from Wylie)'), 'niamsavaliya@gmail.com');
+  assert.equal(normalizeMemberEmail('arjunallu0605'), 'arjunallu0605@gmail.com');
+
+  assert.equal(
+    inferLocationFromEmailDomain('swetha.pulapaka@student.allenisd.org').location,
+    'Allen, TX, USA'
+  );
+  assert.equal(
+    inferLocationFromEmailDomain('avaani330@apps.wylieisd.net').location,
+    'Wylie, TX, USA'
+  );
+  assert.equal(
+    inferLocationFromEmailDomain('bansari.patel.089@k12.friscoisd.org').location,
+    'Frisco, TX, USA'
+  );
+  assert.equal(
+    inferLocationFromEmailDomain('sevuganri@northvilleschools.net').location,
+    'Northville, MI, USA'
+  );
+
+  const meghanaMatch = findPreRegisteredMemberByEmail('meghana.maddi@student.allenisd.org');
+  assert.ok(meghanaMatch);
+  assert.equal(meghanaMatch.fullName, 'Meghana Maddi');
+
+  const sheetWithPre = buildMemberLocationSheet({
+    members: [
+      {
+        uid: 'u_meghana',
+        displayName: 'Meghana Maddi',
+        email: 'meghana.maddi@student.allenisd.org',
+        location: 'Allen, TX, USA',
+        state: 'TX',
+        country: 'USA',
+        track: 'Community Outreach',
+        totalHours: 3,
+        goalHours: 40,
+      },
+    ],
+    signups: [],
+    hourLogs: [
+      {
+        id: 'hl_1',
+        uid: 'u_meghana',
+        memberName: 'Meghana Maddi',
+        opportunityTitle: '3 Cards',
+        category: 'Physical Get-Well Card Creation',
+        hours: 1,
+        date: '2026-11-28',
+        supervisor: 'Outreach',
+        notes: 'Attached photo',
+        status: 'verified',
+      },
+    ],
+    preRegistered: PRE_REGISTERED_MEMBERS,
+  });
+
+  // Meghana Maddi should appear only once (primary rainymaddi@gmail.com merged with school email)
+  const meghanaRows = sheetWithPre.filter((r) => r.fullName === 'Meghana Maddi');
+  assert.equal(meghanaRows.length, 1);
+  assert.equal(meghanaRows[0].source, 'Registered Member');
+  assert.equal(meghanaRows[0].verifiedHours, 1);
+
+  const bulk = parseBulkRosterText('Jane Student, jane.student@student.allenisd.org\njohn.doe@example.com');
+  assert.equal(bulk.length, 2);
+  assert.equal(bulk[0].fullName, 'Jane Student');
+  assert.equal(bulk[0].location, 'Allen, TX, USA');
+});
+
+test('research & writing publication requires explicit copyright Terms & Conditions acceptance and isolates author display credit', () => {
+  assert.equal(isWritingResearchCategory('Short Research Article'), true);
+  assert.equal(isWritingResearchCategory('Long Research Essay'), true);
+  assert.equal(isWritingResearchCategory('Personal Story Essay'), true);
+  assert.equal(isWritingResearchCategory('Cardiovascular Disease Impact Statement'), true);
+  assert.equal(isWritingResearchCategory('Digital Graphic Design'), false);
+
+  assert.ok(
+    PUBLISHING_TERMS_AND_CONDITIONS.legalRuleNotice.includes(
+      'explicit permission or a legal right'
+    )
+  );
+
+  // Opting into website publishing without checking Copyright Terms & Conditions must fail validation
+  const missingTermsErr = validateHourLogInput({
+    opportunityTitle: 'Hypertension Screening Article',
+    category: 'Short Research Article',
+    hours: 2,
+    date: '2026-11-29',
+    supervisor: 'Research Lead',
+    notes: 'APA 7th sources included',
+    submissionText: 'Full 650-word cardiovascular research article text...',
+    publicationConsent: 'first_name',
+    copyrightTermsAccepted: false,
+  });
+  assert.ok(missingTermsErr !== null);
+
+  // Opting into website publishing WITH Copyright Terms & Conditions checked passes
+  const acceptedTermsOk = validateHourLogInput({
+    opportunityTitle: 'Hypertension Screening Article',
+    category: 'Short Research Article',
+    hours: 2,
+    date: '2026-11-29',
+    supervisor: 'Research Lead',
+    notes: 'APA 7th sources included',
+    submissionText: 'Full 650-word cardiovascular research article text...',
+    publicationConsent: 'first_name',
+    copyrightTermsAccepted: true,
+  });
+  assert.equal(acceptedTermsOk, null);
+
+  // Keeping internal only works cleanly without checking website publication terms
+  const internalOnlyOk = validateHourLogInput({
+    opportunityTitle: 'Private Impact Reflection',
+    category: 'Personal Story Essay',
+    hours: 2,
+    date: '2026-11-29',
+    supervisor: '',
+    notes: '',
+    submissionText: 'Personal reflection submitted strictly for volunteer hours review...',
+    publicationConsent: 'internal_only',
+    copyrightTermsAccepted: false,
+  });
+  assert.equal(internalOnlyOk, null);
+
+  assert.equal(resolvePublishedAuthorCredit('Alexandra Dunlap', 'anonymous'), 'Anonymous Author');
+  assert.equal(resolvePublishedAuthorCredit('Alexandra Dunlap', 'first_name'), 'Alexandra D.');
+  assert.equal(resolvePublishedAuthorCredit('Alexandra Dunlap', 'full_name'), 'Alexandra Dunlap');
+
+  assert.equal(
+    canPublishHourLogWork({
+      category: 'Long Research Essay',
+      publicationConsent: 'first_name',
+      copyrightTermsAccepted: false,
+      submissionText: 'Valid essay body exceeding ten chars',
+      projectUrl: '',
+    }),
+    false
+  );
+  assert.equal(
+    canPublishHourLogWork({
+      category: 'Long Research Essay',
+      publicationConsent: 'internal_only',
+      copyrightTermsAccepted: true,
+      submissionText: 'Valid essay body exceeding ten chars',
+      projectUrl: '',
+    }),
+    false
+  );
+  assert.equal(
+    canPublishHourLogWork({
+      category: 'Long Research Essay',
+      publicationConsent: 'first_name',
+      copyrightTermsAccepted: true,
+      submissionText: 'Valid essay body exceeding ten chars',
+      projectUrl: '',
+    }),
+    true
+  );
+});
+
+

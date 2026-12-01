@@ -1,0 +1,1138 @@
+/**
+ * ALL HEARTS UNITED - MASTER PRODUCTION SYSTEM
+ * Integrated System: Full Email Templates, Manual Approvals, Automated Sync, and Test Environment.
+ */
+const CONFIG = {
+  adminEmail: "allheartsunited.official@gmail.com",
+  form6: "https://docs.google.com/forms/d/e/1FAIpQLSep0zOH57A7VCt0SY1_tl9TAreoAprBt87DIW-hEAaX4W8BGA/viewform",
+  form2: "https://docs.google.com/forms/d/e/1FAIpQLScTUNdcNDJenATG5SItJsHicGWEt7xAPJk8sZhA3AQ_7Ud6Dg/viewform",
+  spreadsheetUrl: "https://docs.google.com/spreadsheets/d/1cPs-0k_1QZ-vAhM65xL2ldG_NGpI0US4FRKp2Nc3-Rs/edit",
+  TEST_MODE: false, // Set to true to route all emails to adminEmail for testing. Set to false for live production!
+
+   sheets: {
+    counters: "System Counters",
+    volunteers: "General Volunteers (Form 3)",
+    hours: "Hours Submissions (Form 4)",
+    leadership: "Leadership Applications (Form 2)",
+    chapters: "Chapters & Rosters (Form 5 & 6)",
+    executive: "Executive Survey (Form 1)"
+  },
+  templates: {
+    "Volunteer":           { id: "1mnjX0EXT7eDITV7UAPxwvcRL02sx3_ca_TFU19hcpLc", folderId: "YOUR_FOLDER_ID_HERE", subject: "Welcome to the All Hearts United Family!" },
+    "Chapter":             { id: "1syDsvAcyeCtaEEuf5msZ-L2nPhBxpanW-QJFbnGqZm8", folderId: "YOUR_FOLDER_ID_HERE", subject: "Welcome to the Chapter Network!" },
+    "Milestone_Volunteer": { id: "14A-epU7imVrJPPtFMsK8EvtoMcc8WZA9OCL0jBccH_Q", folderId: "YOUR_FOLDER_ID_HERE", subject: "Milestone Reached: Celebrating Your Impact!" },
+    "Milestone_Chapter":   { id: "1zT7d_-HyglbVWNltKFiuukYinIwfEmoezaZ8jmMLc48", folderId: "YOUR_FOLDER_ID_HERE", subject: "Chapter Milestone Reached!" },
+    "Executive_Welcome":   { id: "1mnjX0EXT7eDITV7UAPxwvcRL02sx3_ca_TFU19hcpLc", folderId: "YOUR_FOLDER_ID_HERE", subject: "Welcome to the All Hearts United Executive Officer Team!" }
+  }
+};
+
+// ==========================================
+// TEST RUN FEATURES & MANUAL INVOCATION
+// ==========================================
+
+function testRunEverything() {
+  Logger.log("=== STARTING GLOBAL SYSTEM TEST RUN ===");
+  Logger.log("Current Test Mode Status: " + CONFIG.TEST_MODE);
+  
+  const ss = SpreadsheetApp.openByUrl(CONFIG.spreadsheetUrl);
+  const volTab = ss.getSheetByName(CONFIG.sheets.volunteers);
+  if (!volTab) {
+    Logger.log("Critical Error: Could not find a sheet named '" + CONFIG.sheets.volunteers + "'. Verify your tab name matches perfectly.");
+    return;
+  }
+  
+  Logger.log("Simulating Form 3 (General Volunteer) submission...");
+  const mockFormEvent = {
+    range: volTab.getRange("A1"),
+    values: [new Date().toISOString(), "Testy McTesterson", "tester@example.com", "Test", "Dallas, TX, USA", "Individual"]
+  };
+  onFormSubmitCustom(mockFormEvent, CONFIG.sheets.volunteers);
+  
+  Logger.log("Running System Counter update engine...");
+  runSystemCount();
+  
+  Logger.log("Executing full verification of all notification templates...");
+  sendEmail("tester@example.com", "Testy McTesterson", "Volunteer");
+  sendEmail("tester@example.com", "Testy Executive", "Executive_Welcome");
+  sendEmail("tester@example.com", "Testy President", "Form_6_Trigger");
+  sendEmail("tester@example.com", "Dallas Regional Chapter", "Chapter", { leader: "Testy President" });
+  sendEmail("tester@example.com", "Testy McTesterson", "Hours_Accepted", { hours: 25 });
+  sendEmail("tester@example.com", "Testy McTesterson", "Milestone_Volunteer", { hours: 100 });
+  sendEmail("tester@example.com", "Dallas Regional Chapter", "Milestone_Chapter", { hours: 250, leader: "Testy President" });
+
+  Logger.log("=== SYSTEM TEST RUN COMPLETE: Check " + CONFIG.adminEmail + " for intercepted test emails! ===");
+}
+
+function manualRefreshCounters() {
+  Logger.log("Starting manual refresh of System Counters...");
+  runSystemCount();
+  Logger.log("System Counters successfully refreshed!");
+}
+
+// 1. FORM SUBMISSION HANDLER
+function onFormSubmit(e) {
+  if (!e || !e.range) {
+    Logger.log("Form submission event context missing. If testing manually, select 'testRunEverything' from the function menu dropdown.");
+    return;
+  }
+  const sheetName = e.range.getSheet().getName();
+  onFormSubmitCustom(e, sheetName);
+}
+
+function onFormSubmitCustom(e, sheetName) {
+  const ss = e.range.getSheet().getParent();
+  const values = e.values; 
+
+  // ROUTER: Routes entries from raw form logs to clean tracking tabs
+  if (sheetName === "Form Responses 3" || sheetName === CONFIG.sheets.volunteers) { 
+    const targetTab = ss.getSheetByName(CONFIG.sheets.volunteers);
+    if (targetTab && sheetName === "Form Responses 3") targetTab.appendRow(values);
+    sendEmail(values[3], values[1], "Volunteer"); 
+  } 
+  // Form 2: Logs data ONLY to the Leadership tab (No Email)
+  else if (sheetName === "Form Responses 2" || sheetName === CONFIG.sheets.leadership) { 
+    const targetTab = ss.getSheetByName(CONFIG.sheets.leadership);
+    if (targetTab && sheetName === "Form Responses 2") targetTab.appendRow(values);
+  }
+  else if (sheetName === "Form Responses 4" || sheetName === CONFIG.sheets.hours) { 
+    const targetTab = ss.getSheetByName(CONFIG.sheets.hours);
+    if (targetTab && sheetName === "Form Responses 4") targetTab.appendRow(values);
+  }
+  else if (sheetName === "Form Responses 6" || sheetName === CONFIG.sheets.chapters) { 
+    const targetTab = ss.getSheetByName(CONFIG.sheets.chapters);
+    if (targetTab && sheetName === "Form Responses 6") targetTab.appendRow(values);
+    sendEmail(values[2], values[1], "Form_6_Trigger");
+  }
+  // Form 1 (Executive Survey) direct submission router
+  else if (sheetName === "Form Responses 1" || sheetName === CONFIG.sheets.executive) {
+    const targetTab = ss.getSheetByName(CONFIG.sheets.executive);
+    if (targetTab && sheetName === "Form Responses 1") targetTab.appendRow(values);
+    sendEmail(values[4], values[1], "Executive_Welcome");
+  }
+
+if (volSheet && volSheet.getLastRow() > 1) {
+    const volData = volSheet.getDataRange().getValues().slice(1);
+    totalVolunteers = volData.length;
+    
+    volData.forEach(row => {
+      let location = String(row[4] || "").trim(); // Column E
+      if (location && location.includes(",")) {
+        const parts = location.split(",").map(p => p.trim());
+        let rawCountry = parts[parts.length - 1];
+        let country = cleanCountry(rawCountry);
+        
+        if (country) {
+          countries.add(country);
+        }
+      }
+    });
+  }
+
+  // Write results back to counters tab
+  countersSheet.getRange("B2").setValue(totalVolunteers);
+  countersSheet.getRange("B6").setValue(countries.size);}
+
+// ==========================================
+// MASTER SYSTEM COUNT & VOLUNTEER SYNC
+// ==========================================
+
+
+function runSystemCount() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // 1. Automatically copy over missing rows from Form Responses 3 to General Volunteers (Form 3)
+  var srcSheet = ss.getSheetByName("Form Responses 3");
+  var destSheet = ss.getSheetByName(CONFIG.sheets.volunteers);
+  
+  if (srcSheet && destSheet) {
+    var srcData = srcSheet.getDataRange().getValues();
+    if (srcData.length > 1) {
+      var rowsToCopy = srcData.slice(1);
+      var existingDestData = destSheet.getDataRange().getValues();
+      
+      if (existingDestData.length <= 1 && rowsToCopy.length > 0) {
+        rowsToCopy.forEach(function(row) {
+          destSheet.appendRow(row);
+        });
+        Logger.log("Successfully synced " + rowsToCopy.length + " rows to General Volunteers (Form 3).");
+      }
+    }
+  }
+
+  // 2. Safely initialize all sheet variables at the top
+  var countersSheet = ss.getSheetByName(CONFIG.sheets.counters);
+  var volSheet = ss.getSheetByName(CONFIG.sheets.volunteers);
+  var hoursSheet = ss.getSheetByName(CONFIG.sheets.hours);
+  var chapSheet = ss.getSheetByName(CONFIG.sheets.chapters);
+
+  var totalVolunteers = 0;
+  var totalApprovedChapters = 0;
+  var totalHours = 0;
+  var countries = new Set();
+  var states = new Set();
+
+  if (volSheet && volSheet.getLastRow() > 1) {
+    var volData = volSheet.getDataRange().getValues().slice(1);
+    totalVolunteers = volData.length;
+
+    volData.forEach(row => {
+      var location = String(row[4] || "").trim(); // Column E
+      if (location) {
+        var parts = location.split(",").map(p => p.trim());
+        var rawCountry = parts[parts.length - 1];
+        var country = cleanCountry(rawCountry);
+        
+        if (country) {
+          countries.add(country);
+          if (country === "USA" && parts.length >= 2) {
+            states.add(parts[parts.length - 2].toUpperCase());
+          }
+        }
+      }
+    });
+  }
+
+  if (hoursSheet && hoursSheet.getLastRow() > 1) {
+    var hoursData = hoursSheet.getDataRange().getValues().slice(1);
+    hoursData.forEach(row => {
+      if (row[13] === "Approved" || row[13] === "Yes") {
+        var val = parseFloat(row[7]);
+        totalHours += isNaN(val) ? 0 : val; 
+      }
+    });
+  }
+
+  if (chapSheet && chapSheet.getLastRow() > 1) {
+    var chapData = chapSheet.getDataRange().getValues().slice(1);
+    chapData.forEach(row => {
+      if (row[11] === "Approved" || row[11] === "Yes") totalApprovedChapters++;
+    });
+  }
+
+  // 3. Write data back safely using the defined countersSheet variable
+  if (countersSheet) {
+    countersSheet.getRange("B2").setValue(totalVolunteers);
+    countersSheet.getRange("B3").setValue(totalApprovedChapters);
+    countersSheet.getRange("B4").setValue(totalHours);
+    countersSheet.getRange("B5").setValue(states.size);
+    countersSheet.getRange("B6").setValue(countries.size);
+  }
+}
+const cleanCountry = (str) => {
+  if (!str) return "";
+  const s = String(str).toLowerCase().trim();
+  
+  const map = {
+    // --- NORTH AMERICA ---
+    "usa": "USA", "us": "USA", "u.s.": "USA", "u.s.a.": "USA", "united states": "USA", 
+    "united states of america": "USA", "america": "USA", "united states minor outlying islands": "USA",
+    "canada": "Canada", "can": "Canada",
+    "mexico": "Mexico", "méxico": "Mexico", "mex": "Mexico",
+    
+    // --- CENTRAL AMERICA & CARIBBEAN ---
+    "antigua and barbuda": "Antigua and Barbuda", "atg": "Antigua and Barbuda",
+    "bahamas": "Bahamas", "the bahamas": "Bahamas", "bhs": "Bahamas",
+    "barbados": "Barbados", "brb": "Barbados",
+    "belize": "Belize", "blz": "Belize",
+    "costa rica": "Costa Rica", "cri": "Costa Rica",
+    "cuba": "Cuba", "cub": "Cuba",
+    "dominica": "Dominica", "dma": "Dominica",
+    "dominican republic": "Dominican Republic", "dom": "Dominican Republic",
+    "el salvador": "El Salvador", "slv": "El Salvador",
+    "grenada": "Grenada", "grd": "Grenada",
+    "guatemala": "Guatemala", "gtm": "Guatemala",
+    "haiti": "Haiti", "hti": "Haiti",
+    "honduras": "Honduras", "hnd": "Honduras",
+    "jamaica": "Jamaica", "jam": "Jamaica",
+    "nicaragua": "Nicaragua", "nic": "Nicaragua",
+    "panama": "Panama", "pan": "Panama",
+    "saint kitts and nevis": "Saint Kitts and Nevis", "kna": "Saint Kitts and Nevis",
+    "saint lucia": "Saint Lucia", "lca": "Saint Lucia",
+    "saint vincent and the grenadines": "Saint Vincent and the Grenadines", "vct": "Saint Vincent and the Grenadines",
+    "trinidad and tobago": "Trinidad and Tobago", "tto": "Trinidad and Tobago",
+
+    // --- SOUTH AMERICA ---
+    "argentina": "Argentina", "arg": "Argentina",
+    "bolivia": "Bolivia", "bol": "Bolivia",
+    "brazil": "Brazil", "brasil": "Brazil", "bra": "Brazil",
+    "chile": "Chile", "chl": "Chile",
+    "colombia": "Colombia", "col": "Colombia",
+    "ecuador": "Ecuador", "ecu": "Ecuador",
+    "guyana": "Guyana", "guy": "Guyana",
+    "paraguay": "Paraguay", "pry": "Paraguay",
+    "peru": "Peru", "per": "Peru",
+    "suriname": "Suriname", "sur": "Suriname",
+    "uruguay": "Uruguay", "ury": "Uruguay",
+    "venezuela": "Venezuela", "ven": "Venezuela",
+
+    // --- EUROPE ---
+    "uk": "United Kingdom", "u.k.": "United Kingdom", "united kingdom": "United Kingdom", 
+    "great britain": "United Kingdom", "britain": "United Kingdom", "england": "United Kingdom", 
+    "scotland": "United Kingdom", "wales": "United Kingdom", "northern ireland": "United Kingdom", "gbr": "United Kingdom",
+    "albania": "Albania", "alb": "Albania",
+    "andorra": "Andorra", "and": "Andorra",
+    "austria": "Austria", "aut": "Austria",
+    "belarus": "Belarus", "blr": "Belarus",
+    "belgium": "Belgium", "bel": "Belgium",
+    "bosnia and herzegovina": "Bosnia and Herzegovina", "bih": "Bosnia and Herzegovina",
+    "bulgaria": "Bulgaria", "bgr": "Bulgaria",
+    "croatia": "Croatia", "hrv": "Croatia",
+    "cyprus": "Cyprus", "cyp": "Cyprus",
+    "czechia": "Czechia", "czech republic": "Czechia", "cze": "Czechia",
+    "denmark": "Denmark", "dnk": "Denmark",
+    "estonia": "Estonia", "est": "Estonia",
+    "finland": "Finland", "fin": "Finland",
+    "france": "France", "fra": "France",
+    "germany": "Germany", "deutschland": "Germany", "deu": "Germany", "ger": "Germany",
+    "greece": "Greece", "grc": "Greece",
+    "hungary": "Hungary", "hun": "Hungary",
+    "iceland": "Iceland", "isl": "Iceland",
+    "ireland": "Ireland", "republic of ireland": "Ireland", "irl": "Ireland",
+    "italy": "Italy", "italia": "Italy", "ita": "Italy",
+    "kosovo": "Kosovo", "kos": "Kosovo",
+    "latvia": "Latvia", "lva": "Latvia",
+    "liechtenstein": "Liechtenstein", "lie": "Liechtenstein",
+    "lithuania": "Lithuania", "ltu": "Lithuania",
+    "luxembourg": "Luxembourg", "lux": "Luxembourg",
+    "malta": "Malta", "mlt": "Malta",
+    "moldova": "Moldova", "mda": "Moldova",
+    "monaco": "Monaco", "mco": "Monaco",
+    "montenegro": "Montenegro", "mne": "Montenegro",
+    "netherlands": "Netherlands", "holland": "Netherlands", "the netherlands": "Netherlands", "nld": "Netherlands",
+    "north macedonia": "North Macedonia", "macedonia": "North Macedonia", "mkd": "North Macedonia",
+    "norway": "Norway", "nor": "Norway",
+    "poland": "Poland", "pol": "Poland",
+    "portugal": "Portugal", "prt": "Portugal",
+    "romania": "Romania", "rou": "Romania",
+    "russia": "Russia", "russian federation": "Russia", "rus": "Russia",
+    "san marino": "San Marino", "smr": "San Marino",
+    "serbia": "Serbia", "srb": "Serbia",
+    "slovakia": "Slovakia", "svk": "Slovakia",
+    "slovenia": "Slovenia", "svn": "Slovenia",
+    "spain": "Spain", "espana": "Spain", "españa": "Spain", "esp": "Spain",
+    "sweden": "Sweden", "swe": "Sweden",
+    "switzerland": "Switzerland", "che": "Switzerland",
+    "turkey": "Turkey", "türkiye": "Türkiye", "tur": "Turkey",
+    "ukraine": "Ukraine", "ukr": "Ukraine",
+    "vatican city": "Vatican City", "holy see": "Vatican City", "vat": "Vatican City",
+
+    // --- ASIA ---
+    "afghanistan": "Afghanistan", "afg": "Afghanistan",
+    "armenia": "Armenia", "arm": "Armenia",
+    "azerbaijan": "Azerbaijan", "aze": "Azerbaijan",
+    "bahrain": "Bahrain", "bhr": "Bahrain",
+    "bangladesh": "Bangladesh", "bgd": "Bangladesh",
+    "bhutan": "Bhutan", "btn": "Bhutan",
+    "brunei": "Brunei", "brn": "Brunei",
+    "cambodia": "Cambodia", "khm": "Cambodia",
+    "china": "China", "chn": "China", "prc": "China", "people's republic of china": "China",
+    "georgia": "Georgia", "geo": "Georgia",
+    "hong kong": "Hong Kong", "hkg": "Hong Kong", "hk": "Hong Kong",
+    "india": "India", "ind": "India",
+    "indonesia": "Indonesia", "idn": "Indonesia",
+    "iran": "Iran", "iran, islamic republic of": "Iran", "irn": "Iran",
+    "iraq": "Iraq", "irq": "Iraq",
+    "israel": "Israel", "isr": "Israel",
+    "japan": "Japan", "jpn": "Japan",
+    "jordan": "Jordan", "jor": "Jordan",
+    "kazakhstan": "Kazakhstan", "kaz": "Kazakhstan",
+    "kuwait": "Kuwait", "kwt": "Kuwait",
+    "kyrgyzstan": "Kyrgyzstan", "kgz": "Kyrgyzstan",
+    "laos": "Laos", "lao": "Laos",
+    "lebanon": "Lebanon", "lbn": "Lebanon",
+    "macau": "Macau", "mac": "Macau",
+    "malaysia": "Malaysia", "mys": "Malaysia",
+    "maldives": "Maldives", "mdv": "Maldives",
+    "mongolia": "Mongolia", "mng": "Mongolia",
+    "myanmar": "Myanmar", "burma": "Myanmar", "mmr": "Myanmar",
+    "nepal": "Nepal", "npl": "Nepal",
+    "north korea": "North Korea", "democratic people's republic of korea": "North Korea", "prk": "North Korea",
+    "oman": "Oman", "omn": "Oman",
+    "pakistan": "Pakistan", "pak": "Pakistan",
+    "palestine": "Palestine", "pse": "Palestine",
+    "philippines": "Philippines", "phl": "Philippines", "the philippines": "Philippines",
+    "qatar": "Qatar", "qat": "Qatar",
+    "saudi arabia": "Saudi Arabia", "ksa": "Saudi Arabia", "sau": "Saudi Arabia",
+    "singapore": "Singapore", "sgp": "Singapore",
+    "south korea": "South Korea", "korea": "South Korea", "republic of korea": "South Korea", "kor": "South Korea",
+    "sri lanka": "Sri Lanka", "lka": "Sri Lanka",
+    "syria": "Syria", "syr": "Syria",
+    "taiwan": "Taiwan", "twn": "Taiwan",
+    "tajikistan": "Tajikistan", "tjk": "Tajikistan",
+    "thailand": "Thailand", "tha": "Thailand",
+    "timor-leste": "Timor-Leste", "east timor": "Timor-Leste", "tls": "Timor-Leste",
+    "turkmenistan": "Turkmenistan", "tkm": "Turkmenistan",
+    "uae": "UAE", "u.a.e.": "UAE", "united arab emirates": "UAE", "emirates": "UAE", "are": "UAE",
+    "uzbekistan": "Uzbekistan", "uzb": "Uzbekistan",
+    "vietnam": "Vietnam", "vnm": "Vietnam",
+    "yemen": "Yemen", "yem": "Yemen",
+
+    // --- AFRICA ---
+    "algeria": "Algeria", "dza": "Algeria",
+    "angola": "Angola", "ago": "Angola",
+    "benin": "Benin", "ben": "Benin",
+    "botswana": "Botswana", "bwa": "Botswana",
+    "burkina faso": "Burkina Faso", "bfa": "Burkina Faso",
+    "burundi": "Burundi", "bdi": "Burundi",
+    "cabo verde": "Cape Verde", "cape verde": "Cape Verde", "cpv": "Cape Verde",
+    "cameroon": "Cameroon", "cmr": "Cameroon",
+    "central african republic": "Central African Republic", "caf": "Central African Republic",
+    "chad": "Chad", "tcd": "Chad",
+    "comoros": "Comoros", "com": "Comoros",
+    "congo": "Congo", "cog": "Congo",
+    "democratic republic of the congo": "Democratic Republic of the Congo", "cod": "Democratic Republic of the Congo",
+    "djibouti": "Djibouti", "dji": "Djibouti",
+    "egypt": "Egypt", "egy": "Egypt",
+    "equatorial guinea": "Equatorial Guinea", "gnq": "Equatorial Guinea",
+    "eritrea": "Eritrea", "eri": "Eritrea",
+    "eswatini": "Eswatini", "swaziland": "Eswatini", "swz": "Eswatini",
+    "ethiopia": "Ethiopia", "eth": "Ethiopia",
+    "gabon": "Gabon", "gab": "Gabon",
+    "gambia": "Gambia", "the gambia": "Gambia", "gmb": "Gambia",
+    "ghana": "Ghana", "gha": "Ghana",
+    "guinea": "Guinea", "gin": "Guinea",
+    "guinea-bissau": "Guinea-Bissau", "gnb": "Guinea-Bissau",
+    "ivory coast": "Côte d'Ivoire", "cote d'ivoire": "Côte d'Ivoire", "civ": "Côte d'Ivoire",
+    "kenya": "Kenya", "ken": "Kenya",
+    "lesotho": "Lesotho", "lso": "Lesotho",
+    "liberia": "Liberia", "lbr": "Liberia",
+    "libya": "Libya", "lby": "Libya",
+    "madagascar": "Madagascar", "mdg": "Madagascar",
+    "malawi": "Malawi", "mwi": "Malawi",
+    "mali": "Mali", "mli": "Mali",
+    "mauritania": "Mauritania", "mrt": "Mauritania",
+    "mauritius": "Mauritius", "mus": "Mauritius",
+    "morocco": "Morocco", "mar": "Morocco",
+    "mozambique": "Mozambique", "moz": "Mozambique",
+    "namibia": "Namibia", "nam": "Namibia",
+    "niger": "Niger", "ner": "Niger",
+    "nigeria": "Nigeria", "nga": "Nigeria",
+    "rwanda": "Rwanda", "rwa": "Rwanda",
+    "sao tome and principe": "Sao Tome and Principe", "stp": "Sao Tome and Principe",
+    "senegal": "Senegal", "sen": "Senegal",
+    "seychelles": "Seychelles", "syc": "Seychelles",
+    "sierra leone": "Sierra Leone", "sle": "Sierra Leone",
+    "somalia": "Somalia", "som": "Somalia",
+    "south africa": "South Africa", "zaf": "South Africa",
+    "south sudan": "South Sudan", "ssd": "South Sudan",
+    "sudan": "Sudan", "sdn": "Sudan",
+    "tanzania": "Tanzania", "tza": "Tanzania",
+    "togo": "Togo", "tgo": "Togo",
+    "tunisia": "Tunisia", "tun": "Tunisia",
+    "uganda": "Uganda", "uga": "Uganda",
+    "zambia": "Zambia", "zmb": "Zambia",
+    "zimbabwe": "Zimbabwe", "zwe": "Zimbabwe",
+
+    // --- OCEANIA ---
+    "australia": "Australia", "aus": "Australia",
+    "fiji": "Fiji", "fji": "Fiji",
+    "kiribati": "Kiribati", "kir": "Kiribati",
+    "marshall islands": "Marshall Islands", "mhl": "Marshall Islands",
+    "micronesia": "Micronesia", "fsm": "Micronesia",
+    "nauru": "Nauru", "nru": "Nauru",
+    "new zealand": "New Zealand", "nz": "New Zealand", "nzl": "New Zealand",
+    "palau": "Palau", "plw": "Palau",
+    "papua new guinea": "Papua New Guinea", "png": "Papua New Guinea",
+    "samoa": "Samoa", "wsm": "Samoa",
+    "solomon islands": "Solomon Islands", "slb": "Solomon Islands",
+    "tonga": "Tonga", "ton": "Tonga",
+    "tuvalu": "Tuvalu", "tuv": "Tuvalu",
+    "vanuatu": "Vanuatu", "vut": "Vanuatu"
+  };
+
+  // Check dictionary first, fallback to standard Title Case string transformation if unmapped
+  return map[s] || s.replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1).toLowerCase());
+};
+
+  // 2. MASTER US STATE DICTIONARY (Ensures only valid US states are counted)
+  const cleanState = (str) => {
+    const s = String(str).toLowerCase().trim();
+    const map = {
+      "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA",
+      "colorado": "CO", "connecticut": "CT", "delaware": "DE", "florida": "FL", "georgia": "GA",
+      "hawaii": "HI", "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA",
+      "kansas": "KS", "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD",
+      "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS", "missouri": "MO",
+      "montana": "MT", "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ",
+      "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH",
+      "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC",
+      "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT",
+      "virginia": "VA", "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY"
+    };
+    // Return the abbreviation if found, otherwise convert the input to Uppercase/Standard format
+    return map[s] || s.toUpperCase();
+  };
+
+ 
+function checkIndividualMilestones(email, currentApprovedHours, volunteerName) {
+  const ss = SpreadsheetApp.openByUrl(CONFIG.spreadsheetUrl);
+  const hoursSheet = ss.getSheetByName(CONFIG.sheets.hours);
+  if (!hoursSheet) return;
+
+  let baseLifetimeHours = 0;
+  const hoursData = hoursSheet.getDataRange().getValues().slice(1);
+
+  hoursData.forEach(row => {
+    const checkEmail = String(row[2]).toLowerCase().trim();
+    if (checkEmail === email.toLowerCase().trim() && (row[13] === "Approved" || row[13] === "Yes")) {
+      const hoursVal = parseFloat(row[7]);
+      baseLifetimeHours += isNaN(hoursVal) ? 0 : hoursVal;
+    }
+  });
+
+  const milestones = [50, 100, 250, 500];
+  milestones.forEach(ms => {
+    if (baseLifetimeHours >= ms && (baseLifetimeHours - currentApprovedHours) < ms) {
+      sendEmail(email, volunteerName, "Milestone_Volunteer", { hours: ms });
+      Logger.log("Milestone award achieved! Individual reached: " + ms + " Hours.");
+    }
+  });
+}
+// 3. EMAIL & CERTIFICATE ENGINE
+function sendEmail(to, name, type, data = {}) {
+  const conf = CONFIG.templates[type]; // <-- 1. Initialized first so it is defined!
+  
+  let subject = data.subject || (conf ? conf.subject : "Update from All Hearts United");
+  let recipient = CONFIG.TEST_MODE ? CONFIG.adminEmail : to;
+  let attachments = [];
+
+  // ATTEMPT TO GENERATE CERTIFICATE
+  try {
+    if (conf && conf.id) { // Uses conf.id to align with your CONFIG properties
+      const pdf = generateCertificate(conf.id, type, name, data);
+      if (pdf) attachments.push(pdf);
+      Logger.log("Certificate attached successfully.");
+    }
+  } catch (err) {
+    Logger.log("CERTIFICATE ERROR (Email will send without it): " + err.message);
+  }
+
+  // DISPATCH EMAIL
+  try {
+    const emailData = buildEmailBody(type, name, data);
+    GmailApp.sendEmail(recipient, subject, emailData.plainText, { 
+      name: "All Hearts United for Health", 
+      htmlBody: emailData.html,
+      attachments: attachments
+    });
+    Logger.log("Email sent to: " + recipient);
+  } catch (e) {
+    Logger.log("CRITICAL EMAIL ERROR: " + e.message);
+  }
+}
+
+function buildEmailBody(type, name, data) {
+
+  
+  const signoffText = `With profound gratitude and appreciation for your dedicated service,\n\nPari Desai\nFounder & President, All Hearts United for Health`;
+  const signoffHtml = `With profound gratitude and appreciation for your dedicated service,<br><br><b>Pari Desai</b><br>Founder & President, All Hearts United for Health`;
+
+  let mainText = "";
+
+  switch(type) {
+    case "Hours_Accepted": 
+      mainText = `We are very pleased to inform you that your recent service hours submission has been successfully reviewed, verified, and approved by our leadership team. These hours have now been officially recorded and added to your cumulative lifetime total within our master tracking system. Your consistent dedication to cardiovascular health advocacy is truly commendable—thank you so much for your transparency, thorough documentation, and ongoing hard work! Every single hour you contribute brings our communities closer to a world with better heart health education, and we appreciate the time and energy you volunteer to push this vital mission forward.`;
+      break;
+    
+    case "Executive_Welcome": 
+      mainText = `Welcome to the All Hearts United for Health Executive Officer team! We are absolutely thrilled to officially bring you on board as a strategic leader within our national organization. Your exceptional skills, past experience, and deep-rooted commitment to cardiovascular advocacy make you an incredibly valuable addition to our core leadership group. Our executive team will be reaching out to you shortly with specific details regarding our next scheduled executive sync meeting, along with your official leadership onboarding resources and toolkits. Thank you for stepping up to accept this responsibility and for your readiness to make a lasting national impact alongside us!`;
+      break;
+    
+    case "Form_6_Trigger": 
+      mainText = `Congratulations on the official approval of your brand new chapter! We are absolutely thrilled to welcome your community into our rapidly growing national network. To maintain your active status as an official chapter, please complete your initial progress report using our Form 6 submission link found here: ${CONFIG.form6}. Moving forward, please remember that it is a requirement to submit this structural update every 6 months so that we can accurately track, celebrate, and support your local community impact. Expanding our advocacy footprint through dedicated local chapters is absolutely vital to spreading heart health awareness, and your proactive leadership is what makes this growth possible.<br><br>Additionally, please take a brief moment this week to create a dedicated, professional email address specifically for your new chapter. Having a distinct chapter email will ensure that local community members, schools, and partners can reach out to your leadership team directly, significantly increase your outreach footprint, and help you systematically organize your individual members' volunteer hours. If any of your local chapter members request an official certificate of appreciation or milestone award, please email our national team directly so we can generate those materials for them.<br><br>Please do not hesitate to reach out to us if you ever need programmatic guidance, resources, or general advice. Remember, we operate as a family here at All Hearts United, and we are always fully committed to helping your chapter thrive!`;
+      break;
+    
+    case "Chapter": 
+      mainText = `We are absolutely thrilled to officially welcome the ${name} into the All Hearts United for Health family network! Attached to this message you will find your Official Chapter Recognition certificate. We highly encourage you to display this digital credential proudly and to fully utilize the educational toolkits and resource documents available on our website as you grow your local impact. Establishing this chapter marks the official beginning of an incredible journey filled with community service, public education, and meaningful health advocacy in your region. We are eagerly looking forward to seeing the wonderful projects, health fairs, and awareness events that your local team will build in the coming months.`;
+      name = data.leader || "Leader";
+      break;
+    
+    case "Milestone_Volunteer": 
+      mainText = `Congratulations! You have officially reached the incredible milestone of ${data.hours || 0} completed service hours with All Hearts United for Health. Your ongoing, steadfast commitment to heart health advocacy is truly inspiring to everyone in the organization. Attached to this email is your personalized Official Milestone Certificate, which we hope you accept as a token of our deep gratitude for your extraordinary efforts and consistency. Reaching this level of service demonstrates a remarkable degree of reliability, passion, and true altruism. Your volunteer work directly impacts lives by raising critical health awareness, and we are deeply honored to have you working alongside us.`;
+      break;
+    
+    case "Milestone_Chapter": 
+      mainText = `Huge congratulations to the entire team at the ${name}! Under your exceptional and dedicated leadership, your local chapter has officially achieved a phenomenal ${data.hours || 0} cumulative service hours. Attached is your Official Chapter Milestone Certificate recognizing this outstanding collective achievement. We highly encourage you to share this success with your members and even other regional chapters to help inspire the entire network to reach new heights. This milestone is a direct reflection of your team's excellent coordination, resilience, and unwavering dedication to local community health outreach.`;
+      name = data.leader || "Leader";
+      break;
+    case "Volunteer": 
+      let today = new Date();
+      let deadline = new Date("August 4, 2026");
+      let linkText = (today <= deadline) 
+        ? `<br><br><b>SPECIAL OPPORTUNITY:</b> If you are interested in taking on a leadership role, we are currently accepting applications for Executive Officer positions until August 4th. Please fill out this form to apply: ${CONFIG.form2}<br><br>` 
+        : "<br><br>";
+      
+     mainText = `We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.${linkText}Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.`;
+      break;
+    
+    default: 
+      mainText = `We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your individual decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. Attached to this email is your Official Welcome Certificate to mark the beginning of your journey with us. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.`;
+      break;
+  }
+
+  // Safe layout conversions: Clean up extra internal sequence spaces but preserve structural breaks
+  const cleanPlainMain = mainText.replace(/<br>/g, "\n");
+
+  return {
+    plainText: `Hi ${name},\n\n${cleanPlainMain}\n\n$\n\n${signoffText}`,
+    html: `<div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #333;">` +
+          `<p>Hi ${name},</p>` +
+          `<p>${mainText}</p>` +
+          `<p>${signoffHtml}</p>` +
+          `</div>`
+  };
+}
+
+function generateCertificate(id, type, name, data) {
+  try {
+    const file = DriveApp.getFileById(id).makeCopy("Cert_Temp_" + new Date().getTime());
+    const slide = SlidesApp.openById(file.getId());
+    slide.replaceAllText("{{Date Issued}}", new Date().toLocaleDateString());
+    slide.replaceAllText(type.includes("Chapter") ? "{{ChapterName}}" : "{{VolunteerName}}", name);
+    if (data.hours) slide.replaceAllText("{{Hours}}", data.hours.toString());
+    if (data.leader) slide.replaceAllText("{{LeaderName}}", data.leader);
+    slide.saveAndClose();
+    const blob = file.getAs(MimeType.PDF);
+    file.setTrashed(true);
+    return blob;
+  } catch(err) {
+    Logger.log("Certificate generation skipped or failed template matching: " + err.message);
+    return null;
+  }
+}
+
+// 4. MANUAL APPROVAL HANDLING
+function installedOnEdit(e) {
+  if (!e || !e.range) return;
+  
+  var range = e.range;
+  var sheet = range.getSheet();
+  var sheetName = sheet.getName();
+  var col = range.getColumn();
+  var row = range.getRow();
+  var val = range.getValue().toString().trim();
+  
+  Logger.log("Edit detected: " + sheetName + " | Col: " + col + " | Val: " + val);
+
+  // ==========================================
+  // LOGIC A: Chapters & Rosters (Column L / 12)
+  // ==========================================
+  if (sheetName === "Chapters & Rosters (Form 5 & 6)" && col === 12 && val === "Approved") {
+    Logger.log("MATCH FOUND (Form 5 & 6): Starting email...");
+    var rowData = sheet.getRange(row, 1, 1, 12).getValues()[0];
+    
+    var email = rowData[2]; 
+    var chapterName = rowData[3];
+    var leaderName = rowData[1];
+    
+    if (email && email.includes("@")) {
+      sendEmail(email, chapterName, "Chapter", { leader: leaderName });
+      sheet.getRange(row, 12).setValue("Yes");
+      runSystemCount();
+      Logger.log("SUCCESS: Email sent to " + email);
+    } else {
+      Logger.log("FAILED: Invalid email in row " + row);
+    }
+  }
+
+  // ==========================================
+  // LOGIC B: Form 2 Approval Logic (Column J / 10)
+  // ==========================================
+  if (sheetName === CONFIG.sheets.leadership && col === 10 && val === "Approved") {
+    Logger.log("MATCH FOUND (Form 2 Leadership)...");
+    var ss = sheet.getParent();
+    var execSheet = ss.getSheetByName(CONFIG.sheets.executive);
+    var rowData = sheet.getRange(row, 1, 1, 12).getValues()[0];
+    
+    if (execSheet) {
+      execSheet.appendRow([
+        rowData[0], rowData[1], rowData[2], rowData[3], 
+        rowData[4], rowData[5], rowData[6], rowData[7], 
+        "Approved"
+      ]);
+    }
+    
+    sendEmail(rowData[4], rowData[1], "Executive_Welcome");
+    sheet.getRange(row, 11).setValue("Sent"); 
+    Logger.log("SUCCESS: Form 2 leader processed.");
+  }
+}
+
+// Old standalone functions consolidated into the trigger above to prevent errors
+function approvedChaptersTrigger(e) { installedOnEdit(e); }
+function onEdit(e) { /* Simple triggers bypass emails; use installable trigger instead */ }
+// 5. MONTHLY EXECUTIVE DISPATCH REPORT
+function monthlyRosterReport() {
+  runSystemCount();
+  const ss = SpreadsheetApp.openByUrl(CONFIG.spreadsheetUrl);
+  const counters = ss.getSheetByName(CONFIG.sheets.counters);
+  if (!counters) return;
+
+  const data = counters.getRange("A2:B6").getValues();
+  let html = "<h3>Monthly All Hearts United Summary Report</h3><table border='1' style='border-collapse: collapse; width: 350px;'><tr style='background-color: #f2f2f2;'><th>Metric</th><th>Count</th></tr>";
+  for (let i = 0; i < data.length; i++) {
+    if(data[i][0]) html += "<tr><td><b>" + data[i][0] + "</b></td><td style='text-align: center;'>" + data[i][1] + "</td></tr>";
+  }
+  html += "</table><p>Keep up the great work!</p>";
+  
+  GmailApp.sendEmail(CONFIG.adminEmail, "Monthly System Summary - All Hearts United", "", { htmlBody: html });
+}
+
+function createMonthlyTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach(t => { if(t.getHandlerFunction() === "monthlyRosterReport") ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("monthlyRosterReport").timeBased().onMonthDay(1).atHour(8).create();
+}
+function processAllExistingData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // Define what to sync: {source: "Raw Tab Name", dest: "Master Tab Name"}
+  const syncMap = [
+    { src: "Form Responses 3", dest: CONFIG.sheets.volunteers },
+    { src: "Form Responses 4", dest: CONFIG.sheets.hours },
+    { src: "Form Responses 5", dest: CONFIG.sheets.chapters },
+    { src: "Form Responses 1", dest: CONFIG.sheets.executive }
+  ];
+
+  syncMap.forEach(item => {
+    const srcSheet = ss.getSheetByName(item.src);
+    const destSheet = ss.getSheetByName(item.dest);
+    
+    if (srcSheet && destSheet) {
+      const data = srcSheet.getDataRange().getValues();
+      if (data.length > 1) {
+        // Skips the header row (slice(1)) and appends to the destination
+        const rowsToCopy = data.slice(1);
+        rowsToCopy.forEach(row => destSheet.appendRow(row));
+        Logger.log("Processed " + rowsToCopy.length + " rows from " + item.src);
+      }
+    }
+  });
+  
+  runSystemCount(); // Refresh your dashboard metrics
+  Logger.log("Sync complete! Check your master tabs.");
+}
+function debugChapterRow() {
+  const ss = SpreadsheetApp.openByUrl(CONFIG.spreadsheetUrl);
+  const sheet = ss.getSheetByName(CONFIG.sheets.chapters);
+  const activeCell = sheet.getActiveCell();
+  
+  Logger.log("Sheet Name: " + sheet.getName());
+  Logger.log("Column Number: " + activeCell.getColumn());
+  Logger.log("Value: " + activeCell.getValue());
+  
+  if (sheet.getName() === CONFIG.sheets.chapters && activeCell.getColumn() === 11 && activeCell.getValue() === "Approved") {
+    Logger.log("DEBUG: All conditions met. Triggering manual test...");
+    const rowData = sheet.getRange(activeCell.getRow(), 1, 1, sheet.getLastColumn()).getValues()[0];
+    sendEmail(rowData[2], rowData[3], "Chapter", { leader: rowData[1] });
+  } else {
+    Logger.log("DEBUG: Conditions NOT met. Check your Tab Name and Column Number!");
+  }
+}
+function testApprovalLogic() {
+  const ss = SpreadsheetApp.openByUrl(CONFIG.spreadsheetUrl);
+  const sheet = ss.getSheetByName("Chapters & Rosters (Form 5 & 6)"); //
+  const data = sheet.getDataRange().getValues();
+  
+  // Find the row that says "Approved"
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][10] === "Approved") { // Column 11 is index 10
+      Logger.log("Found 'Approved' at row " + (i + 1));
+      sendEmail(data[i][2], data[i][3], "Chapter", { leader: data[i][1] });
+      Logger.log("Email command sent for row " + (i + 1));
+      return;
+    }
+  }
+  Logger.log("No row with 'Approved' found in Column 11.");
+}
+function onEdit(e) {
+  // 1. Safety check to stop it from running on every single cell
+  if (!e || !e.range) return;
+  
+  var sheet = e.range.getSheet();
+  var sheetName = sheet.getName();
+  var col = e.range.getColumn();
+  var val = e.range.getValue().toString().trim();
+  
+  // 2. LOG EVERYTHING so we can see it in the Executions tab
+  Logger.log("Edit detected on: " + sheetName + " | Column: " + col + " | Value: " + val);
+
+  // 3. Match your specific requirements
+  if (sheetName === "Chapters & Rosters (Form 5 & 6)" && col === 10 && val === "Approved") {
+    Logger.log("MATCH FOUND: Starting automated email sequence...");
+    
+    var row = e.range.getRow();
+    var rowData = sheet.getRange(row, 1, 1, 12).getValues()[0];
+    
+    // Data mapping: Col C (Index 2) = Email, Col D (Index 3) = Chapter, Col B (Index 1) = President
+    var email = rowData[2]; 
+    var chapterName = rowData[3];
+    var presidentName = rowData[1];
+    
+    if (email && email.includes("@")) {
+      sendEmail(email, chapterName, "Chapter", { leader: presidentName });
+      sheet.getRange(row, 12).setValue("Yes");
+      runSystemCount();
+      Logger.log("SUCCESS: Email sent to " + email);
+    } else {
+      Logger.log("FAILED: No valid email found in row " + row);
+    }
+  }
+}
+
+  function sendLeadershipEmails() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("Leadership Applications (Form 2)");
+  
+  if (!sheet) {
+    Logger.log("Error: Could not find 'Leadership Applications (Form 2)' tab.");
+    return;
+  }
+
+  var data = sheet.getDataRange().getValues();
+  var startRow = 1; // Skips header row (Row 1)
+
+function sendLeadershipEmails() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("Leadership Applications (Form 2)");
+  
+  function sendLeadershipEmails() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("Leadership Applications (Form 2)");
+  
+  if (!sheet) {
+    Logger.log("Error: Could not find 'Leadership Applications (Form 2)' tab.");
+    return;
+  }
+
+  var data = sheet.getDataRange().getValues();
+
+  for (var i = 1; i < data.length; i++) {
+    var rowData = data[i];
+    var rowNum = i + 1;
+
+    var applicantName = rowData[1];  // Col B (Full Name)
+    var email         = rowData[3];  // Col D (Email Address)
+    var status        = rowData[9]  ? rowData[9].toString().trim().toLowerCase() : "";  // Col J (Status)
+    var emailSent     = rowData[10] ? rowData[10].toString().trim().toLowerCase() : ""; // Col K (Notification Email Sent?)
+    var assignedRole  = rowData[11] ? rowData[11].toString().trim() : "";               // Col L (Assigned Position)
+
+    // Skip rows where email has already been marked as Sent/Yes
+    if (emailSent === "sent" || emailSent === "yes") {
+      continue;
+    }
+
+    if (email && email.includes("@")) {
+      
+      // APPROVED BRANCH (Matches "approved", "approve", "accept", etc.)
+      if (status.indexOf("approve") !== -1 || status.indexOf("accept") !== -1) {
+        var roleToSend = assignedRole !== "" ? assignedRole : rowData[4]; 
+        
+        sendEmail(email, roleToSend, "Leadership Approval", { leader: applicantName });
+        sheet.getRange(rowNum, 11).setValue("Sent"); // Mark Col K as Sent
+        Logger.log("SUCCESS: Approval email sent to " + email + " for role: " + roleToSend);
+      } 
+      
+      // DENIED BRANCH (Matches "denied", "deny", "rejected", "reject")
+      else if (status.indexOf("deni") !== -1 || status.indexOf("reject") !== -1) {
+        sendEmail(email, "", "Leadership Denial", { leader: applicantName });
+        sheet.getRange(rowNum, 11).setValue("Sent"); // Mark Col K as Sent
+        Logger.log("SUCCESS: Rejection email sent to " + email);
+      }
+    }
+  }
+}}}
+// ==========================================
+// LEADERSHIP EMAIL TEMPLATES & DISPATCHER
+// ==========================================
+
+/**
+ * Builds custom body text for leadership acceptance and denial emails.
+ */
+function getLeadershipEmailTemplate(type, name, role) {
+  var subject = "Leadership Application Status Update – All Hearts United for Health";
+  var body = "";
+
+  if (type === "Leadership Approval") {
+    body = "Dear " + name + ",\n\n" +
+           "Please disregard any previous automated email sent in error.\n\n" +
+           "We are pleased to inform you that your leadership application for All Hearts United for Health has been APPROVED!\n\n" +
+           "Position: " + role + "\n\n" +
+           "We are excited to have you join our leadership team. We will follow up shortly with onboarding details and next steps.\n\n" +
+           "Best regards,\n" +
+           "All Hearts United for Health Leadership Team";
+  } else if (type === "Leadership Denial") {
+    body = "Dear " + name + ",\n\n" +
+           "Please disregard any previous automated email sent in error.\n\n" +
+           "Thank you for taking the time to apply for a leadership position with All Hearts United for Health.\n\n" +
+           "After careful review of all applications, we regret to inform you that we are unable to offer you a leadership role at this time. We deeply appreciate your interest in supporting our mission and encourage you to stay involved as a general volunteer.\n\n" +
+           "Best regards,\n" +
+           "All Hearts United for Health Leadership Team";
+  }
+
+  return { subject: subject, body: body };
+}
+
+/**
+ * Processes approved and denied applicants on the Leadership Applications tab.
+ */
+function sendLeadershipEmails() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("Leadership Applications (Form 2)");
+  
+  if (!sheet) {
+    Logger.log("Error: Could not find 'Leadership Applications (Form 2)' tab.");
+    return;
+  }
+
+  var data = sheet.getDataRange().getValues();
+
+  for (var i = 1; i < data.length; i++) {
+    var rowData = data[i];
+    var rowNum = i + 1;
+
+    var applicantName = rowData[1];  // Col B (Full Name)
+    var email         = rowData[3];  // Col D (Email Address)
+    var status        = rowData[9]  ? rowData[9].toString().trim().toLowerCase() : "";  // Col J (Status)
+    var emailSent     = rowData[10] ? rowData[10].toString().trim().toLowerCase() : ""; // Col K (Notification Email Sent?)
+    var assignedRole  = rowData[11] ? rowData[11].toString().trim() : "";               // Col L (Assigned Position)
+
+    // Skip rows where email has already been marked as Sent or Yes
+    if (emailSent === "sent" || emailSent === "yes") {
+      continue;
+    }
+
+    if (email && email.includes("@")) {
+      
+      // APPROVED BRANCH
+      if (status.indexOf("approve") !== -1 || status.indexOf("accept") !== -1) {
+        var roleToSend = assignedRole !== "" ? assignedRole : rowData[4]; 
+        var template = getLeadershipEmailTemplate("Leadership Approval", applicantName, roleToSend);
+        
+        MailApp.sendEmail(email, template.subject, template.body);
+        sheet.getRange(rowNum, 11).setValue("Sent"); // Mark Col K as Sent
+        Logger.log("SUCCESS: Approval email sent to " + email + " for role: " + roleToSend);
+      } 
+      
+      // DENIED BRANCH
+      else if (status.indexOf("deni") !== -1 || status.indexOf("reject") !== -1) {
+        var template = getLeadershipEmailTemplate("Leadership Denial", applicantName, "");
+        
+        MailApp.sendEmail(email, template.subject, template.body);
+        sheet.getRange(rowNum, 11).setValue("Sent"); // Mark Col K as Sent
+        Logger.log("SUCCESS: Rejection email sent to " + email);
+      }
+    }
+  }
+}
+// ==========================================
+// LEADERSHIP EMAIL TEST FUNCTION
+// ==========================================
+
+/**
+ * TEST FUNCTION: Sends email previews to pari.desaii18@gmail.com instead of applicants.
+ * Will NOT mark Column K as "Sent" on your spreadsheet.
+ */
+function sendLeadershipEmailsTest() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("Leadership Applications (Form 2)");
+  
+  if (!sheet) {
+    Logger.log("Error: Could not find 'Leadership Applications (Form 2)' tab.");
+    return;
+  }
+
+  var myEmail = "pari.desaii18@gmail.com"; 
+  var data = sheet.getDataRange().getValues();
+
+  for (var i = 1; i < data.length; i++) {
+    var rowData = data[i];
+
+    var applicantName = rowData[1];  // Col B (Full Name)
+    var status        = rowData[9]  ? rowData[9].toString().trim().toLowerCase() : "";  // Col J (Status)
+    var emailSent     = rowData[10] ? rowData[10].toString().trim().toLowerCase() : ""; // Col K (Notification Email Sent?)
+    var assignedRole  = rowData[11] ? rowData[11].toString().trim() : "";               // Col L (Assigned Position)
+
+    // Skip rows already marked as Sent
+    if (emailSent === "sent" || emailSent === "yes") {
+      continue;
+    }
+// ==========================================
+// LEADERSHIP EMAIL TEMPLATES & TEST FUNCTION
+// ==========================================
+
+/**
+ * Builds custom body text for leadership acceptance and denial emails.
+ */
+function getLeadershipEmailTemplate(type, name, role) {
+  var subject = "Leadership Application Status Update – All Hearts United for Health";
+  var body = "";
+
+  if (type === "Leadership Approval") {
+    body = "Dear " + name + ",\n\n" +
+           "Please disregard any previous automated email sent in error.\n\n" +
+           "We are pleased to inform you that your leadership application for All Hearts United for Health has been APPROVED!\n\n" +
+           "Position: " + role + "\n\n" +
+           "We are excited to have you join our leadership team. We will follow up shortly with onboarding details and next steps.\n\n" +
+           "Best regards,\n" +
+           "All Hearts United for Health Leadership Team";
+  } else if (type === "Leadership Denial") {
+    body = "Dear " + name + ",\n\n" +
+           "Please disregard any previous automated email sent in error.\n\n" +
+           "Thank you for taking the time to apply for a leadership position with All Hearts United for Health.\n\n" +
+           "After careful review of all applications, we regret to inform you that we are unable to offer you a leadership role at this time. We deeply appreciate your interest in supporting our mission and encourage you to stay involved as a general volunteer.\n\n" +
+           "Best regards,\n" +
+           "All Hearts United for Health Leadership Team";
+  }
+
+  return { subject: subject, body: body };
+}
+
+/**
+ * TEST FUNCTION: Sends email previews to pari.desaii18@gmail.com instead of applicants.
+ */
+function sendLeadershipEmailsTest() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("Leadership Applications (Form 2)");
+  
+  if (!sheet) {
+    Logger.log("Error: Could not find 'Leadership Applications (Form 2)' tab.");
+    return;
+  }
+
+  var myEmail = "pari.desaii18@gmail.com"; 
+  var data = sheet.getDataRange().getValues();
+
+  for (var i = 1; i < data.length; i++) {
+    var rowData = data[i];
+
+    var applicantName = rowData[1];  // Col B (Full Name)
+    var status        = rowData[9]  ? rowData[9].toString().trim().toLowerCase() : "";  // Col J (Status)
+    var emailSent     = rowData[10] ? rowData[10].toString().trim().toLowerCase() : ""; // Col K (Notification Email Sent?)
+    var assignedRole  = rowData[11] ? rowData[11].toString().trim() : "";               // Col L (Assigned Position)
+
+    // Skip rows already marked as Sent or Yes
+    if (emailSent === "sent" || emailSent === "yes") {
+      continue;
+    }
+
+    // APPROVED BRANCH
+    if (status.indexOf("approve") !== -1 || status.indexOf("accept") !== -1) {
+      var roleToSend = assignedRole !== "" ? assignedRole : rowData[4]; 
+      var template = getLeadershipEmailTemplate("Leadership Approval", applicantName, roleToSend);
+      
+      MailApp.sendEmail(myEmail, "[TEST RUN] " + template.subject, template.body);
+      Logger.log("TEST SUCCESS: Approval preview sent to " + myEmail + " for " + applicantName);
+    } 
+    
+    // DENIED BRANCH
+    else if (status.indexOf("deni") !== -1 || status.indexOf("reject") !== -1) {
+      var template = getLeadershipEmailTemplate("Leadership Denial", applicantName, "");
+      
+      MailApp.sendEmail(myEmail, "[TEST RUN] " + template.subject, template.body);
+      Logger.log("TEST SUCCESS: Denial preview sent to " + myEmail + " for " + applicantName);
+    }
+  }
+}}}
+/**
+ * Quick Test: Sends 1 acceptance and 1 denial sample directly to pari.desaii18@gmail.com
+ */
+/**
+ * Deduplicates the active tab by checking both Name (Column B) and Email (Column C).
+ * Select the tab you want to clean (e.g. "General Forms"), then click Run.
+ */
+/**
+ * Deduplicates the active tab by checking all columns for valid email addresses
+ * and performing a strict normalized duplicate check across Name and Email.
+ */
+function removeDuplicateVolunteers() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var data = sheet.getDataRange().getValues();
+  
+  if (data.length <= 1) {
+    Logger.log("Sheet is empty or only has headers.");
+    return;
+  }
+  
+  var seenKeys = new Set();
+  var rowsToKeep = [data[0]]; // Retain header row
+  var duplicatesRemoved = 0;
+  
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    
+    // 1. Scan the entire row to dynamically locate the email address
+    var primaryEmail = "";
+    for (var c = 0; c < row.length; c++) {
+      var cellVal = String(row[c] || "").trim().toLowerCase();
+      if (cellVal.indexOf("@") !== -1 && cellVal.indexOf(".") !== -1) {
+        primaryEmail = cellVal;
+        break;
+      }
+    }
+    
+    // 2. Normalize full name (Column B) and remove extra spacing/accents
+    var name = String(row[1] || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+    
+    // 3. Construct unique identifier priority: Email > Normalized Name > Full Row Hash
+    var identifier = "";
+    if (primaryEmail) {
+      identifier = "email:" + primaryEmail;
+    } else if (name.length > 0) {
+      identifier = "name:" + name;
+    } else {
+      identifier = "row:" + row.join("|").toLowerCase().trim();
+    }
+    
+    // 4. Deduplicate
+    if (!seenKeys.has(identifier)) {
+      seenKeys.add(identifier);
+      rowsToKeep.push(row);
+    } else {
+      duplicatesRemoved++;
+    }
+  }
+  
+  // Clear and rewrite deduplicated data safely
+  if (duplicatesRemoved > 0) {
+    sheet.clearContents();
+    sheet.getRange(1, 1, rowsToKeep.length, rowsToKeep[0].length).setValues(rowsToKeep);
+    SpreadsheetApp.flush();
+    Logger.log("Deduplication complete. Removed " + duplicatesRemoved + " duplicates. Retained " + rowsToKeep.length + " unique rows.");
+  } else {
+    Logger.log("No duplicates found to remove.");
+  }
+}
+/**
+ * Safely normalizes location strings from Column E to accurately count distinct countries.
+ */
+function getUniqueCountryCount(volData) {
+  const countries = new Set();
+  
+  // Guard clause: if volData is missing or empty, safely return 0 instead of crashing
+  if (!volData || !Array.isArray(volData)) {
+    return 0;
+  }
+  
+  volData.forEach(row => {
+    let location = String(row[4] || "").trim(); // Column E
+    if (location && location.includes(",")) {
+      const parts = location.split(",").map(p => p.trim());
+      let rawCountry = parts[parts.length - 1].toUpperCase();
+
+      // Standardize country variants down to the exact 3 core countries
+      if (rawCountry.includes("US") || rawCountry.includes("UNITED STATES") || rawCountry.includes("U.S.") || rawCountry.includes("AMERICA")) {
+        countries.add("USA");
+      } else if (rawCountry.includes("CANADA")) {
+        countries.add("Canada");
+      } else if (rawCountry.includes("UK") || rawCountry.includes("UNITED KINGDOM") || rawCountry.includes("U.K.") || rawCountry.includes("BRITAIN")) {
+        countries.add("UK");
+      }
+    }
+  });
+  
+  return countries.size;
+}

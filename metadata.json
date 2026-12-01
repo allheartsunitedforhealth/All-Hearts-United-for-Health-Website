@@ -1,0 +1,6 @@
+{
+  "name": "All Hearts United",
+  "description": "Cardiovascular health nonprofit community with member volunteer hour tracking, daily research-backed heart facts, volunteer & research catalog, courses, and partnerships.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
