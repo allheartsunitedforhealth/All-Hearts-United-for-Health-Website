@@ -2,10 +2,13 @@ import type {
   ChapterDirectoryEntry,
   CourseItem,
   FunFact,
+  PublishedWork,
   SiteMediaItem,
   UpcomingEvent,
   VolunteerTrack,
 } from '../types';
+
+export const SEED_PUBLISHED_WORKS: PublishedWork[] = [];
 
 export const SEED_FUN_FACTS: FunFact[] = [
   {

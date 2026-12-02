@@ -1,11 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Lightbulb } from 'lucide-react';
-import type { User } from 'firebase/auth';
-import type { SuggestionCategory } from '../types';
+import type { AppSessionUser, SuggestionCategory } from '../types';
 import { validateSuggestionInput } from '../utils/cardioDomain';
 
 interface SuggestionsSectionProps {
-  user: User | null;
+  user: AppSessionUser | null;
   onSubmitSuggestion: (input: {
     authorName: string;
     authorEmail: string;
@@ -37,6 +36,11 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (user?.displayName && !authorName) setAuthorName(user.displayName);
+    if (user?.email && !authorEmail) setAuthorEmail(user.email);
+  }, [user?.displayName, user?.email]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,7 +74,9 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
       setDetails('');
       setResearchCitation('');
       setConfirmation(
-        'Thank you! Your suggestion has been sent to the All Hearts United team for review.'
+        category === 'Research-Backed Fun Fact'
+          ? 'Thank you! Your fun fact suggestion was emailed immediately to Yuvi, Vini, and Nikhil (Fun Fact Portal).'
+          : 'Thank you! Your suggestion was emailed immediately to Yuvi & Vini for review.'
       );
     } catch (submitErr) {
       setError(
@@ -82,18 +88,18 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
   };
 
   return (
-    <section id="suggestions" className="scroll-mt-20 py-16 sm:py-20 bg-[#FDF2EC]">
-      <div className="max-w-7xl mx-auto px-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+    <section id="suggestions" className="scroll-mt-20 py-12 sm:py-20 bg-[#FDF2EC]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 items-start">
           <div className="lg:col-span-5 space-y-4">
             <p className="text-xs font-medium uppercase tracking-widest text-[#801824]">
-              11. Community Co-Creation
+              05. Fun Facts &amp; Suggestions
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
               Suggest Fun Facts, Events &amp; Volunteer Ideas
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Help shape our cardiovascular catalog. Share a peer-reviewed heart fact for our daily spotlight, propose a neighborhood wellness event, or suggest a new volunteer initiative.
+              Help shape our cardiovascular catalog. Every submission immediately emails Yuvi &amp; Vini, and Research-Backed Fun Facts route straight to Nikhil&apos;s Fun Fact Suggestion Portal.
             </p>
             <ul className="space-y-2.5 pt-2 text-xs text-[#5E514C]">
               <li>
@@ -110,7 +116,7 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
 
           <form
             onSubmit={handleSubmit}
-            className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-6 sm:p-8 space-y-4"
+            className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-8 space-y-4"
           >
             <div className="flex items-center gap-2 mb-1">
               <Lightbulb className="w-5 h-5 text-[#801824]" aria-hidden="true" />
@@ -125,7 +131,7 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
                   key={cat}
                   type="button"
                   onClick={() => setCategory(cat)}
-                  className={`py-2 px-2.5 text-xs font-semibold rounded-md transition-colors ${
+                  className={`py-2.5 px-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors ${
                     category === cat
                       ? 'bg-white text-[#1D1716] shadow-xs'
                       : 'text-[#5E514C] hover:text-[#1D1716]'

@@ -20,14 +20,15 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import type {
   AiReviewVerdict,
+  AppSessionUser,
   ChapterDirectoryEntry,
   HourCategory,
   HourLog,
   MemberProfile,
   MemberTrack,
+  UpcomingEvent,
   VolunteerTrack,
 } from '../types';
 import {
@@ -46,6 +47,7 @@ import {
   PUBLISHING_TERMS_AND_CONDITIONS,
   validateHourLogInput,
 } from '../utils/cardioDomain';
+import { classifyAndSortEvents } from '../utils/cardioDomain';
 
 interface UploadedPhotoItem {
   id: string;
@@ -64,14 +66,17 @@ interface AttachedDeliverableFile {
 }
 
 interface MemberHoursPortalProps {
-  user: User | null;
+  user: AppSessionUser | null;
   profile: MemberProfile | null;
   isAdmin?: boolean;
   logs: HourLog[];
   tracks: VolunteerTrack[];
   chapters?: ChapterDirectoryEntry[];
+  upcomingEvents?: UpcomingEvent[];
   selectedCategory?: HourCategory;
   onSelectCategory?: (category: HourCategory) => void;
+  selectedCompetitionId?: string;
+  onSelectCompetitionId?: (competitionId: string) => void;
   isLoadingLogs: boolean;
   onOpenAuthModal: () => void;
   onOpenExistingMemberModal?: () => void;
@@ -93,6 +98,8 @@ interface MemberHoursPortalProps {
       | 'full_name'
       | 'internal_only';
     copyrightTermsAccepted: boolean;
+    competitionEventId?: string;
+    competitionTitle?: string;
     imageBase64?: string;
     imageMimeType?: string;
     images?: Array<{ base64: string; mimeType: string }>;
@@ -225,8 +232,11 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
   logs,
   tracks,
   chapters = [],
+  upcomingEvents = [],
   selectedCategory,
   onSelectCategory,
+  selectedCompetitionId = '',
+  onSelectCompetitionId,
   isLoadingLogs,
   onOpenAuthModal,
   onOpenExistingMemberModal,
@@ -238,6 +248,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
   const [category, setCategory] = useState<HourCategory>(
     selectedCategory || 'Digital Graphic Design'
   );
+  const [competitionId, setCompetitionId] = useState(selectedCompetitionId || '');
   const [quantityOrDuration, setQuantityOrDuration] = useState('1');
   const [requestedHours, setRequestedHours] = useState('1');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -273,6 +284,22 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
     profile?.track || 'Community Outreach'
   );
   const [locationInput, setLocationInput] = useState(profile?.location || '');
+
+  const activeCompetitions = useMemo(() => {
+    const classified = classifyAndSortEvents(upcomingEvents, Date.now());
+    const pool = [
+      ...(classified.closestUpcoming ? [classified.closestUpcoming] : []),
+      ...classified.otherUpcoming,
+      ...classified.comingSoon,
+    ];
+    return pool.filter((ev) => ev.eventType === 'Competition');
+  }, [upcomingEvents]);
+
+  useEffect(() => {
+    if (selectedCompetitionId !== undefined) {
+      setCompetitionId(selectedCompetitionId);
+    }
+  }, [selectedCompetitionId]);
 
   useEffect(() => {
     if (selectedCategory) {
@@ -516,6 +543,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
         return;
       }
 
+      const matchedComp = activeCompetitions.find((c) => c.id === competitionId);
       const res = await onLogHours({
         opportunityTitle,
         category,
@@ -531,6 +559,8 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
         copyrightTermsAccepted: optedInToWebsitePublish
           ? copyrightTermsAccepted
           : false,
+        competitionEventId: matchedComp?.id || undefined,
+        competitionTitle: matchedComp?.title || undefined,
         imageBase64: imagesPayload[0]?.base64,
         imageMimeType: imagesPayload[0]?.mimeType,
         images: imagesPayload,
@@ -539,63 +569,49 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
         activeTrack,
       });
 
-      if (res?.verdict) {
-        if (res.verdict.approved) {
-          const certTrig = res.certificateTriggered;
-          const certNote = certTrig
-            ? certTrig.emailed
-              ? `Goal/milestone reached (${certTrig.hoursAwarded} hrs)! Your Official Individual Volunteer Certificate was emailed directly to ${certTrig.recipientEmail}.`
-              : `Goal/milestone reached (${certTrig.hoursAwarded} hrs)! Your Official Individual Volunteer Certificate has been queued for email delivery to ${certTrig.recipientEmail} (certificates are delivered via email only).`
-            : undefined;
-          setSubmissionFeedback({
-            type: 'approved',
-            headline: `Approved & Verified: +${res.creditedHours.toFixed(2)} hours credited under "${category}"!`,
-            certificateNote: certNote,
-            verdict: res.verdict,
-            emailSent: res.emailSentToSubmitter,
-            recipientEmail: res.entry.submitterEmail || user?.email || '',
-          });
-          setOpportunityTitle('');
-          setProjectUrl('');
-          setSubmissionText('');
-          setNotes('');
-          setProofImages([]);
-          setCleanFiles([]);
-          setInstagramOptIn(false);
-          setPublicationConsent('');
-          setCopyrightTermsAccepted(false);
-        } else {
-          setSubmissionFeedback({
-            type: 'denied',
-            headline: `Revision Needed: 0 hours credited yet — personalized feedback recorded${
-              res.emailSentToSubmitter && res.entry.submitterEmail
-                ? ` and emailed to ${res.entry.submitterEmail}`
-                : ''
-            }.`,
-            verdict: res.verdict,
-            emailSent: res.emailSentToSubmitter,
-            recipientEmail: res.entry.submitterEmail || user?.email || '',
-          });
-        }
+      const isResearchRoute = isWritingCategory;
+      const officerTargetLabel = isResearchRoute
+        ? 'Nikhil (Publishing & Research Portal)'
+        : 'Yuvi & Vini (Volunteer Coordinators)';
+
+      if (res?.entry.status === 'verified') {
+        const certTrig = res.certificateTriggered;
+        const certNote = certTrig
+          ? certTrig.emailed
+            ? `Goal/milestone reached (${certTrig.hoursAwarded} hrs)! Your Official Individual Volunteer Certificate was emailed directly to ${certTrig.recipientEmail}.`
+            : `Goal/milestone reached (${certTrig.hoursAwarded} hrs)! Your Official Individual Volunteer Certificate has been queued for email delivery to ${certTrig.recipientEmail}.`
+          : undefined;
+        setSubmissionFeedback({
+          type: 'approved',
+          headline: `Verified: +${res.creditedHours.toFixed(2)} hours credited under "${category}"!`,
+          certificateNote: certNote,
+          verdict: res.verdict,
+          emailSent: res.emailSentToSubmitter,
+          recipientEmail: res.entry.submitterEmail || user?.email || '',
+        });
       } else {
         setSubmissionFeedback({
           type: 'pending',
-          headline:
-            res?.aiError ||
-            `Submitted "${opportunityTitle}" (${numericRequestedHours.toFixed(2)} hrs) for manual founder verification.`,
-          verdict: null,
-          emailSent: false,
-          recipientEmail: user?.email || '',
+          headline: `Submitted for Officer Review (Pending Approval): Routed to ${officerTargetLabel}${
+            matchedComp ? ` · Entered in Competition: ${matchedComp.title}` : ''
+          }.`,
+          verdict: res?.verdict || null,
+          emailSent: Boolean(res?.emailSentToSubmitter),
+          recipientEmail: res?.entry.submitterEmail || user?.email || '',
         });
-        setOpportunityTitle('');
-        setProjectUrl('');
-        setSubmissionText('');
-        setNotes('');
-        setProofImages([]);
-        setCleanFiles([]);
-        setPublicationConsent('');
-        setCopyrightTermsAccepted(false);
       }
+
+      setOpportunityTitle('');
+      setProjectUrl('');
+      setSubmissionText('');
+      setNotes('');
+      setProofImages([]);
+      setCleanFiles([]);
+      setInstagramOptIn(false);
+      setPublicationConsent('');
+      setCopyrightTermsAccepted(false);
+      setCompetitionId('');
+      onSelectCompetitionId?.('');
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to save submission.');
     } finally {
@@ -613,9 +629,9 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
   return (
     <section
       id="member-portal"
-      className="scroll-mt-20 py-16 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
           <div className="max-w-2xl">
             <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
@@ -704,7 +720,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
         )}
 
         {!user || (isAdmin && previewAsVisitor) ? (
-          <div className="bg-white border border-[#EBD8CE] rounded-2xl p-6 sm:p-8 space-y-8">
+          <div className="bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-8 space-y-6 sm:space-y-8">
             {isAdmin && previewAsVisitor && (
               <div className="p-3 bg-[#FFF0E7] border border-[#801824]/30 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
                 <span className="font-semibold text-[#801824]">
@@ -728,30 +744,30 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                 <p className="text-sm text-[#5E514C] leading-relaxed">
                   New and returning members can submit graphics, research articles, essays, hospital get-well cards, social events, or AED maps across all 10 official categories with automated rule checking.
                 </p>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
                   <button
                     type="button"
                     onClick={onOpenAuthModal}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#801824] text-white text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#801824] text-white text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors"
                   >
                     <span>New Member? Join Free</span>
                   </button>
                   <button
                     type="button"
                     onClick={onOpenExistingMemberModal || onOpenAuthModal}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FFF9F6] border border-[#801824]/40 text-[#801824] text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#FFF0E7] transition-colors"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#FFF9F6] border border-[#801824]/40 text-[#801824] text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#FFF0E7] transition-colors"
                   >
                     <span>Already a Member? Sign In</span>
                   </button>
                 </div>
                 <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] text-xs text-[#5E514C] leading-relaxed">
                   <strong className="text-[#1D1716]">Already a member?</strong> You never need to register twice—click{' '}
-                  <strong>Already a Member? Sign In</strong> with your Google account and your saved hours, location, and submission form will load automatically.
+                  <strong>Already a Member? Sign In</strong> using your Email &amp; Password (or Google) and your saved profile, location, and submission portal will load automatically.
                 </div>
               </div>
 
               <div className="lg:col-span-7 border border-[#EBD8CE] rounded-xl overflow-hidden bg-[#FFF9F6]">
-                <div className="px-5 py-3.5 border-b border-[#EBD8CE] flex items-center justify-between text-xs text-[#5E514C]">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-[#EBD8CE] flex items-center justify-between text-xs text-[#5E514C]">
                   <span className="font-semibold text-[#1D1716]">
                     Example Project &amp; Hour Calculation
                   </span>
@@ -761,7 +777,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                   {PREVIEW_ROWS.map((row) => (
                     <div
                       key={row.id}
-                      className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm"
+                      className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 sm:gap-4 text-sm"
                     >
                       <div>
                         <p className="font-medium text-[#1D1716]">{row.opportunityTitle}</p>
@@ -840,7 +856,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
               {activeTrack && (
                 <div
                   data-testid="selected-category-rules-drawer"
-                  className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl p-6 space-y-5"
+                  className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl p-4 sm:p-6 space-y-5"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#EBD8CE]">
                     <div>
@@ -851,25 +867,25 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                         {activeAllotment.category} · {activeAllotment.allotmentLabel}
                       </h4>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 shrink-0 w-full sm:w-auto">
                       <button
                         type="button"
                         onClick={onOpenExistingMemberModal || onOpenAuthModal}
-                        className="px-4 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] transition-colors"
+                        className="w-full sm:w-auto px-4 py-2.5 min-h-[44px] bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] transition-colors text-center"
                       >
                         Already a Member? Sign In &amp; Submit →
                       </button>
                       <button
                         type="button"
                         onClick={onOpenAuthModal}
-                        className="px-3.5 py-2 bg-white border border-[#801824]/40 text-[#801824] text-xs font-semibold rounded-lg hover:bg-[#FFF0E7] transition-colors"
+                        className="w-full sm:w-auto px-3.5 py-2.5 min-h-[44px] bg-white border border-[#801824]/40 text-[#801824] text-xs font-semibold rounded-lg hover:bg-[#FFF0E7] transition-colors text-center"
                       >
                         New? Join Free
                       </button>
                       <a
                         href="#volunteer"
                         onClick={() => onSelectCategory?.(activeAllotment.category)}
-                        className="px-3.5 py-2 bg-white border border-[#EBD8CE] text-[#1D1716] text-xs font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors"
+                        className="w-full sm:w-auto px-3.5 py-2.5 min-h-[44px] inline-flex items-center justify-center bg-white border border-[#EBD8CE] text-[#1D1716] text-xs font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors text-center"
                       >
                         View Full Tutorial ↓
                       </a>
@@ -1112,7 +1128,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
             </div>
 
             {/* Clickable 10 Official Activity Categories Quick Selector (Signed-In) */}
-            <div className="bg-white border border-[#EBD8CE] rounded-2xl p-6 space-y-4">
+            <div className="bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
@@ -1139,7 +1155,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                       type="button"
                       onClick={() => handleCategoryChange(item.category, true)}
                       aria-pressed={isSelected}
-                      className={`text-left px-4 py-3 rounded-xl border transition-colors flex items-center justify-between gap-3 ${
+                      className={`text-left px-3.5 sm:px-4 py-3 min-h-[44px] rounded-xl border transition-colors flex items-center justify-between gap-3 ${
                         isSelected
                           ? 'bg-[#FFF0E7] border-[#801824] text-[#1D1716]'
                           : 'bg-[#FFF9F6] border-[#EBD8CE] hover:border-[#801824]/50 text-[#1D1716]'
@@ -1168,11 +1184,11 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
             {/* Submit Project & Log Hours Form + Service History Table */}
             <div
               id="project-submission-form"
-              className="scroll-mt-24 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+              className="scroll-mt-24 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start"
             >
               <form
                 onSubmit={handleSubmit}
-                className="lg:col-span-5 bg-white border border-[#EBD8CE] rounded-2xl p-6 space-y-4"
+                className="lg:col-span-5 bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-6 space-y-4"
               >
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <div className="flex items-center gap-2">
@@ -1205,6 +1221,36 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                   </select>
                   <p className="mt-1.5 text-xs text-[#5E514C]">{activeAllotment.description}</p>
                 </div>
+
+                {activeCompetitions.length > 0 && (
+                  <div className="p-3.5 bg-[#FFF5F8] border border-[#F5C6D6] rounded-xl space-y-1.5">
+                    <label
+                      htmlFor="log-competition-select"
+                      className="block text-xs font-semibold text-[#801824]"
+                    >
+                      Submitting for Competition (Active Now)
+                    </label>
+                    <select
+                      id="log-competition-select"
+                      value={competitionId}
+                      onChange={(e) => {
+                        setCompetitionId(e.target.value);
+                        onSelectCompetitionId?.(e.target.value);
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                    >
+                      <option value="">None (Regular Volunteer / Research Submission)</option>
+                      {activeCompetitions.map((comp) => (
+                        <option key={comp.id} value={comp.id}>
+                          Competition: {comp.title}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-[#5E514C]">
+                      Only shown while an active Competition is open in Events &amp; Competitions.
+                    </p>
+                  </div>
+                )}
 
                 {activeTrack && (
                   <div className="p-3.5 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl space-y-2 text-[11px] text-[#5E514C]">
@@ -1717,11 +1763,11 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
               </form>
 
               <div className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-[#EBD8CE] flex items-center justify-between">
+                <div className="px-4 sm:px-6 py-4 border-b border-[#EBD8CE] flex items-center justify-between gap-3">
                   <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
                     Project &amp; Service History
                   </h3>
-                  <span className="text-xs text-[#5E514C] font-mono tabular-nums">
+                  <span className="text-xs text-[#5E514C] font-mono tabular-nums whitespace-nowrap">
                     {logs.length} {logs.length === 1 ? 'submission' : 'submissions'}
                   </span>
                 </div>
@@ -1731,7 +1777,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                     Loading your service history...
                   </div>
                 ) : logs.length === 0 ? (
-                  <div className="p-10 text-center space-y-2">
+                  <div className="p-6 sm:p-10 text-center space-y-2">
                     <Clock className="w-8 h-8 text-[#5E514C]/60 mx-auto" aria-hidden="true" />
                     <p className="text-sm font-medium text-[#1D1716]">
                       No projects or hours submitted yet
@@ -1741,23 +1787,17 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                     </p>
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-[#EBD8CE] text-xs uppercase tracking-wider text-[#5E514C] bg-[#FFF9F6]">
-                          <th className="py-3 px-5 font-medium">Project &amp; Review Note</th>
-                          <th className="py-3 px-4 font-medium">Date</th>
-                          <th className="py-3 px-4 font-medium text-right">Hours</th>
-                          <th className="py-3 px-4 font-medium">Status</th>
-                          <th className="py-3 px-4 font-medium text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EBD8CE] text-sm">
-                        {logs.map((log) => (
-                          <tr key={log.id} className="hover:bg-[#FFF9F6]/70 align-top">
-                            <td className="py-3.5 px-5 space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <p className="font-medium text-[#1D1716]">{log.opportunityTitle}</p>
+                  <>
+                    {/* Phone / Mobile Card List */}
+                    <div className="md:hidden divide-y divide-[#EBD8CE]">
+                      {logs.map((log) => (
+                        <article key={`mobile-${log.id}`} className="p-4 space-y-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-sm font-semibold text-[#1D1716] break-words">
+                                  {log.opportunityTitle}
+                                </p>
                                 {log.projectUrl && (
                                   <a
                                     href={log.projectUrl}
@@ -1770,56 +1810,140 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                                   </a>
                                 )}
                               </div>
-                              <p className="text-xs text-[#5E514C]">
-                                {log.category}
-                                {log.supervisor ? ` · Verifier: ${log.supervisor}` : ''}
-                                {(log.attachmentCount || log.attachedFileNames?.length || 0) > 0
-                                  ? ` · ${log.attachmentCount || log.attachedFileNames?.length} file(s) attached`
-                                  : ''}
-                              </p>
-                              {log.aiFeedback && (
-                                <p
-                                  className={`text-xs leading-relaxed ${
-                                    log.status === 'denied' ? 'text-[#801824]' : 'text-[#5E514C]'
-                                  }`}
-                                >
-                                  {log.aiFeedback}
+                                <p className="text-xs text-[#5E514C]">
+                                  {log.category}
+                                  {log.competitionTitle ? ` · Competition: ${log.competitionTitle}` : ''}
+                                  {log.supervisor ? ` · Verifier: ${log.supervisor}` : ''}
                                 </p>
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4 font-mono text-xs text-[#5E514C] tabular-nums whitespace-nowrap">
-                              {log.date}
-                            </td>
-                            <td className="py-3.5 px-4 font-mono font-semibold text-[#1D1716] text-right tabular-nums whitespace-nowrap">
-                              {log.status === 'denied' ? '0.00' : log.hours.toFixed(2)}
-                            </td>
-                            <td className="py-3.5 px-4 text-xs whitespace-nowrap">
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteLog(log)}
+                              aria-label={`Delete submission '${log.opportunityTitle}'`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 -mt-2 text-[#5E514C] hover:text-[#801824] rounded-lg transition-colors shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                            <span className="font-mono text-[#5E514C] tabular-nums">{log.date}</span>
+                            <div className="flex items-center gap-3">
+                              <span className="font-mono font-semibold text-[#1D1716] tabular-nums">
+                                {log.status === 'denied' ? '0.00' : log.hours.toFixed(2)} hrs
+                              </span>
                               {log.status === 'verified' ? (
-                                <span className="text-[#14532D] font-semibold">Verified</span>
+                                <span className="text-[#14532D] font-semibold">
+                                  {log.reviewedByOfficerName ? `Verified (${log.reviewedByOfficerName})` : 'Verified'}
+                                </span>
                               ) : log.status === 'denied' ? (
                                 <span className="inline-flex items-center gap-1 text-[#801824] font-semibold">
                                   <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                                  Denied
+                                  {log.reviewedByOfficerName ? `Denied (${log.reviewedByOfficerName})` : 'Denied'}
                                 </span>
                               ) : (
-                                <span className="text-[#5E514C]">Pending</span>
+                                <span className="text-[#5E514C]">Pending Review</span>
                               )}
-                            </td>
-                            <td className="py-3.5 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => onDeleteLog(log)}
-                                aria-label={`Delete submission '${log.opportunityTitle}'`}
-                                className="p-1.5 text-[#5E514C] hover:text-[#801824] rounded transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
+                            </div>
+                          </div>
+
+                          {(log.aiOverview || log.aiFeedback) && (
+                            <p
+                              className={`text-xs leading-relaxed pt-1 ${
+                                log.status === 'denied' ? 'text-[#801824]' : 'text-[#5E514C]'
+                              }`}
+                            >
+                              {log.aiOverview || log.aiFeedback}
+                            </p>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table View */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-[#EBD8CE] text-xs uppercase tracking-wider text-[#5E514C] bg-[#FFF9F6]">
+                            <th className="py-3 px-5 font-medium">Project &amp; AI/Officer Note</th>
+                            <th className="py-3 px-4 font-medium">Date</th>
+                            <th className="py-3 px-4 font-medium text-right">Hours</th>
+                            <th className="py-3 px-4 font-medium">Status</th>
+                            <th className="py-3 px-4 font-medium text-right">Action</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[#EBD8CE] text-sm">
+                          {logs.map((log) => (
+                            <tr key={log.id} className="hover:bg-[#FFF9F6]/70 align-top">
+                              <td className="py-3.5 px-5 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <p className="font-medium text-[#1D1716]">{log.opportunityTitle}</p>
+                                  {log.projectUrl && (
+                                    <a
+                                      href={log.projectUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#801824] hover:underline"
+                                    >
+                                      <span>Link</span>
+                                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                    </a>
+                                  )}
+                                </div>
+                                <p className="text-xs text-[#5E514C]">
+                                  {log.category}
+                                  {log.competitionTitle ? ` · Competition: ${log.competitionTitle}` : ''}
+                                  {log.supervisor ? ` · Verifier: ${log.supervisor}` : ''}
+                                  {(log.attachmentCount || log.attachedFileNames?.length || 0) > 0
+                                    ? ` · ${log.attachmentCount || log.attachedFileNames?.length} file(s) attached`
+                                    : ''}
+                                </p>
+                                {(log.aiOverview || log.aiFeedback) && (
+                                  <p
+                                    className={`text-xs leading-relaxed ${
+                                      log.status === 'denied' ? 'text-[#801824]' : 'text-[#5E514C]'
+                                    }`}
+                                  >
+                                    {log.aiOverview || log.aiFeedback}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 font-mono text-xs text-[#5E514C] tabular-nums whitespace-nowrap">
+                                {log.date}
+                              </td>
+                              <td className="py-3.5 px-4 font-mono font-semibold text-[#1D1716] text-right tabular-nums whitespace-nowrap">
+                                {log.status === 'denied' ? '0.00' : log.hours.toFixed(2)}
+                              </td>
+                              <td className="py-3.5 px-4 text-xs whitespace-nowrap">
+                                {log.status === 'verified' ? (
+                                  <span className="text-[#14532D] font-semibold">
+                                    {log.reviewedByOfficerName ? `Verified (${log.reviewedByOfficerName})` : 'Verified'}
+                                  </span>
+                                ) : log.status === 'denied' ? (
+                                  <span className="inline-flex items-center gap-1 text-[#801824] font-semibold">
+                                    <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                                    {log.reviewedByOfficerName ? `Denied (${log.reviewedByOfficerName})` : 'Denied'}
+                                  </span>
+                                ) : (
+                                  <span className="text-[#5E514C]">Pending Review</span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteLog(log)}
+                                  aria-label={`Delete submission '${log.opportunityTitle}'`}
+                                  className="p-1.5 text-[#5E514C] hover:text-[#801824] rounded transition-colors"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </div>
             </div>

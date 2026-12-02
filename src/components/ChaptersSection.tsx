@@ -101,9 +101,9 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
   return (
     <section
       id="chapters"
-      className="scroll-mt-20 py-16 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6 space-y-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10 sm:space-y-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
           {/* Left Column: Simple Chapter Directory */}
           <div className="lg:col-span-6 space-y-6">
@@ -124,7 +124,7 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
               data-testid="chapter-directory-list"
               className="bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden"
             >
-              <div className="px-5 py-4 border-b border-[#EBD8CE] bg-[#FFF9F6] flex items-center justify-between gap-4">
+              <div className="px-4 sm:px-5 py-4 border-b border-[#EBD8CE] bg-[#FFF9F6] flex items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
                   <Clock3 className="w-4 h-4 text-[#801824]" aria-hidden="true" />
                   <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
@@ -137,7 +137,7 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
               </div>
 
               {chapters.length === 0 ? (
-                <div className="p-6 text-sm text-[#5E514C] space-y-1.5">
+                <div className="p-5 sm:p-6 text-sm text-[#5E514C] space-y-1.5">
                   <p className="font-medium text-[#1D1716]">
                     No active chapters listed yet.
                   </p>
@@ -148,7 +148,7 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
               ) : (
                 <div className="divide-y divide-[#EBD8CE]">
                   {chapters.map((chapter) => (
-                    <article key={chapter.id} className="p-5 space-y-2">
+                    <article key={chapter.id} className="p-4 sm:p-5 space-y-2">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <h4 className="font-serif text-lg font-semibold text-[#1D1716]">
@@ -199,7 +199,7 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
           {/* Right Column: Start a Chapter Application Form */}
           <form
             onSubmit={handleSubmit}
-            className="lg:col-span-6 bg-white border border-[#EBD8CE] rounded-2xl p-6 sm:p-8 space-y-4"
+            className="lg:col-span-6 bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-8 space-y-4"
           >
             <div className="flex items-center gap-2 mb-1">
               <Building2 className="w-5 h-5 text-[#801824]" aria-hidden="true" />

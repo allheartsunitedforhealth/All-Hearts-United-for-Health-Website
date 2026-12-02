@@ -40,9 +40,9 @@ export const PublishedWorksSection: React.FC<PublishedWorksSectionProps> = ({
     <section
       id="published-works"
       data-testid="published-works-section"
-      className="scroll-mt-20 py-16 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6 space-y-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="max-w-2xl">
             <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
@@ -68,7 +68,7 @@ export const PublishedWorksSection: React.FC<PublishedWorksSectionProps> = ({
         {!activeWork ? (
           <div
             data-testid="published-works-coming-soon"
-            className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6"
+            className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl p-5 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 sm:gap-6"
           >
             <div className="space-y-2 max-w-2xl">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -85,7 +85,7 @@ export const PublishedWorksSection: React.FC<PublishedWorksSectionProps> = ({
             </div>
             <a
               href="#member-portal"
-              className="px-5 py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] transition-colors shrink-0 self-start sm:self-center"
+              className="w-full sm:w-auto text-center px-5 py-2.5 min-h-[44px] inline-flex items-center justify-center bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] transition-colors shrink-0 self-start sm:self-center"
             >
               Submit &amp; Opt In
             </a>
@@ -93,7 +93,7 @@ export const PublishedWorksSection: React.FC<PublishedWorksSectionProps> = ({
         ) : (
           <div className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl overflow-hidden">
             {/* Slide Deck Header Bar */}
-            <div className="px-6 py-4 bg-white border-b border-[#EBD8CE] flex flex-wrap items-center justify-between gap-4">
+            <div className="px-4 sm:px-6 py-4 bg-white border-b border-[#EBD8CE] flex flex-wrap items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-2.5 text-xs">
                 <span className="font-mono font-semibold text-[#1D1716] tabular-nums">
                   Slide {safeIndex + 1} / {works.length}

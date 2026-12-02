@@ -2,9 +2,29 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, signInWithGoogle, signOutMember } from './firebase';
+import {
+  auth,
+  consumeGoogleRedirectSignIn,
+  signInWithGoogle,
+  signInWithGoogleRedirect,
+  signOutMember,
+} from './firebase';
+import {
+  fetchCurrentServerSession,
+  formatGoogleAuthError,
+  getOrCreateVisitorId,
+  isEmbeddedIframe,
+  logoutServerSession,
+} from './utils/authHelpers';
+import {
+  canAccessExecutiveAdmin,
+  canAccessResearchPublishingPortal,
+  canManageEventAttendance,
+  isAnyOfficerRole,
+  resolveOfficerRole,
+} from './utils/rbac';
 import {
   createHourLogEntry,
   deleteCourseItem,
@@ -17,12 +37,15 @@ import {
   fetchGeographicReach,
   fetchMemberHourLogs,
   fetchPublishedWorks,
+  fetchServerFunFacts,
+  fetchServerPublishedWorks,
   fetchSiteMedia,
   fetchSiteStats,
   fetchUpcomingEvents,
   fetchVolunteerTracks,
   getOrCreateMemberProfile,
   type ProjectSubmissionResult,
+  recordAnalyticsVisitToServer,
   saveCourseItem,
   saveSiteMedia,
   saveUpcomingEvent,
@@ -43,6 +66,7 @@ import {
   SEED_VOLUNTEER_TRACKS,
 } from './data/seedCatalog';
 import type {
+  AppSessionUser,
   ChapterDirectoryEntry,
   CourseItem,
   FunFact,
@@ -85,8 +109,8 @@ import { VolunteerSlideSection } from './components/VolunteerSlideSection';
 import { PartnershipsAndDonateSection } from './components/PartnershipsAndDonateSection';
 import { ChaptersSection } from './components/ChaptersSection';
 import { SuggestionsSection } from './components/SuggestionsSection';
-import { PinkHeartGameSection } from './components/PinkHeartGameSection';
-import { FounderViewSection } from './components/FounderViewSection';
+import { GamesLeaderboardSection } from './components/GamesLeaderboardSection';
+import { OfficerPortalSection } from './components/OfficerPortalSection';
 import { X } from 'lucide-react';
 import { OrganizerHubModal, type AdminTab } from './components/OrganizerHubModal';
 import { EmailTemplatesExplorer } from './components/EmailTemplatesExplorer';
@@ -101,7 +125,8 @@ import {
 import { EMAIL_TEMPLATE_CATALOG } from './utils/emailTemplates';
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [serverUser, setServerUser] = useState<AppSessionUser | null>(null);
   const [profile, setProfile] = useState<MemberProfile | null>(null);
   const [hourLogs, setHourLogs] = useState<HourLog[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
@@ -127,6 +152,7 @@ export default function App() {
     useState<MemberTrack>('Community Outreach');
   const [selectedProjectCategory, setSelectedProjectCategory] =
     useState<HourCategory>('Digital Graphic Design');
+  const [selectedCompetitionId, setSelectedCompetitionId] = useState<string>('');
   const [memberLocation, setMemberLocation] = useState('');
   const [showWelcomeModal, setShowWelcomeModal] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -183,6 +209,7 @@ export default function App() {
   };
 
   const openAuthModal = (mode: 'signup' | 'existing' = 'signup') => {
+    setAuthError(null);
     setWelcomeModalMode(mode);
     setShowWelcomeModal(true);
   };
@@ -192,8 +219,37 @@ export default function App() {
     setShowOrganizerHub(true);
   };
 
-  const isAdmin =
-    Boolean(user?.emailVerified) && isFounderAdminEmail(user?.email);
+  const currentUser = useMemo<AppSessionUser | null>(() => {
+    if (firebaseUser) {
+      const verified = Boolean(firebaseUser.emailVerified);
+      return {
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || '',
+        displayName: firebaseUser.displayName || 'Heart Member',
+        emailVerified: verified,
+        role: verified ? resolveOfficerRole(firebaseUser.email) : 'member',
+        authProvider: 'google',
+      };
+    }
+    return serverUser;
+  }, [firebaseUser, serverUser]);
+
+  const isOfficer = Boolean(
+    currentUser &&
+      (isAnyOfficerRole(currentUser.role) ||
+        (currentUser.emailVerified && isFounderAdminEmail(currentUser.email)))
+  );
+  const isAdmin = Boolean(
+    currentUser &&
+      (canAccessExecutiveAdmin(currentUser.role) ||
+        (currentUser.emailVerified && isFounderAdminEmail(currentUser.email)))
+  );
+  const canManageEvents = Boolean(
+    currentUser && (canManageEventAttendance(currentUser.role) || isAdmin)
+  );
+  const canUnpublishWorks = Boolean(
+    currentUser && (canAccessResearchPublishingPortal(currentUser.role) || isAdmin)
+  );
 
   const mergeChapterLists = useCallback((remote: ChapterDirectoryEntry[]) => {
     const seenIds = new Set<string>();
@@ -283,21 +339,25 @@ export default function App() {
       remoteCourses,
       remoteTracks,
       remoteFacts,
+      serverFacts,
       reachRes,
       chapterRes,
       remoteEvents,
       remoteMedia,
       remotePublishedWorks,
+      serverPublishedWorks,
     ] = await Promise.all([
       fetchSiteStats(),
       fetchCourses(),
       fetchVolunteerTracks(),
       fetchFunFacts(),
+      fetchServerFunFacts(),
       fetchGeographicReach(),
       fetchChapterDirectory(),
       fetchUpcomingEvents(),
       fetchSiteMedia(),
       fetchPublishedWorks(),
+      fetchServerPublishedWorks(),
     ]);
     setSiteStats(stats);
     const mergedChapters = mergeChapterLists(chapterRes);
@@ -310,7 +370,14 @@ export default function App() {
     );
     if (remoteCourses.length > 0) setCourses(remoteCourses);
     setTracks(mergeVolunteerTracks(remoteTracks));
-    if (remoteFacts.length > 0) setFunFacts(remoteFacts);
+
+    const factByText = new Map<string, FunFact>();
+    for (const f of [...SEED_FUN_FACTS, ...remoteFacts, ...serverFacts]) {
+      const key = f.fact.trim().toLowerCase();
+      if (key) factByText.set(key, f);
+    }
+    setFunFacts(Array.from(factByText.values()));
+
     const cleanedRemoteEvents = remoteEvents.filter(
       (evt) =>
         !(
@@ -322,7 +389,15 @@ export default function App() {
       cleanedRemoteEvents.length > 0 ? cleanedRemoteEvents : SEED_UPCOMING_EVENTS
     );
     setSiteMedia(mergeSiteMedia(remoteMedia));
-    setPublishedWorks(remotePublishedWorks);
+
+    const workById = new Map<string, PublishedWork>();
+    for (const w of remotePublishedWorks) workById.set(w.id, w);
+    for (const w of serverPublishedWorks) workById.set(w.id, { ...workById.get(w.id), ...w });
+    setPublishedWorks(
+      Array.from(workById.values()).sort((a, b) =>
+        (b.publishedAtIso || '').localeCompare(a.publishedAtIso || '')
+      )
+    );
   }, [mergeChapterLists, mergeSiteMedia, mergeVolunteerTracks]);
 
   useEffect(() => {
@@ -330,21 +405,31 @@ export default function App() {
   }, [loadPublicCatalog]);
 
   const loadMemberState = useCallback(
-    async (firebaseUser: User, trackChoice: MemberTrack, locationChoice: string) => {
+    async (activeUser: AppSessionUser, trackChoice: MemberTrack, locationChoice: string) => {
       setIsLoadingLogs(true);
       try {
         const memberProfile = await getOrCreateMemberProfile({
-          uid: firebaseUser.uid,
-          displayName: firebaseUser.displayName || 'Heart Member',
-          email: firebaseUser.email || '',
+          uid: activeUser.uid,
+          displayName: activeUser.displayName || 'Heart Member',
+          email: activeUser.email || '',
           track: trackChoice,
           location: locationChoice,
         });
-        setProfile(memberProfile);
         const [logs, stats] = await Promise.all([
-          fetchMemberHourLogs(firebaseUser.uid),
+          fetchMemberHourLogs(activeUser.uid),
           fetchSiteStats(),
         ]);
+        const serverVerifiedHours = logs
+          .filter((item) => item.status === 'verified')
+          .reduce((sum, item) => sum + (Number(item.hours) || 0), 0);
+        setProfile(
+          activeUser.authProvider === 'google'
+            ? memberProfile
+            : {
+                ...memberProfile,
+                totalHours: Math.max(memberProfile.totalHours || 0, serverVerifiedHours),
+              }
+        );
         setHourLogs(logs);
         setSiteStats(stats);
         await refreshReachAndChapters();
@@ -357,19 +442,73 @@ export default function App() {
     [refreshReachAndChapters]
   );
 
+  const selectedTrackRef = useRef<MemberTrack>(selectedTrack);
+  const memberLocationRef = useRef<string>(memberLocation);
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      if (firebaseUser) {
+    selectedTrackRef.current = selectedTrack;
+  }, [selectedTrack]);
+
+  useEffect(() => {
+    memberLocationRef.current = memberLocation;
+  }, [memberLocation]);
+
+  useEffect(() => {
+    let active = true;
+    fetchCurrentServerSession()
+      .then((sessionUser) => {
+        if (active && sessionUser) {
+          setServerUser(sessionUser);
+          setShowWelcomeModal(false);
+        }
+      })
+      .catch(() => {
+        // Ignore unauthenticated initial check
+      });
+
+    consumeGoogleRedirectSignIn().catch((err) => {
+      if (!active) return;
+      const formatted = formatGoogleAuthError(err, {
+        inIframe: isEmbeddedIframe(),
+        hostname: window.location?.hostname || '',
+      });
+      setAuthError(formatted);
+      setShowWelcomeModal(true);
+    });
+
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (fbUser) {
         setShowWelcomeModal(false);
-        void loadMemberState(firebaseUser, selectedTrack, memberLocation);
-      } else {
-        setProfile(null);
-        setHourLogs([]);
+        setAuthError(null);
       }
     });
-    return () => unsubscribe();
-  }, [loadMemberState, selectedTrack, memberLocation]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (currentUser) {
+      void loadMemberState(
+        currentUser,
+        selectedTrackRef.current,
+        memberLocationRef.current
+      );
+    } else {
+      setProfile(null);
+      setHourLogs([]);
+    }
+  }, [currentUser, loadMemberState]);
+
+  const lastRecordedVisitKeyRef = useRef<string>('');
+  useEffect(() => {
+    const visitKey = currentUser ? `user:${currentUser.uid}` : 'anon';
+    if (lastRecordedVisitKeyRef.current === visitKey) return;
+    lastRecordedVisitKeyRef.current = visitKey;
+    void recordAnalyticsVisitToServer(getOrCreateVisitorId(), Boolean(currentUser));
+  }, [currentUser]);
 
   const dismissWelcomeModal = () => {
     setShowWelcomeModal(false);
@@ -384,8 +523,10 @@ export default function App() {
     setAuthError(null);
     setIsAuthenticating(true);
     try {
-      await signInWithGoogle();
-      dismissWelcomeModal();
+      const outcome = await signInWithGoogle();
+      if (outcome.status === 'signed_in') {
+        dismissWelcomeModal();
+      }
     } catch (err) {
       setAuthError(
         err instanceof Error
@@ -394,6 +535,34 @@ export default function App() {
       );
     } finally {
       setIsAuthenticating(false);
+    }
+  };
+
+  const handleGoogleRedirectAuth = async () => {
+    setAuthError(null);
+    setIsAuthenticating(true);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      setAuthError(
+        formatGoogleAuthError(err, {
+          inIframe: isEmbeddedIframe(),
+          hostname: window.location?.hostname || '',
+        })
+      );
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setServerUser(null);
+    setFirebaseUser(null);
+    setProfile(null);
+    setHourLogs([]);
+    try {
+      await Promise.all([signOutMember(), logoutServerSession()]);
+    } catch {
+      // Ignore partial sign-out errors
     }
   };
 
@@ -415,6 +584,8 @@ export default function App() {
       | 'full_name'
       | 'internal_only';
     copyrightTermsAccepted: boolean;
+    competitionEventId?: string;
+    competitionTitle?: string;
     imageBase64?: string;
     imageMimeType?: string;
     images?: Array<{ base64: string; mimeType: string }>;
@@ -422,14 +593,14 @@ export default function App() {
     attachedFileNames?: string[];
     activeTrack?: VolunteerTrack | null;
   }): Promise<ProjectSubmissionResult | undefined> => {
-    if (!user || !profile) return undefined;
+    if (!currentUser || !profile) return undefined;
     const previousVerifiedHours = hourLogs
       .filter((item) => item.status === 'verified')
       .reduce((sum, item) => sum + (Number(item.hours) || 0), 0);
     const result = await createHourLogEntry({
-      uid: user.uid,
+      uid: currentUser.uid,
       memberName: profile.displayName,
-      submitterEmail: user.email || profile.email,
+      submitterEmail: currentUser.email || profile.email,
       currentTotalHours: profile.totalHours,
       previousVerifiedHours,
       goalHours: profile.goalHours,
@@ -450,7 +621,7 @@ export default function App() {
     if (!profile) return;
     await deleteHourLogEntry(log, profile.totalHours);
     setHourLogs((prev) => prev.filter((item) => item.id !== log.id));
-    if (log.status !== 'denied') {
+    if (log.status === 'verified') {
       setProfile((prev) =>
         prev
           ? { ...prev, totalHours: Math.max(0, prev.totalHours - log.hours) }
@@ -464,8 +635,8 @@ export default function App() {
     track: MemberTrack,
     location: string
   ) => {
-    if (!user || !profile) return;
-    const updatedLoc = await updateMemberPreferences(user.uid, {
+    if (!currentUser || !profile) return;
+    const updatedLoc = await updateMemberPreferences(currentUser.uid, {
       displayName: profile.displayName,
       track,
       goalHours,
@@ -562,9 +733,9 @@ export default function App() {
 
   const userTimeZone = useMemo(() => {
     let savedTimeZone: string | null = null;
-    if (user?.uid) {
+    if (currentUser?.uid) {
       try {
-        savedTimeZone = localStorage.getItem(`ahu_user_tz_${user.uid}`);
+        savedTimeZone = localStorage.getItem(`ahu_user_tz_${currentUser.uid}`);
       } catch {
         savedTimeZone = null;
       }
@@ -574,16 +745,16 @@ export default function App() {
       savedTimeZone,
       profileLocation: profile?.location || null,
     });
-  }, [browserTimeZone, profile?.location, user?.uid]);
+  }, [browserTimeZone, profile?.location, currentUser?.uid]);
 
   useEffect(() => {
-    if (!user?.uid || !browserTimeZone) return;
+    if (!currentUser?.uid || !browserTimeZone) return;
     try {
-      localStorage.setItem(`ahu_user_tz_${user.uid}`, browserTimeZone);
+      localStorage.setItem(`ahu_user_tz_${currentUser.uid}`, browserTimeZone);
     } catch {
       // ignore storage quota errors
     }
-  }, [browserTimeZone, user?.uid]);
+  }, [browserTimeZone, currentUser?.uid]);
 
   useEffect(() => {
     const msUntilMidnight = getMillisecondsUntilNextMidnight(new Date(), userTimeZone);
@@ -621,147 +792,172 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#FFF9F6] text-[#1D1716]">
       <Navbar
-        user={user}
+        user={currentUser}
         isAdmin={isAdmin}
-        onOpenAuthModal={() => setShowWelcomeModal(true)}
+        isOfficer={isOfficer}
+        onOpenAuthModal={() => openAuthModal('signup')}
         onOpenAdminHub={() => openOrganizerHub('reports')}
-        onSignOut={() => void signOutMember()}
+        onSignOut={() => void handleSignOut()}
       />
-      <PageTableOfContents isAdmin={isAdmin} />
+      <PageTableOfContents isOfficer={isOfficer} />
 
       <main className="flex-1">
-        <HeroSection
-          dailyFact={dailyFact}
-          todayDate={todayDate}
-          userTimeZone={userTimeZone}
-          memberCount={siteStats.memberCount}
-          totalHoursLogged={siteStats.totalHoursLogged}
-          reachSummary={reachSummary}
-          siteMedia={siteMedia}
-          isAdmin={isAdmin}
-          onSaveSiteMedia={handleSaveSiteMedia}
-          onResetSiteMedia={handleResetSiteMedia}
-          onJoinToday={() => setShowWelcomeModal(true)}
-        />
-
-        <ReachMapSection
-          reachSummary={reachSummary}
-          chapters={chapters}
-          onJoinToday={() => setShowWelcomeModal(true)}
-        />
-
-        <MemberHoursPortal
-          user={user}
-          profile={profile}
-          isAdmin={isAdmin}
-          logs={hourLogs}
-          tracks={tracks}
-          chapters={chapters}
-          selectedCategory={selectedProjectCategory}
-          onSelectCategory={(category) => setSelectedProjectCategory(category)}
-          isLoadingLogs={isLoadingLogs}
-          onOpenAuthModal={() => openAuthModal('signup')}
-          onOpenExistingMemberModal={() => openAuthModal('existing')}
-          onLogHours={handleLogHours}
-          onDeleteLog={handleDeleteLog}
-          onUpdateGoal={handleUpdateGoal}
-        />
-
-        <UpcomingEventsSection
-          events={upcomingEvents}
-          isAdmin={isAdmin}
-          onSaveEvent={handleSaveEvent}
-          onDeleteEvent={handleDeleteEvent}
-          onSubmitEventPhotos={(category) => {
-            setSelectedProjectCategory(category);
-            document
-              .getElementById('member-portal')
-              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}
-        />
-
-        <CoursesSection
-          courses={courses}
-          isAdmin={isAdmin}
-          onSaveCourse={handleSaveCourse}
-          onDeleteCourse={handleDeleteCourse}
-        />
-
-        <PublishedWorksSection
-          works={publishedWorks}
-          isAdmin={isAdmin}
-          onUnpublish={async (workId) => {
-            await unpublishWork(workId);
-            setPublishedWorks((prev) => prev.filter((w) => w.id !== workId));
-          }}
-        />
-
-        <VolunteerSlideSection
-          tracks={tracks}
-          user={user}
-          isAdmin={isAdmin}
-          siteMedia={siteMedia}
-          onSaveSiteMedia={handleSaveSiteMedia}
-          onResetSiteMedia={handleResetSiteMedia}
-          selectedCategory={selectedProjectCategory}
-          onSaveTrack={handleSaveTrack}
-          onSelectProjectCategory={(category) => setSelectedProjectCategory(category)}
-          onOpenEmailExplorer={() => setShowEmailExplorerModal(true)}
-          onSubmitSignup={async (input) => {
-            const res = await submitVolunteerSignup({
-              uid: user?.uid || 'guest',
-              ...input,
-            });
-            await refreshReachAndChapters();
-            return res;
-          }}
-        />
-
-        <PartnershipsAndDonateSection
-          onSubmitPartnership={(input) => submitPartnershipRequest(input)}
-        />
-
-        <ChaptersSection
-          chapters={chapters}
-          onSubmitChapter={async (input) => {
-            const res = await submitChapterApplication(input);
-            setChapters((prev) => [res.directoryEntry, ...prev]);
-            return res;
-          }}
-        />
-
-        <SuggestionsSection
-          user={user}
-          onSubmitSuggestion={(input: {
-            authorName: string;
-            authorEmail: string;
-            category: SuggestionCategory;
-            title: string;
-            details: string;
-            researchCitation: string;
-          }) =>
-            submitCommunitySuggestion({
-              uid: user?.uid || 'guest',
-              ...input,
-            })
-          }
-        />
-
-        <PinkHeartGameSection />
-
-        {isAdmin && (
-          <FounderViewSection
-            user={user}
+        {/* 01. Home */}
+        <div id="home" className="scroll-mt-32">
+          <HeroSection
+            dailyFact={dailyFact}
+            todayDate={todayDate}
+            userTimeZone={userTimeZone}
+            memberCount={siteStats.memberCount}
+            totalHoursLogged={siteStats.totalHoursLogged}
+            reachSummary={reachSummary}
+            siteMedia={siteMedia}
             isAdmin={isAdmin}
-            onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
-            onSignInFounder={handleGoogleAuth}
-            isAuthenticating={isAuthenticating}
+            onSaveSiteMedia={handleSaveSiteMedia}
+            onResetSiteMedia={handleResetSiteMedia}
+            onJoinToday={() => openAuthModal('signup')}
           />
-        )}
+
+          <ReachMapSection
+            reachSummary={reachSummary}
+            chapters={chapters}
+            onJoinToday={() => openAuthModal('signup')}
+          />
+
+          <ChaptersSection
+            chapters={chapters}
+            onSubmitChapter={async (input) => {
+              const res = await submitChapterApplication(input);
+              setChapters((prev) => [res.directoryEntry, ...prev]);
+              return res;
+            }}
+          />
+
+          <PartnershipsAndDonateSection
+            onSubmitPartnership={(input) => submitPartnershipRequest(input)}
+          />
+        </div>
+
+        {/* 02. Events & Competitions */}
+        <div id="events-competitions" className="scroll-mt-32">
+          <UpcomingEventsSection
+            events={upcomingEvents}
+            currentUser={currentUser}
+            isAdmin={canManageEvents}
+            onSaveEvent={handleSaveEvent}
+            onDeleteEvent={handleDeleteEvent}
+            onSubmitEventPhotos={(category) => {
+              setSelectedProjectCategory(category);
+              document
+                .getElementById('member-portal')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            onSubmitCompetitionEntry={(competitionEventId) => {
+              setSelectedCompetitionId(competitionEventId);
+              setSelectedProjectCategory('Short Research Article');
+              document
+                .getElementById('member-portal')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          />
+        </div>
+
+        {/* 03. Research & Submissions */}
+        <div id="research-submissions" className="scroll-mt-32">
+          <MemberHoursPortal
+            user={currentUser}
+            profile={profile}
+            isAdmin={isAdmin}
+            logs={hourLogs}
+            tracks={tracks}
+            chapters={chapters}
+            upcomingEvents={upcomingEvents}
+            selectedCategory={selectedProjectCategory}
+            onSelectCategory={(category) => setSelectedProjectCategory(category)}
+            selectedCompetitionId={selectedCompetitionId}
+            onSelectCompetitionId={(competitionId) => setSelectedCompetitionId(competitionId)}
+            isLoadingLogs={isLoadingLogs}
+            onOpenAuthModal={() => openAuthModal('signup')}
+            onOpenExistingMemberModal={() => openAuthModal('existing')}
+            onLogHours={handleLogHours}
+            onDeleteLog={handleDeleteLog}
+            onUpdateGoal={handleUpdateGoal}
+          />
+
+          <PublishedWorksSection
+            works={publishedWorks}
+            isAdmin={canUnpublishWorks}
+            onUnpublish={async (workId) => {
+              await unpublishWork(workId);
+              setPublishedWorks((prev) => prev.filter((w) => w.id !== workId));
+            }}
+          />
+
+          <CoursesSection
+            courses={courses}
+            isAdmin={isAdmin}
+            onSaveCourse={handleSaveCourse}
+            onDeleteCourse={handleDeleteCourse}
+          />
+
+          <VolunteerSlideSection
+            tracks={tracks}
+            user={currentUser}
+            isAdmin={isAdmin}
+            siteMedia={siteMedia}
+            onSaveSiteMedia={handleSaveSiteMedia}
+            onResetSiteMedia={handleResetSiteMedia}
+            selectedCategory={selectedProjectCategory}
+            onSaveTrack={handleSaveTrack}
+            onSelectProjectCategory={(category) => setSelectedProjectCategory(category)}
+            onOpenEmailExplorer={() => setShowEmailExplorerModal(true)}
+            onSubmitSignup={async (input) => {
+              const res = await submitVolunteerSignup({
+                uid: firebaseUser?.uid || 'guest',
+                ...input,
+              });
+              await refreshReachAndChapters();
+              return res;
+            }}
+          />
+        </div>
+
+        {/* 04. Games & Leaderboard */}
+        <div id="games-leaderboard" className="scroll-mt-32">
+          <GamesLeaderboardSection currentUser={currentUser} />
+        </div>
+
+        {/* 05. Fun Facts & Suggestions */}
+        <div id="fun-facts-suggestions" className="scroll-mt-32">
+          <SuggestionsSection
+            user={currentUser}
+            onSubmitSuggestion={(input: {
+              authorName: string;
+              authorEmail: string;
+              category: SuggestionCategory;
+              title: string;
+              details: string;
+              researchCitation: string;
+            }) =>
+              submitCommunitySuggestion({
+                uid: firebaseUser?.uid || 'guest',
+                ...input,
+              })
+            }
+          />
+        </div>
+
+        {/* 06. Officer Portal */}
+        <OfficerPortalSection
+          currentUser={currentUser}
+          onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
+          onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
+          onCatalogUpdated={loadPublicCatalog}
+        />
       </main>
 
       <footer className="bg-[#FFFFFF] border-t border-[#EBD8CE] py-10">
-        <div className="max-w-7xl mx-auto px-6 space-y-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 text-xs text-[#5E514C]">
             <div className="flex items-center gap-2.5 text-[#1D1716]">
               <BrandLogo className="w-8 h-8" />
@@ -775,47 +971,36 @@ export default function App() {
 
             <div className="flex flex-col items-start sm:items-end gap-3.5 max-w-3xl">
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:justify-end">
+                <a href="#home" className="hover:text-[#1D1716]">
+                  Home
+                </a>
                 <a href="#reach-map" className="hover:text-[#1D1716]">
                   Reach Map
-                </a>
-                <a href="#member-portal" className="hover:text-[#1D1716]">
-                  Hours Portal
-                </a>
-                <a href="#events" className="hover:text-[#1D1716]">
-                  Events
-                </a>
-                <a href="#courses" className="hover:text-[#1D1716]">
-                  Courses
-                </a>
-                <a href="#published-works" className="hover:text-[#1D1716]">
-                  Published Works
-                </a>
-                <a href="#volunteer" className="hover:text-[#1D1716]">
-                  Volunteer &amp; Research
-                </a>
-                <a href="#partnerships" className="hover:text-[#1D1716]">
-                  Partnerships
                 </a>
                 <a href="#chapters" className="hover:text-[#1D1716]">
                   Chapters
                 </a>
-                <a href="#officers" className="hover:text-[#1D1716]">
-                  Officers
+                <a href="#partnerships" className="hover:text-[#1D1716]">
+                  Partnerships
                 </a>
-                <a href="#donate" className="hover:text-[#1D1716]">
-                  Donate
+                <a href="#events-competitions" className="hover:text-[#1D1716]">
+                  Events &amp; Competitions
                 </a>
-                <a href="#suggestions" className="hover:text-[#1D1716]">
-                  Suggestions
+                <a href="#research-submissions" className="hover:text-[#1D1716]">
+                  Research &amp; Submissions
                 </a>
-                <a href="#pink-game" className="hover:text-[#1D1716]">
-                  Heart Game
+                <a href="#published-works" className="hover:text-[#1D1716]">
+                  Published Works
                 </a>
-                {isAdmin && (
-                  <a href="#founder-view" className="hover:text-[#1D1716]">
-                    Founder View
-                  </a>
-                )}
+                <a href="#games-leaderboard" className="hover:text-[#1D1716]">
+                  Games &amp; Leaderboard
+                </a>
+                <a href="#fun-facts-suggestions" className="hover:text-[#1D1716]">
+                  Fun Facts &amp; Suggestions
+                </a>
+                <a href="#officer-portal" className="hover:text-[#1D1716]">
+                  Officer Portal
+                </a>
               </div>
 
               <div className="w-full sm:w-auto rounded-xl bg-[#FDF9F6] border border-[#EBD8CE] px-3.5 py-2.5 space-y-2 text-left sm:text-right">
@@ -880,6 +1065,13 @@ export default function App() {
         onChangeMemberLocation={setMemberLocation}
         onSignUpGoogle={handleGoogleAuth}
         onExistingMemberGoogle={handleGoogleAuth}
+        onServerUserAuthenticated={(authenticatedUser) => {
+          setServerUser(authenticatedUser);
+          setAuthError(null);
+          dismissWelcomeModal();
+        }}
+        onRedirectSignIn={handleGoogleRedirectAuth}
+        inIframe={isEmbeddedIframe()}
         onSkip={dismissWelcomeModal}
         authError={authError}
         isAuthenticating={isAuthenticating}
@@ -916,17 +1108,17 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="email-explorer-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1D1716]/65 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#1D1716]/65 backdrop-blur-xs"
         >
           <div className="w-full max-w-6xl max-h-[92vh] bg-white border border-[#EBD8CE] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#EBD8CE] flex items-center justify-between bg-[#FFF9F6]">
-              <div>
+            <div className="px-4 sm:px-6 py-4 border-b border-[#EBD8CE] flex items-center justify-between gap-3 bg-[#FFF9F6]">
+              <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-widest text-[#801824]">
                   Automated Outreach &amp; Template Variables
                 </p>
                 <h2
                   id="email-explorer-modal-title"
-                  className="font-serif text-xl sm:text-2xl font-semibold text-[#1D1716]"
+                  className="font-serif text-lg sm:text-2xl font-semibold text-[#1D1716]"
                 >
                   All{' '}
                   {EMAIL_TEMPLATE_CATALOG.filter((t) => t.channel !== 'Certificates').length}{' '}
@@ -937,12 +1129,12 @@ export default function App() {
                 type="button"
                 onClick={() => setShowEmailExplorerModal(false)}
                 aria-label="Close automated emails preview"
-                className="p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC] shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 overflow-y-auto flex-1">
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1">
               <EmailTemplatesExplorer
                 isAdmin={false}
                 events={upcomingEvents}

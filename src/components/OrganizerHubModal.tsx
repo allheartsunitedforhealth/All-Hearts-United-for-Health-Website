@@ -780,27 +780,27 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="organizer-hub-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1D1716]/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#1D1716]/60 backdrop-blur-xs"
     >
       <div className="w-full max-w-6xl max-h-[92vh] bg-white border border-[#EBD8CE] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#EBD8CE] flex items-center justify-between bg-[#FFF9F6]">
-          <div className="flex items-center gap-3.5">
-            <BrandLogo className="w-10 h-10" />
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#801824]">
-                Private Organizer Hub · Founder {FOUNDER_NAME} · {ADMIN_EMAIL}
+        <div className="px-4 sm:px-6 py-4 border-b border-[#EBD8CE] flex items-center justify-between gap-3 bg-[#FFF9F6]">
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogo className="w-9 h-9 sm:w-10 sm:h-10 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-widest text-[#801824] truncate">
+                Private Organizer Hub · Founder {FOUNDER_NAME}
               </p>
-              <h2 id="organizer-hub-title" className="font-serif text-2xl font-semibold text-[#1D1716]">
+              <h2 id="organizer-hub-title" className="font-serif text-lg sm:text-2xl font-semibold text-[#1D1716] truncate">
                 Members Sheet, AI Rules, Reviews, Test Emails &amp; Inbox
               </h2>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={loadData}
               aria-label="Refresh organizer inbox"
-              className="p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -808,14 +808,14 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close organizer hub"
-              className="p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        <div className="px-6 pt-3 border-b border-[#EBD8CE] flex flex-wrap gap-1.5">
+        <div className="px-4 sm:px-6 pt-3 border-b border-[#EBD8CE] flex flex-nowrap sm:flex-wrap overflow-x-auto no-scrollbar gap-1.5 shrink-0">
           {(
             [
               { id: 'sheet', label: `Members & Locations (${memberLocationRows.length})` },
@@ -838,7 +838,7 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              className={`px-3 py-2 min-h-[40px] text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 tab === item.id
                   ? 'border-[#801824] text-[#801824]'
                   : 'border-transparent text-[#5E514C] hover:text-[#1D1716]'
@@ -849,7 +849,7 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
           ))}
         </div>
 
-        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1">
           {statusBanner && (
             <div className="p-3 rounded-lg bg-[#14532D]/8 border border-[#14532D]/20 text-xs text-[#14532D] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />

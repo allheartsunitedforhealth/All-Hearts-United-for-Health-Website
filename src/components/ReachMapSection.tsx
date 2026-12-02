@@ -168,9 +168,9 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
     <section
       id="reach-map"
       data-testid="reach-map-section"
-      className="scroll-mt-20 py-14 sm:py-16 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-16 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6 space-y-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         {/* Header & Segmented Controls */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
@@ -211,7 +211,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
             <div
               role="tablist"
               aria-label="Map view mode"
-              className="inline-flex items-center gap-1 p-1 bg-[#FDF2EC] border border-[#EBD8CE] rounded-lg"
+              className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 bg-[#FDF2EC] border border-[#EBD8CE] rounded-lg w-full sm:w-auto"
             >
               {(
                 [
@@ -226,7 +226,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                   role="tab"
                   aria-selected={viewMode === opt.id}
                   onClick={() => setViewMode(opt.id)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`flex-1 sm:flex-initial px-3 py-2 min-h-[40px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap text-center ${
                     viewMode === opt.id
                       ? 'bg-[#801824] text-white'
                       : 'text-[#5E514C] hover:text-[#1D1716]'
@@ -242,7 +242,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
         {/* Region Inspector Readout */}
         <div
           data-testid="map-region-inspector"
-          className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         >
           {activeRegion ? (
             <>
@@ -300,7 +300,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
         >
           {(viewMode === 'both' || viewMode === 'world') && (
             <div className="bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden flex flex-col">
-              <div className="px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF9F6] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF9F6] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 shrink-0">
                   <Globe2 className="w-4 h-4 text-[#801824] shrink-0" aria-hidden="true" />
                   <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
@@ -385,7 +385,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
 
           {(viewMode === 'both' || viewMode === 'us') && (
             <div className="bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden flex flex-col">
-              <div className="px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF9F6] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF9F6] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 shrink-0">
                   <MapPin className="w-4 h-4 text-[#801824] shrink-0" aria-hidden="true" />
                   <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
@@ -468,8 +468,8 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
         </div>
 
         {/* Clickable Reached Countries & States Lists */}
-        <div className="bg-white border border-[#EBD8CE] rounded-2xl p-6 space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div className="bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-6 space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8">
             <div className="lg:col-span-4 space-y-3">
               <div className="flex items-center justify-between border-b border-[#EBD8CE] pb-2.5">
                 <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
@@ -480,7 +480,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {reachSummary.countries.map((country) => {
                   const isActive =
                     selectedRegion?.type === 'country' &&
@@ -490,7 +490,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                       key={country}
                       type="button"
                       onClick={() => handleSelectCountry(country)}
-                      className={`px-3.5 py-2.5 rounded-lg border text-left text-xs font-semibold transition-colors flex items-center justify-between gap-2 ${
+                      className={`px-3.5 py-2.5 min-h-[44px] rounded-lg border text-left text-xs font-semibold transition-colors flex items-center justify-between gap-2 ${
                         isActive
                           ? 'bg-[#801824] border-[#801824] text-white'
                           : 'bg-[#FFF9F6] border-[#EBD8CE] text-[#1D1716] hover:border-[#801824]'
@@ -529,7 +529,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                       key={row.abbr}
                       type="button"
                       onClick={() => handleSelectState(row.abbr)}
-                      className={`px-3 py-2 rounded-lg border text-left transition-colors ${
+                      className={`px-3 py-2 min-h-[44px] rounded-lg border text-left transition-colors ${
                         isActive
                           ? 'bg-[#801824] border-[#801824] text-white'
                           : 'bg-[#FFF9F6] border-[#EBD8CE] text-[#1D1716] hover:border-[#801824]'
@@ -567,17 +567,17 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
             <p className="text-xs text-[#5E514C]">
               Live map updates automatically whenever a member signs up, logs their city/state/country, or launches an approved chapter.
             </p>
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 shrink-0 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={onJoinToday}
-                className="px-4 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] transition-colors whitespace-nowrap"
+                className="w-full sm:w-auto px-4 py-2.5 min-h-[44px] bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] transition-colors text-center"
               >
                 Join Free &amp; Color Your State
               </button>
               <a
                 href="#volunteer"
-                className="px-4 py-2 bg-[#FFF9F6] border border-[#EBD8CE] text-[#1D1716] text-xs font-semibold rounded-lg hover:border-[#801824] transition-colors whitespace-nowrap"
+                className="w-full sm:w-auto px-4 py-2.5 min-h-[44px] inline-flex items-center justify-center bg-[#FFF9F6] border border-[#EBD8CE] text-[#1D1716] text-xs font-semibold rounded-lg hover:border-[#801824] transition-colors text-center"
               >
                 Volunteer Sign-Up
               </a>

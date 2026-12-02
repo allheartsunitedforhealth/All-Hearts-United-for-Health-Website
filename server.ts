@@ -12,6 +12,77 @@ import {
   formatCertificateDate,
   type CertificateTemplateId,
 } from './src/utils/certificates.ts';
+import type {
+  AiReviewVerdict,
+  AppSessionUser,
+  ArcadeGameId,
+  EventTypeTag,
+  HourCategory,
+  HourLog,
+  OfficerRole,
+  SuggestionCategory,
+  UpcomingEvent,
+} from './src/types.ts';
+import {
+  canAccessExecutiveAdmin,
+  canAccessFunFactPortal,
+  canAccessResearchPublishingPortal,
+  canManageEventAttendance,
+  canReviewSubmissionCategory,
+  canReviewSuggestionCategory,
+  getExecutiveAdminEmails,
+  getNotificationRecipientsForSubmission,
+  getNotificationRecipientsForSuggestion,
+  getOfficerRoleDisplayLabel,
+  isAnyOfficerRole,
+  normalizeOfficerEmail,
+  resolveOfficerAccount,
+  resolveOfficerRole,
+} from './src/utils/rbac.ts';
+import {
+  appendAuditLog,
+  applySubmissionOfficerDecision,
+  buildBiweeklyExecutiveReport,
+  buildDeterministicReviewFallback,
+  computeRetentionAnalytics,
+  confirmEventRsvpById,
+  countActiveExecutiveAdminAccounts,
+  createEmailVerificationCode,
+  createOfficerInviteCode,
+  deletePublishedWork,
+  deleteServerEvent,
+  findStoredUserByEmail,
+  getAllSubmissions,
+  getArcadeLeaderboard,
+  getAuditLogs,
+  getEventRsvps,
+  getFunFacts,
+  getOfficerRoster,
+  getPublishedWorks,
+  getServerEvents,
+  getSubmissionById,
+  getSuggestions,
+  isBiweeklyReportDue,
+  issueActionToken,
+  loginOrActivateWithEmailCode,
+  loginWithEmailPasswordUser,
+  markBiweeklyReportSent,
+  promoteFunFact,
+  publishWorkFromSubmission,
+  recordAnalyticsVisit,
+  registerEmailPasswordUser,
+  saveOrUpdateSubmission,
+  saveServerEvent,
+  saveSuggestionRecord,
+  submitArcadeScore,
+  updateEventRsvpStatusByOfficer,
+  updateOfficerRosterConfig,
+  updateSuggestionDecision,
+  upsertEventRsvp,
+  verifyActionToken,
+  verifySessionToken,
+} from './server/store.ts';
+import { findPreRegisteredMember } from './src/data/preRegisteredMembers.ts';
 
 dotenv.config();
 
@@ -21,11 +92,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const RECIPIENT_EMAIL =
   process.env.NOTIFICATION_RECIPIENT_EMAIL || 'allheartsunited.official@gmail.com';
-const FOUNDER_ADMIN_EMAILS = new Set([
-  'pari.desaii18@gmail.com',
-  'allheartsunited_official@gmail.com',
-  'allheartsunited.official@gmail.com',
-]);
+const SESSION_COOKIE_NAME = 'ahu_sid';
 
 let firebaseProjectId = 'heroic-visitor-cpd8p';
 try {
@@ -38,10 +105,6 @@ try {
   }
 } catch {
   // Use default project ID
-}
-
-function isFounderEmail(email?: string | null): boolean {
-  return Boolean(email && FOUNDER_ADMIN_EMAILS.has(email.trim().toLowerCase()));
 }
 
 function getEmailTransportConfig() {
@@ -94,24 +157,13 @@ async function getFirebasePublicCerts(): Promise<Record<string, string>> {
   return cachedCerts;
 }
 
-interface VerifiedFirebaseUser {
-  uid: string;
-  email: string;
-  emailVerified: boolean;
-  name: string;
-}
-
 function decodeBase64Url(segment: string): Buffer {
   const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
   return Buffer.from(padded, 'base64');
 }
 
-async function verifyFirebaseAuthHeader(
-  authHeader?: string
-): Promise<VerifiedFirebaseUser | null> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+async function verifyFirebaseIdToken(token: string): Promise<AppSessionUser | null> {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
 
@@ -151,19 +203,113 @@ async function verifyFirebaseAuthHeader(
     if (!payload.exp || payload.exp <= nowSec) return null;
     if (payload.iat && payload.iat > nowSec + 300) return null;
 
+    const email = normalizeOfficerEmail(payload.email);
+    if (!email || !payload.email_verified) return null;
+
+    const roster = getOfficerRoster();
+    const role = resolveOfficerRole(email, roster);
+    const preReg = findPreRegisteredMember(email);
+    const officerAccount = resolveOfficerAccount(email, roster);
+
     return {
       uid: payload.sub,
-      email: payload.email || '',
-      emailVerified: Boolean(payload.email_verified),
-      name: payload.name || 'Heart Member',
+      email,
+      displayName: payload.name || preReg?.fullName || officerAccount?.name || 'Heart Member',
+      role,
+      authProvider: 'google',
+      preRegistered: Boolean(preReg),
+      memberNumber: preReg?.memberNumber,
+      emailVerified: true,
     };
   } catch {
     return null;
   }
 }
 
+function parseCookieHeader(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function isRequestHttps(req: express.Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return req.secure || forwardedProto.includes('https');
+}
+
+function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
+  const securePart = isRequestHttps(req) ? '; Secure; SameSite=None; Partitioned' : '; SameSite=Lax';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${14 * 24 * 3600}${securePart}`
+  );
+}
+
+function clearSessionCookie(req: express.Request, res: express.Response): void {
+  const securePart = isRequestHttps(req) ? '; Secure; SameSite=None; Partitioned' : '; SameSite=Lax';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0${securePart}`
+  );
+}
+
+function hasValidCookieMutationGuard(req: express.Request): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  if (req.headers['x-requested-with'] === 'AHU-Client') return true;
+  const origin = String(req.headers.origin || '');
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (!origin || !expectedHost) return false;
+  try {
+    return new URL(origin).host === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
+async function authenticateRequest(req: express.Request): Promise<AppSessionUser | null> {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      // Try server HMAC session token first, then Firebase RS256 ID token
+      const serverUser = verifySessionToken(token);
+      if (serverUser) return serverUser;
+      const firebaseUser = await verifyFirebaseIdToken(token);
+      if (firebaseUser) return firebaseUser;
+    }
+  }
+
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (cookieToken && hasValidCookieMutationGuard(req)) {
+    return verifySessionToken(cookieToken);
+  }
+  return null;
+}
+
+function getSafePublicBaseUrl(req: express.Request): string {
+  const configured = String(process.env.APP_URL || process.env.PUBLIC_URL || '').trim();
+  if (/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?/.test(configured)) {
+    return configured.replace(/\/+$/, '');
+  }
+  const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = protoHeader === 'http' || protoHeader === 'https' ? protoHeader : 'https';
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`)
+    .split(',')[0]
+    .trim();
+  const safeHost = rawHost.replace(/[^a-zA-Z0-9.:-]/g, '') || `localhost:${PORT}`;
+  return `${proto}://${safeHost}`;
+}
+
 async function sendWebsiteEmail(params: {
-  to?: string;
+  to?: string | string[];
   cc?: string;
   subject: string;
   text: string;
@@ -171,7 +317,11 @@ async function sendWebsiteEmail(params: {
   replyTo?: string;
   attachments?: Array<{ filename: string; content: string; contentType?: string }>;
 }): Promise<{ emailed: boolean; reason?: string; recipientEmail: string }> {
-  const targetEmail = (params.to || RECIPIENT_EMAIL).trim();
+  const toList = Array.isArray(params.to)
+    ? params.to.map((e) => e.trim()).filter(Boolean)
+    : [String(params.to || RECIPIENT_EMAIL).trim()].filter(Boolean);
+  const targetEmail = toList.join(', ') || RECIPIENT_EMAIL;
+
   const cfg = getEmailTransportConfig();
   if (!cfg.configured) {
     return { emailed: false, reason: 'smtp_not_configured', recipientEmail: targetEmail };
@@ -190,7 +340,11 @@ async function sendWebsiteEmail(params: {
   await transporter.sendMail({
     from: `"All Hearts United for Health" <${cfg.user}>`,
     to: targetEmail,
-    cc: params.cc && params.cc.toLowerCase() !== targetEmail.toLowerCase() ? params.cc : undefined,
+    cc:
+      params.cc &&
+      !toList.some((e) => e.toLowerCase() === params.cc!.trim().toLowerCase())
+        ? params.cc
+        : undefined,
     replyTo: params.replyTo || undefined,
     subject: params.subject,
     text: params.text,
@@ -218,14 +372,17 @@ function buildServerReviewEmailHtml(params: {
   summary: string;
   violatedRules: string[];
   personalizedBody: string;
+  statusHeading?: string;
 }): string {
   const accent = params.approved ? '#14532D' : '#801824';
-  const heading = params.approved
-    ? `+${params.hours.toFixed(2)} Service Hours Verified`
-    : 'Action Needed: Project Submission Not Approved Yet';
+  const heading =
+    params.statusHeading ||
+    (params.approved
+      ? `+${params.hours.toFixed(2)} Service Hours Verified`
+      : 'Action Needed: Project Submission Not Approved Yet');
   const rulesBlock =
-    !params.approved && params.violatedRules.length > 0
-      ? `<p style="margin:14px 0 6px 0;font-size:13px;font-weight:700;color:#1D1716;">Rules / Guidelines Requiring Revision:</p>
+    params.violatedRules.length > 0
+      ? `<p style="margin:14px 0 6px 0;font-size:13px;font-weight:700;color:#1D1716;">Guidelines / Revision Checklist:</p>
          <ul style="margin:0 0 14px 18px;padding:0;font-size:13px;line-height:1.5;color:#5E514C;">
            ${params.violatedRules.map((r) => `<li style="margin-bottom:5px;">${escapeHtml(r)}</li>`).join('')}
          </ul>`
@@ -233,7 +390,7 @@ function buildServerReviewEmailHtml(params: {
 
   return `
 <div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:640px;margin:0 auto;color:#1D1716;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:12px;">
-  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:${accent};font-weight:700;">All Hearts United for Health · Automated Project Review</p>
+  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:${accent};font-weight:700;">All Hearts United for Health · Review Update</p>
   <h2 style="margin:0 0 12px 0;font-size:20px;color:#1D1716;">${escapeHtml(heading)}</h2>
   <p style="margin:0 0 10px 0;font-size:13px;color:#5E514C;">
     Member: <b>${escapeHtml(params.memberName)}</b> · Project: <b>${escapeHtml(params.opportunityTitle)}</b> (${escapeHtml(params.category)})
@@ -245,13 +402,253 @@ function buildServerReviewEmailHtml(params: {
   ${rulesBlock}
   <p style="margin:14px 0 0 0;font-size:12px;color:#5E514C;">
     With gratitude,<br/>
-    <b>Pari Desai</b> &amp; the All Hearts United Team · ${escapeHtml(RECIPIENT_EMAIL)}
+    <b>All Hearts United Officer &amp; Research Team</b> · ${escapeHtml(RECIPIENT_EMAIL)}
   </p>
 </div>`.trim();
 }
 
-async function startServer() {
+function buildOfficerActionEmailHtml(params: {
+  submission: HourLog;
+  portalUrl: string;
+  approveUrl: string;
+  denyUrl: string;
+  approveLabel: string;
+  denyLabel: string;
+  routeKind: 'research' | 'volunteer';
+}): string {
+  const sub = params.submission;
+  const merits = sub.meritsVolunteerHours !== false;
+  const flags = sub.automatedFlags || [];
+  const denialReasons = sub.suggestedDenialReasons || [];
+  const badgeColor = merits ? '#14532D' : '#801824';
+  const badgeBg = merits ? '#ECFDF5' : '#FFF1F2';
+
+  return `
+<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:680px;margin:0 auto;background:#FFF9F6;border:1px solid #EBD8CE;border-radius:12px;padding:24px;color:#1D1716;">
+  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">
+    All Hearts United · ${params.routeKind === 'research' ? 'Research & Publishing Officer Review' : 'Volunteer Hours Officer Review'}
+  </p>
+  <h2 style="margin:0 0 10px 0;font-size:21px;color:#1D1716;">${escapeHtml(sub.opportunityTitle)}</h2>
+  <p style="margin:0 0 14px 0;font-size:13px;color:#5E514C;">
+    Submitted by <b>${escapeHtml(sub.memberName)}</b> (${escapeHtml(sub.memberEmail || sub.submitterEmail || '')}) · Category: <b>${escapeHtml(sub.category)}</b> · Requested: <b>${sub.hours.toFixed(2)} hrs</b>
+    ${sub.competitionTitle ? `<br/>Competition Entry: <b style="color:#801824;">${escapeHtml(sub.competitionTitle)}</b>` : ''}
+  </p>
+
+  <div style="background:${badgeBg};border:1px solid ${badgeColor};border-radius:10px;padding:14px 16px;margin-bottom:14px;">
+    <p style="margin:0 0 6px 0;font-size:12px;font-weight:700;text-transform:uppercase;color:${badgeColor};">
+      AI Evaluation: ${merits ? 'Meets Guidelines — Merits Volunteer Hours' : 'Flagged — Requirements May Not Be Met'}
+    </p>
+    <p style="margin:0;font-size:13px;line-height:1.55;color:#1D1716;">${escapeHtml(sub.aiOverview || sub.aiFeedback || 'Pending manual officer inspection.')}</p>
+  </div>
+
+  ${
+    flags.length > 0
+      ? `<div style="background:#FFFFFF;border:1px solid #EBD8CE;border-left:4px solid #801824;border-radius:8px;padding:12px 14px;margin-bottom:14px;">
+          <p style="margin:0 0 6px 0;font-size:12px;font-weight:700;color:#801824;">Automated Requirement Flags:</p>
+          <ul style="margin:0 0 10px 18px;padding:0;font-size:13px;color:#1D1716;">
+            ${flags.map((f) => `<li style="margin-bottom:4px;">${escapeHtml(f)}</li>`).join('')}
+          </ul>
+          ${
+            denialReasons.length > 0
+              ? `<p style="margin:0 0 6px 0;font-size:12px;font-weight:700;color:#5E514C;">Suggested Denial Reasons (Officer decides final verdict):</p>
+                 <ul style="margin:0 0 0 18px;padding:0;font-size:12px;color:#5E514C;">
+                   ${denialReasons.map((r) => `<li style="margin-bottom:3px;">${escapeHtml(r)}</li>`).join('')}
+                 </ul>`
+              : ''
+          }
+        </div>`
+      : ''
+  }
+
+  ${
+    sub.submissionText
+      ? `<div style="background:#FFFFFF;border:1px solid #EBD8CE;border-radius:8px;padding:12px 14px;margin-bottom:14px;">
+           <p style="margin:0 0 6px 0;font-size:11px;font-weight:700;text-transform:uppercase;color:#5E514C;">Submitted Excerpt</p>
+           <p style="margin:0;font-size:12px;line-height:1.55;color:#1D1716;white-space:pre-line;">${escapeHtml(sub.submissionText.slice(0, 750))}${sub.submissionText.length > 750 ? '…' : ''}</p>
+         </div>`
+      : ''
+  }
+
+  <div style="margin:18px 0 14px 0;">
+    <a href="${escapeHtml(params.approveUrl)}" style="display:inline-block;background:#14532D;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:13px;padding:11px 18px;border-radius:8px;margin-right:10px;margin-bottom:8px;">✓ ${escapeHtml(params.approveLabel)}</a>
+    <a href="${escapeHtml(params.denyUrl)}" style="display:inline-block;background:#801824;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:13px;padding:11px 18px;border-radius:8px;margin-right:10px;margin-bottom:8px;">✕ ${escapeHtml(params.denyLabel)}</a>
+    <a href="${escapeHtml(params.portalUrl)}" style="display:inline-block;background:#FFF5F8;color:#801824;border:1px solid #C93262;text-decoration:none;font-weight:700;font-size:13px;padding:10px 16px;border-radius:8px;margin-bottom:8px;">View Full Submission in Officer Portal →</a>
+  </div>
+
+  <p style="margin:0;font-size:11px;color:#5E514C;">
+    Your officer decision is logged with your name and timestamp. Final decision always rests with you.
+  </p>
+</div>`.trim();
+}
+
+function renderBrandedHtmlOutcome(params: {
+  title: string;
+  subtitle: string;
+  body: string;
+  accentHex?: string;
+}): string {
+  const accent = params.accentHex || '#801824';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(params.title)} — All Hearts United</title>
+</head>
+<body style="margin:0;padding:24px;background:#FFF9F6;color:#1D1716;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <div style="max-width:560px;margin:40px auto;background:#FFFFFF;border:1px solid #EBD8CE;border-radius:16px;padding:28px;box-shadow:0 8px 28px rgba(128,24,36,0.08);">
+    <p style="margin:0 0 8px 0;font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:${accent};font-weight:700;">All Hearts United for Health</p>
+    <h1 style="margin:0 0 8px 0;font-size:24px;color:#1D1716;">${escapeHtml(params.title)}</h1>
+    <p style="margin:0 0 14px 0;font-size:14px;font-weight:600;color:${accent};">${escapeHtml(params.subtitle)}</p>
+    <p style="margin:0 0 22px 0;font-size:14px;line-height:1.6;color:#5E514C;">${escapeHtml(params.body)}</p>
+    <a href="/" style="display:inline-block;background:#801824;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px;border-radius:8px;">Return to All Hearts United</a>
+  </div>
+</body>
+</html>`;
+}
+
+async function sendAutomatedSubmissionEmails(params: {
+  baseUrl: string;
+  submission: HourLog;
+}): Promise<{
+  memberEmailed: boolean;
+  officerEmailed: boolean;
+  officerRecipients: string[];
+}> {
+  const { submission, baseUrl } = params;
+  const roster = getOfficerRoster();
+  const routing = getNotificationRecipientsForSubmission(submission.category, roster);
+
+  const portalUrl = `${baseUrl}/#officer-portal?submission=${encodeURIComponent(submission.id)}`;
+  const targetOfficerEmail = routing.emails[0] || RECIPIENT_EMAIL;
+
+  let officerEmailed = false;
+  for (const officerEmail of routing.emails) {
+    const approveToken = issueActionToken({
+      kind: 'review_decision',
+      submissionId: submission.id,
+      decision: 'verified',
+      recipientEmail: officerEmail,
+    });
+    const denyToken = issueActionToken({
+      kind: 'review_decision',
+      submissionId: submission.id,
+      decision: 'denied',
+      recipientEmail: officerEmail,
+    });
+    const approveUrl = `${baseUrl}/api/review/email-action?token=${encodeURIComponent(approveToken)}`;
+    const denyUrl = `${baseUrl}/api/review/email-action?token=${encodeURIComponent(denyToken)}`;
+
+    const html = buildOfficerActionEmailHtml({
+      submission,
+      portalUrl,
+      approveUrl,
+      denyUrl,
+      approveLabel: routing.actionApproveLabel,
+      denyLabel: routing.actionDenyLabel,
+      routeKind: routing.routeKind,
+    });
+
+    const text = [
+      `All Hearts United — ${routing.routeKind === 'research' ? 'Research Submission' : 'Volunteer Hours'} Review`,
+      `Title: ${submission.opportunityTitle}`,
+      `Member: ${submission.memberName} (${submission.memberEmail || submission.submitterEmail || ''})`,
+      `Category: ${submission.category} | Requested Hours: ${submission.hours.toFixed(2)}`,
+      ...(submission.competitionTitle ? [`Competition: ${submission.competitionTitle}`] : []),
+      '',
+      `AI Evaluation (Merits Hours: ${submission.meritsVolunteerHours !== false ? 'Yes' : 'Flagged'}):`,
+      submission.aiOverview || submission.aiFeedback || '',
+      ...((submission.automatedFlags || []).length > 0
+        ? ['', 'Automated Flags:', ...(submission.automatedFlags || []).map((f) => `- ${f}`)]
+        : []),
+      ...((submission.suggestedDenialReasons || []).length > 0
+        ? ['', 'Suggested Denial Reasons:', ...(submission.suggestedDenialReasons || []).map((r) => `- ${r}`)]
+        : []),
+      '',
+      `View in Officer Portal: ${portalUrl}`,
+      `${routing.actionApproveLabel}: ${approveUrl}`,
+      `${routing.actionDenyLabel}: ${denyUrl}`,
+    ].join('\n');
+
+    const submitterAddr = submission.memberEmail || submission.submitterEmail || '';
+    try {
+      const res = await sendWebsiteEmail({
+        to: officerEmail,
+        subject: `[Officer Review${submission.meritsVolunteerHours === false ? ' · Flagged' : ''}] ${submission.opportunityTitle} (${submission.memberName})`,
+        text,
+        html,
+        replyTo: submitterAddr || RECIPIENT_EMAIL,
+      });
+      if (res.emailed) officerEmailed = true;
+    } catch (err) {
+      console.warn(`Failed emailing officer ${officerEmail}:`, err);
+    }
+  }
+
+  let memberEmailed = false;
+  const memberRecipientEmail = submission.memberEmail || submission.submitterEmail || '';
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(memberRecipientEmail)) {
+    const flags = submission.automatedFlags || [];
+    const memberHtml = buildServerReviewEmailHtml({
+      approved: submission.meritsVolunteerHours !== false,
+      memberName: submission.memberName,
+      opportunityTitle: submission.opportunityTitle,
+      category: submission.category,
+      hours: submission.hours,
+      summary: submission.aiOverview || submission.aiFeedback || 'Submitted for officer review.',
+      violatedRules: flags,
+      personalizedBody: `Hi ${submission.memberName},\n\nThank you for submitting "${submission.opportunityTitle}" (${submission.hours.toFixed(2)} hrs claimed). Your submission has been securely logged and routed to ${routing.targetOfficerNames.join(' & ')} (${targetOfficerEmail}) for final officer review.${flags.length > 0 ? '\n\nOur pre-check noticed a few items listed below that may need attention before approval.' : '\n\nOur initial guideline pre-check looks great! You will receive an email once an officer approves your hours.'}`,
+      statusHeading: 'Submission Received · Pending Officer Review',
+    });
+
+    try {
+      const mRes = await sendWebsiteEmail({
+        to: memberRecipientEmail,
+        subject: `[Submitted · Pending Officer Review] "${submission.opportunityTitle}" — All Hearts United`,
+        text: `Hi ${submission.memberName}, your submission "${submission.opportunityTitle}" has been received and routed to ${routing.targetOfficerNames.join(' & ')} for final review.`,
+        html: memberHtml,
+        replyTo: RECIPIENT_EMAIL,
+      });
+      memberEmailed = mRes.emailed;
+    } catch (err) {
+      console.warn('Member submission receipt email skipped:', err);
+    }
+  }
+
+  return {
+    memberEmailed,
+    officerEmailed,
+    officerRecipients: routing.emails,
+  };
+}
+
+async function dispatchBiweeklyReportIfDue(): Promise<void> {
+  if (!isBiweeklyReportDue()) return;
+  const emailCfg = getEmailTransportConfig();
+  if (!emailCfg.configured) return;
+
+  const report = buildBiweeklyExecutiveReport(14);
+  if (report.recipients.length === 0) return;
+
+  try {
+    const res = await sendWebsiteEmail({
+      to: report.recipients,
+      subject: report.subject,
+      text: report.plainTextBody,
+      html: report.htmlBody,
+      replyTo: RECIPIENT_EMAIL,
+    });
+    if (res.emailed) {
+      markBiweeklyReportSent();
+    }
+  } catch (err) {
+    console.warn('Scheduled biweekly executive report dispatch skipped:', err);
+  }
+}
+
+export async function createAppServer(): Promise<express.Express> {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '12mb' }));
 
   const uploadsDir = path.resolve(__dirname, 'public/uploads');
@@ -270,13 +667,166 @@ async function startServer() {
     });
   });
 
-  // Founder-only website image & event flyer upload endpoint (stores files on disk and returns short URL for Firestore)
+  // =========================================================================
+  // AUTHENTICATION (Email + Password, 6-Digit Email Code, Unified Google/Server)
+  // =========================================================================
+
+  app.post('/api/auth/request-code', async (req, res) => {
+    const email = normalizeOfficerEmail(req.body?.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
+      return;
+    }
+    const emailCfg = getEmailTransportConfig();
+    if (!emailCfg.configured) {
+      res.status(503).json({
+        ok: false,
+        emailConfigured: false,
+        error:
+          'Automated 6-digit email codes require SMTP email configuration. Regular & existing pre-registered members can register/sign in directly with Email + Password above.',
+      });
+      return;
+    }
+
+    const code = createEmailVerificationCode(email);
+    try {
+      await sendWebsiteEmail({
+        to: email,
+        subject: `[All Hearts United] Your 6-Digit Sign-In Code: ${code}`,
+        text: `Your All Hearts United verification code is ${code}. It expires in 15 minutes.`,
+        html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#FFF9F6;border:1px solid #EBD8CE;border-radius:12px;padding:24px;color:#1D1716;">
+          <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United for Health</p>
+          <h2 style="margin:0 0 12px 0;font-size:20px;">Your Verification Code</h2>
+          <p style="margin:0 0 14px 0;font-size:13px;color:#5E514C;">Enter this 6-digit code within 15 minutes to sign in or verify your email:</p>
+          <div style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px;background:#FFFFFF;border:1px solid #C93262;border-radius:10px;padding:14px 20px;text-align:center;color:#801824;">${escapeHtml(code)}</div>
+        </div>`,
+        replyTo: RECIPIENT_EMAIL,
+      });
+      res.json({ ok: true, emailed: true, message: 'A 6-digit verification code has been emailed to you.' });
+    } catch (err) {
+      console.error('Auth code email error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to send verification code email.' });
+    }
+  });
+
+  app.post('/api/auth/verify-code', (req, res) => {
+    const result = loginOrActivateWithEmailCode({
+      email: String(req.body?.email || ''),
+      code: String(req.body?.code || ''),
+      displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
+    });
+    if (!result.ok) {
+      const failResult = result as { ok: false; status: number; error: string };
+      res.status(failResult.status).json({ ok: false, error: failResult.error });
+      return;
+    }
+    setSessionCookie(req, res, result.sessionToken);
+    res.json({ ok: true, user: result.user, sessionToken: result.sessionToken });
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const email = normalizeOfficerEmail(req.body?.email);
+    const result = registerEmailPasswordUser({
+      email,
+      password: String(req.body?.password || ''),
+      displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
+      verificationCode:
+        typeof req.body?.verificationCode === 'string' ? req.body.verificationCode : undefined,
+      officerInviteCode:
+        typeof req.body?.officerInviteCode === 'string' ? req.body.officerInviteCode : undefined,
+    });
+    if (!result.ok) {
+      const failResult = result as {
+        ok: false;
+        status: number;
+        error: string;
+        requiresOfficerVerification?: boolean;
+      };
+      res.status(failResult.status).json({
+        ok: false,
+        error: failResult.error,
+        requiresOfficerVerification: Boolean(failResult.requiresOfficerVerification),
+      });
+      return;
+    }
+    setSessionCookie(req, res, result.sessionToken);
+    res.json({ ok: true, user: result.user, sessionToken: result.sessionToken });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const result = loginWithEmailPasswordUser({
+      email: String(req.body?.email || ''),
+      password: String(req.body?.password || ''),
+    });
+    if (!result.ok) {
+      const failResult = result as {
+        ok: false;
+        status: number;
+        error: string;
+        needsActivation?: boolean;
+      };
+      res.status(failResult.status).json({
+        ok: false,
+        error: failResult.error,
+        needsActivation: Boolean(failResult.needsActivation),
+      });
+      return;
+    }
+    setSessionCookie(req, res, result.sessionToken);
+    res.json({ ok: true, user: result.user, sessionToken: result.sessionToken });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user) {
+      res.json({ ok: true, user: null, bootstrapAdminAvailable: false });
+      return;
+    }
+    // Issue a fresh bearer token in memory when hydrated from HttpOnly cookie
+    const freshToken =
+      user.authProvider !== 'google'
+        ? (await import('./server/store.ts')).issueSessionToken({ id: user.uid, email: user.email })
+        : undefined;
+    res.json({ ok: true, user, sessionToken: freshToken });
+  });
+
+  app.get('/api/auth/check-roster', (req, res) => {
+    const email = normalizeOfficerEmail(String(req.query.email || ''));
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ ok: false, error: 'Valid email query required.' });
+      return;
+    }
+    const stored = findStoredUserByEmail(email);
+    const preReg = findPreRegisteredMember(email);
+    const role = resolveOfficerRole(email, getOfficerRoster());
+    res.json({
+      ok: true,
+      hasPasswordAccount: Boolean(stored?.passwordHash),
+      isPreRegisteredMember: Boolean(preReg),
+      preRegisteredName: preReg?.fullName || null,
+      isOfficerEmail: role !== 'member',
+      firstRunAdminClaimOpen:
+        role === 'executive_admin' &&
+        !String(process.env.OFFICER_BOOTSTRAP_CODE || '').trim() &&
+        countActiveExecutiveAdminAccounts() === 0,
+    });
+  });
+
+  // =========================================================================
+  // MEDIA UPLOAD (Executive Admin)
+  // =========================================================================
+
   app.post('/api/upload-media', async (req, res) => {
-    const verifiedUser = await verifyFirebaseAuthHeader(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified || !isFounderEmail(verifiedUser.email)) {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
       res.status(403).json({
         ok: false,
-        error: 'Founder Google sign-in required to upload or edit website photos and flyers.',
+        error: 'Executive Admin sign-in required to upload website photos and flyers.',
       });
       return;
     }
@@ -327,10 +877,11 @@ async function startServer() {
       return;
     }
 
-    const safePrefix = String(body.prefix || 'media')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, 24) || 'media';
+    const safePrefix =
+      String(body.prefix || 'media')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '')
+        .slice(0, 24) || 'media';
     const rand = crypto.randomBytes(4).toString('hex');
     const filename = `${safePrefix}_${Date.now()}_${rand}.${ext}`;
     const destPath = path.join(uploadsDir, filename);
@@ -344,10 +895,13 @@ async function startServer() {
     }
   });
 
+  // =========================================================================
+  // NOTIFICATIONS & COMMUNITY SUGGESTIONS
+  // =========================================================================
+
   app.post('/api/notify', async (req, res) => {
     try {
-      const { channel, subject, senderName, senderEmail, summary, fields } =
-        req.body ?? {};
+      const { channel, subject, senderName, senderEmail, summary, fields } = req.body ?? {};
 
       if (
         typeof channel !== 'string' ||
@@ -367,11 +921,30 @@ async function startServer() {
         typeof senderName === 'string' ? senderName.trim().slice(0, 100) : 'Visitor';
       const safeSenderEmail =
         typeof senderEmail === 'string' ? senderEmail.trim().slice(0, 120) : '';
-      const safeSummary = summary.trim().slice(0, 600);
+      const safeSummary = summary.trim().slice(0, 1600);
       const safeFields =
-        typeof fields === 'object' && fields !== null
-          ? (fields as Record<string, unknown>)
-          : {};
+        typeof fields === 'object' && fields !== null ? (fields as Record<string, unknown>) : {};
+
+      const roster = getOfficerRoster();
+      let recipientTargets: string[] = [RECIPIENT_EMAIL];
+
+      if (safeChannel === 'Community Suggestions') {
+        const sugCategory = String(
+          safeFields.category || 'General Suggestion'
+        ) as SuggestionCategory;
+        const sugTitle = String(safeFields.title || safeSubject).slice(0, 140);
+        saveSuggestionRecord({
+          authorName: safeSenderName,
+          authorEmail: safeSenderEmail,
+          category: sugCategory,
+          title: sugTitle,
+          details: String(safeFields.details || safeSummary).slice(0, 1600),
+        });
+        const officerTargets = getNotificationRecipientsForSuggestion(sugCategory, roster);
+        if (officerTargets.length > 0) {
+          recipientTargets = officerTargets;
+        }
+      }
 
       const fieldRows = Object.entries(safeFields)
         .map(
@@ -391,7 +964,7 @@ async function startServer() {
       ? `<table style="width:100%;border-collapse:collapse;background:#FFFFFF;border:1px solid #EBD8CE;font-size:12px;">${fieldRows}</table>`
       : ''
   }
-  <p style="margin:16px 0 0 0;font-size:11px;color:#5E514C;">Dispatched natively from the All Hearts United website · Founded by Pari Desai</p>
+  <p style="margin:16px 0 0 0;font-size:11px;color:#5E514C;">Dispatched natively from the All Hearts United website · ${escapeHtml(recipientTargets.join(', '))}</p>
 </div>`;
 
       const text = [
@@ -404,7 +977,8 @@ async function startServer() {
       ].join('\n');
 
       const result = await sendWebsiteEmail({
-        to: RECIPIENT_EMAIL,
+        to: recipientTargets,
+        cc: safeChannel === 'Community Suggestions' ? RECIPIENT_EMAIL : undefined,
         subject: safeSubject,
         text,
         html,
@@ -439,8 +1013,8 @@ async function startServer() {
   <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;">Your free Volunteer &amp; Research sign-up is confirmed—and your official <strong>Official Volunteer Welcome</strong> certificate is enclosed below and attached as a printable sheet.</p>
   <div style="background:#FFFFFF;border:1px solid #EBD8CE;padding:14px 16px;border-radius:8px;margin-bottom:14px;font-size:13px;line-height:1.6;">
     <p style="margin:0 0 6px 0;"><b>Selected Activities:</b> ${escapeHtml(chosenLabel)}</p>
-    <p style="margin:0 0 6px 0;"><b>Remote &amp; Flexibility:</b> 9 of 10 activities (everything besides scheduled social events) work 100% remotely with zero time constraints (${escapeHtml(availLabel)}).</p>
-    <p style="margin:0;"><b>Automated Reminders:</b> Biweekly Activity Digest (${biweeklyOn ? 'Enabled — every 2 weeks' : 'Paused'}) · Event Countdowns (${eventOn ? 'Enabled — Mon & Thu before events' : 'Paused'})</p>
+    <p style="margin:0 0 6px 0;"><b>Remote &amp; Flexibility:</b> 9 of 10 activities work 100% remotely with zero time constraints (${escapeHtml(availLabel)}).</p>
+    <p style="margin:0;"><b>Automated Reminders:</b> Biweekly Activity Digest (${biweeklyOn ? 'Enabled' : 'Paused'}) · Event Countdowns (${eventOn ? 'Enabled' : 'Paused'})</p>
   </div>
   <div style="background:#F6EBDC;border:4px solid #4E2E1D;border-radius:10px;padding:6px;margin-bottom:14px;">
     <div style="background:#FBF4E8;border:1.5px solid #9E734B;border-radius:6px;padding:18px;text-align:center;">
@@ -452,23 +1026,17 @@ async function startServer() {
       <p style="margin:10px 0 0 0;font-size:12px;color:#6D4C37;"><strong>${escapeHtml(welcomeCert.dateLabel)}:</strong> ${escapeHtml(welcomeCert.dateIssued)} · <strong>${escapeHtml(welcomeCert.signatureLine)}</strong></p>
     </div>
   </div>
-  <p style="margin:0;font-size:12px;color:#5E514C;">Open the attached printable certificate (${escapeHtml(welcomeCertPayload.attachment.filename)}) in any browser to print or save as PDF. · Pari Desai &amp; the All Hearts United Team (${escapeHtml(RECIPIENT_EMAIL)})</p>
+  <p style="margin:0;font-size:12px;color:#5E514C;">Open the attached printable certificate (${escapeHtml(welcomeCertPayload.attachment.filename)}) in any browser to print or save as PDF.</p>
 </div>`.trim();
+
         const welcomeText = [
           `Hi ${safeSenderName},`,
           '',
           'Welcome to All Hearts United for Health! Your free Volunteer & Research sign-up is confirmed.',
           `Selected Activities: ${chosenLabel}`,
-          `Flexibility: 9 of 10 activities work 100% remotely with zero time constraints (${availLabel}).`,
-          `Email Cadence: Biweekly Digest=${biweeklyOn ? 'Yes' : 'No'} | Mon/Thu Event Reminders=${eventOn ? 'Yes' : 'No'}`,
-          '',
-          '--- OFFICIAL VOLUNTEER WELCOME CERTIFICATE ---',
           welcomeCert.renderedPlainText,
-          '--------------------------------------------',
-          'Open the attached printable certificate file in any browser to print or save as PDF.',
-          '',
-          `Pari Desai — All Hearts United (${RECIPIENT_EMAIL})`,
         ].join('\n');
+
         try {
           const welcomeRes = await sendWebsiteEmail({
             to: safeSenderEmail,
@@ -490,69 +1058,25 @@ async function startServer() {
         emailed: result.emailed,
         welcomeEmailed,
         certificateEmailed: welcomeEmailed,
-        recipientEmail: RECIPIENT_EMAIL,
+        recipientEmail: result.recipientEmail,
+        routedOfficers: recipientTargets,
       });
     } catch (error) {
       console.error('Notification relay error:', error);
-      res.status(500).json({
-        ok: false,
-        error: 'Failed to process website notification.',
-      });
+      res.status(500).json({ ok: false, error: 'Failed to process website notification.' });
     }
   });
 
-  app.post('/api/monthly-report', async (req, res) => {
-    try {
-      const verifiedUser = await verifyFirebaseAuthHeader(req.headers.authorization);
-      if (!verifiedUser || !verifiedUser.emailVerified || !isFounderEmail(verifiedUser.email)) {
-        res.status(403).json({
-          ok: false,
-          error: 'Founder Google sign-in required to dispatch monthly reports.',
-        });
-        return;
-      }
+  // =========================================================================
+  // RESEARCH & VOLUNTEER SUBMISSION + AI PRE-EVALUATION + OFFICER EMAIL WORKFLOW
+  // =========================================================================
 
-      const { monthLabel, subject, htmlBody, plainTextBody } = req.body ?? {};
-      if (
-        typeof subject !== 'string' ||
-        typeof htmlBody !== 'string' ||
-        typeof plainTextBody !== 'string' ||
-        !subject.trim()
-      ) {
-        res.status(400).json({ ok: false, error: 'Invalid monthly report payload.' });
-        return;
-      }
-
-      const result = await sendWebsiteEmail({
-        to: RECIPIENT_EMAIL,
-        subject: subject.trim().slice(0, 160),
-        text: plainTextBody,
-        html: htmlBody,
-      });
-
-      res.json({
-        ok: true,
-        emailed: result.emailed,
-        reason: result.reason,
-        recipientEmail: RECIPIENT_EMAIL,
-        monthLabel: typeof monthLabel === 'string' ? monthLabel : '',
-      });
-    } catch (error) {
-      console.error('Monthly report email error:', error);
-      res.status(500).json({
-        ok: false,
-        error: 'Failed to send monthly member report email.',
-      });
-    }
-  });
-
-  // Server-side Gemini AI Reviewer for volunteer projects & hours
   app.post('/api/review-submission', async (req, res) => {
-    const verifiedUser = await verifyFirebaseAuthHeader(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified || !verifiedUser.email) {
+    const user = await authenticateRequest(req);
+    if (!user || !user.email) {
       res.status(401).json({
         ok: false,
-        error: 'Please sign in with a verified Google account to submit projects for AI review.',
+        error: 'Please sign in (Email/Password, Verification Code, or Google) to submit projects.',
       });
       return;
     }
@@ -569,6 +1093,8 @@ async function startServer() {
       instagramOptIn?: boolean;
       publicationConsent?: string;
       copyrightTermsAccepted?: boolean;
+      competitionEventId?: string;
+      competitionTitle?: string;
       imageBase64?: string;
       imageMimeType?: string;
       images?: Array<{ base64?: string; mimeType?: string }>;
@@ -582,24 +1108,26 @@ async function startServer() {
     };
 
     const isDryRun = Boolean(body.isDryRun);
-    if (isDryRun && !isFounderEmail(verifiedUser.email)) {
+    if (isDryRun && !isAnyOfficerRole(user.role)) {
       res.status(403).json({
         ok: false,
-        error: 'Dry-run AI evaluation tests are restricted to verified founder accounts.',
+        error: 'Dry-run AI evaluation tests are restricted to signed-in officers.',
       });
       return;
     }
 
     const opportunityTitle = String(body.opportunityTitle || '').trim().slice(0, 120);
-    const category = String(body.category || '').trim().slice(0, 80);
+    const category = String(body.category || '').trim().slice(0, 80) as HourCategory;
     const claimedHours = Number(body.claimedHours) || 0;
     const projectUrl = String(body.projectUrl || '').trim().slice(0, 300);
     const submissionText = String(body.submissionText || '').trim().slice(0, 8000);
     const notes = String(body.notes || '').trim().slice(0, 400);
     const supervisor = String(body.supervisor || '').trim().slice(0, 80);
-    const memberName = String(body.memberName || verifiedUser.name || 'Heart Member')
+    const memberName = String(body.memberName || user.displayName || 'Heart Member')
       .trim()
       .slice(0, 80);
+    const competitionEventId = String(body.competitionEventId || '').trim().slice(0, 80) || undefined;
+    const competitionTitle = String(body.competitionTitle || '').trim().slice(0, 140) || undefined;
 
     if (opportunityTitle.length < 2 || !category || claimedHours <= 0 || claimedHours > 24) {
       res.status(400).json({
@@ -636,11 +1164,7 @@ async function startServer() {
     const validPdfs: Array<{ name: string; data: string }> = [];
     const incomingPdfs = Array.isArray(body.pdfFiles) ? body.pdfFiles.slice(0, 4) : [];
     for (const pdf of incomingPdfs) {
-      if (
-        typeof pdf?.base64 === 'string' &&
-        pdf.base64.length > 20 &&
-        pdf.base64.length <= 3_500_000
-      ) {
+      if (typeof pdf?.base64 === 'string' && pdf.base64.length > 20 && pdf.base64.length <= 3_500_000) {
         validPdfs.push({
           name: String(pdf.name || 'submission.pdf').slice(0, 120),
           data: pdf.base64,
@@ -652,20 +1176,15 @@ async function startServer() {
       ? body.attachedFileNames.map((n) => String(n).trim().slice(0, 120)).filter(Boolean).slice(0, 20)
       : [];
 
-    let ai: GoogleGenAI;
-    try {
-      ai = getGeminiClient();
-    } catch (err) {
-      res.status(503).json({
-        ok: false,
-        aiUnavailable: true,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Gemini AI reviewer is not configured yet.',
-      });
-      return;
-    }
+    const deterministic = buildDeterministicReviewFallback({
+      category,
+      opportunityTitle,
+      claimedHours,
+      submissionText,
+      projectUrl,
+      attachedImagesCount: validImages.length,
+      attachedPdfsCount: validPdfs.length,
+    });
 
     const tutorials = Array.isArray(body.trackTutorials)
       ? body.trackTutorials.map((s) => String(s).trim()).filter(Boolean)
@@ -677,210 +1196,980 @@ async function startServer() {
       ? body.trackRestrictions.map((s) => String(s).trim()).filter(Boolean)
       : [];
 
-    const evaluationPrompt = [
-      `Evaluate this volunteer/research submission for "All Hearts United for Health" against ALL official Tutorials, Rules, and Restrictions below.`,
-      ``,
-      `Submission Metadata:`,
-      `- Volunteer Name: ${memberName}`,
-      `- Category: ${category}`,
-      `- Title / Work Completed: ${opportunityTitle}`,
-      `- Claimed Hours: ${claimedHours.toFixed(2)} (Quantity/Duration input: ${Number(body.quantityOrDuration) || 1})`,
-      `- Project / Design / Evidence Link: ${projectUrl || '(none provided)'}`,
-      `- Verifier / Coordinator: ${supervisor || '(none provided)'}`,
-      `- Instagram Feature Opt-In: ${body.instagramOptIn ? 'Yes' : 'No'}`,
-      `- Publication Consent: ${body.publicationConsent || '(not specified)'} (Copyright Terms Accepted: ${body.copyrightTermsAccepted ? 'Yes' : 'No'})`,
-      `- Additional Notes: ${notes || '(none)'}`,
-      `- Proof Photos Attached: ${validImages.length > 0 ? `${validImages.length} photo(s) attached` : 'No'}`,
-      `- PDF Deliverables Attached: ${validPdfs.length > 0 ? `${validPdfs.length} PDF(s) (${validPdfs.map((p) => p.name).join(', ')})` : 'None'}`,
-      `- Attached File Names: ${attachedFileNames.length > 0 ? attachedFileNames.join(', ') : '(none)'}`,
-      ``,
-      `Submitted Written Work / Draft / Citations / Details:`,
-      submissionText || '(no full text pasted)',
-      ``,
-      `Official Tutorials / How-To Requirements for "${category}":`,
-      ...(tutorials.length > 0 ? tutorials.map((t, i) => `${i + 1}. ${t}`) : ['(none listed)']),
-      ``,
-      `Official Rules (MUST FOLLOW — includes any custom founder rules):`,
-      ...(rules.length > 0 ? rules.map((r, i) => `${i + 1}. ${r}`) : ['(none listed)']),
-      ``,
-      `Official Restrictions (STRICTLY FORBIDDEN — ANY violation requires denial):`,
-      ...(restrictions.length > 0
-        ? restrictions.map((r, i) => `${i + 1}. ${r}`)
-        : ['(none listed)']),
-      ``,
-      `Evaluation Instructions:`,
-      `1. Check if the volunteer actually submitted real deliverable content (meaningful project link, uploaded proof photo(s), attached file/PDF, or written text/citations/details matching the category—empty, vague one-word, or missing evidence must be DENIED).`,
-      `2. Verify that Claimed Hours (${claimedHours.toFixed(2)}) reasonably matches the category's official rate and submitted quantity/duration (e.g., 1 hr per graphic/video/AED, 1 hr per 3 physical cards, 1 hr per 4 digital cards, 2 hrs per short article/personal story/impact statement, 3 hrs per long essay, or actual event duration); if requested hours are significantly inflated beyond the submitted work, deny and explain the correct allotment.`,
-      `3. For "Social Event Attendance": one or more verification photos of the event MUST be attached showing the event space, presentation slide, sign-in table, activity, or virtual meeting screen. The volunteer does NOT need to appear in the photo—never deny because no face or selfie is shown; deny only if no event photo is attached or the photos are unrelated to any event.`,
-      `4. For "Physical Get-Well Card Creation": a clear photo (or multiple photos) showing the handmade physical cards MUST be attached so card count and hospital compliance (no glitter, confetti, dried flowers, or personal contact info) can be checked; deny if no card photo is attached or count does not support claimed hours.`,
-      `5. Check word count, APA citations (if Research Article/Essay), safety/hospital restrictions (NO glitter/confetti/personal contact info for cards; NO unverified medical claims/cures; NO non-credible sources like Wikipedia/Quora; NO restricted staff-only areas for AEDs; NO missing hashtags/captions/citations where required; NO violating any custom rule above).`,
-      `6. Be fair, constructive, and accurate: if the deliverable genuinely meets the category's tutorials & rules, matches the requested hours, and violates zero restrictions, set approved=true. If it violates ANY rule or restriction or lacks required evidence/citations/word-count, set approved=false, list every specific violated rule in violatedRules, and write a warm, specific personalizedEmailBody addressed directly to ${memberName} explaining exactly why their hours were denied and how to fix it.`,
-    ].join('\n');
+    let verdict: AiReviewVerdict = {
+      approved: deterministic.meritsVolunteerHours,
+      meritsVolunteerHours: deterministic.meritsVolunteerHours,
+      summary: deterministic.officerOverview,
+      officerOverview: deterministic.officerOverview,
+      violatedRules: deterministic.automatedFlags,
+      automatedFlags: deterministic.automatedFlags,
+      suggestedDenialReasons: deterministic.suggestedDenialReasons,
+      personalizedEmailSubject: `[Officer Review] "${opportunityTitle}" — All Hearts United`,
+      personalizedEmailBody: deterministic.officerOverview,
+    };
 
-    try {
-      const contents: Array<string | { inlineData: { mimeType: string; data: string } }> = [
-        evaluationPrompt,
-      ];
+    let aiUsed = false;
+    if (isGeminiConfigured()) {
+      try {
+        const ai = getGeminiClient();
+        const evaluationPrompt = [
+          `Evaluate this volunteer/research submission for "All Hearts United for Health" against ALL official Tutorials, Rules, and Restrictions below.`,
+          `Provide a clear officer overview evaluating whether the work genuinely merits the requested volunteer hours, plus specific automated flags & suggested denial reasons if requirements are not met. Remember an officer will make the final approval or denial decision.`,
+          ``,
+          `Submission Metadata:`,
+          `- Volunteer Name: ${memberName}`,
+          `- Category: ${category}`,
+          `- Title / Work Completed: ${opportunityTitle}`,
+          `- Claimed Hours: ${claimedHours.toFixed(2)} (Quantity/Duration input: ${Number(body.quantityOrDuration) || 1})`,
+          ...(competitionTitle ? [`- Submitting for Competition: ${competitionTitle}`] : []),
+          `- Project / Design / Evidence Link: ${projectUrl || '(none provided)'}`,
+          `- Verifier / Coordinator: ${supervisor || '(none provided)'}`,
+          `- Publication Consent: ${body.publicationConsent || '(not specified)'} (Copyright Terms Accepted: ${body.copyrightTermsAccepted ? 'Yes' : 'No'})`,
+          `- Additional Notes: ${notes || '(none)'}`,
+          `- Proof Photos Attached: ${validImages.length}`,
+          `- PDF Deliverables Attached: ${validPdfs.length} (${validPdfs.map((p) => p.name).join(', ') || 'none'})`,
+          `- Attached File Names: ${attachedFileNames.join(', ') || '(none)'}`,
+          ``,
+          `Submitted Written Work / Draft / Citations / Details:`,
+          submissionText || '(no full text pasted)',
+          ``,
+          `Official Tutorials / How-To Requirements for "${category}":`,
+          ...(tutorials.length > 0 ? tutorials.map((t, i) => `${i + 1}. ${t}`) : ['(none listed)']),
+          ``,
+          `Official Rules (MUST FOLLOW):`,
+          ...(rules.length > 0 ? rules.map((r, i) => `${i + 1}. ${r}`) : ['(none listed)']),
+          ``,
+          `Official Restrictions (STRICTLY FORBIDDEN):`,
+          ...(restrictions.length > 0 ? restrictions.map((r, i) => `${i + 1}. ${r}`) : ['(none listed)']),
+        ].join('\n');
 
-      for (const img of validImages) {
-        contents.push({
-          inlineData: {
-            mimeType: img.mimeType,
-            data: img.data,
-          },
-        });
-      }
+        const contents: Array<string | { inlineData: { mimeType: string; data: string } }> = [
+          evaluationPrompt,
+          ...validImages.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data } })),
+          ...validPdfs.map((pdf) => ({ inlineData: { mimeType: 'application/pdf', data: pdf.data } })),
+        ];
 
-      for (const pdf of validPdfs) {
-        contents.push({
-          inlineData: {
-            mimeType: 'application/pdf',
-            data: pdf.data,
-          },
-        });
-      }
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction:
-            'You are the fair, thorough Volunteer & Research Submission Reviewer for All Hearts United for Health (a youth cardiovascular health nonprofit founded by Pari Desai). Evaluate submissions strictly against the organization rules, tutorial requirements, and safety/medical restrictions provided. Always return valid JSON matching the schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              approved: {
-                type: Type.BOOLEAN,
-                description:
-                  'true if the submission follows all category rules, tutorials, and restrictions; false if any rule or restriction is violated or deliverables are missing.',
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents,
+          config: {
+            systemInstruction:
+              'You are the AI pre-review assistant for All Hearts United for Health officers (Nikhil, Yuvi, Vini, Rithvik, Pari). Produce a fair, structured officer overview evaluating whether the submission merits volunteer hours, highlight any missing requirements as automated flags, and suggest clear denial reasons when applicable while respecting that an officer makes the final decision.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                meritsVolunteerHours: { type: Type.BOOLEAN },
+                officerOverview: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                automatedFlags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                suggestedDenialReasons: { type: Type.ARRAY, items: { type: Type.STRING } },
+                personalizedEmailSubject: { type: Type.STRING },
+                personalizedEmailBody: { type: Type.STRING },
               },
-              summary: {
-                type: Type.STRING,
-                description:
-                  'Concise 1-3 sentence personalized feedback explaining the approval or exact denial reasons.',
-              },
-              violatedRules: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description:
-                  'Specific list of violated rules/restrictions if approved is false; empty array if approved.',
-              },
-              personalizedEmailSubject: {
-                type: Type.STRING,
-                description: 'Clear, polite email subject line referencing the submission title.',
-              },
-              personalizedEmailBody: {
-                type: Type.STRING,
-                description:
-                  'Personalized email paragraph(s) addressed to the volunteer explaining specifically why hours were denied and how to revise (or congratulating them if approved).',
-              },
+              required: [
+                'meritsVolunteerHours',
+                'officerOverview',
+                'summary',
+                'automatedFlags',
+                'suggestedDenialReasons',
+                'personalizedEmailSubject',
+                'personalizedEmailBody',
+              ],
             },
-            required: [
-              'approved',
-              'summary',
-              'violatedRules',
-              'personalizedEmailSubject',
-              'personalizedEmailBody',
-            ],
           },
-        },
-      });
-
-      const rawJson = response.text || '{}';
-      const parsed = JSON.parse(rawJson) as {
-        approved?: boolean;
-        summary?: string;
-        violatedRules?: string[];
-        personalizedEmailSubject?: string;
-        personalizedEmailBody?: string;
-      };
-
-      const verdict = {
-        approved: Boolean(parsed.approved),
-        summary: String(parsed.summary || '').trim().slice(0, 1200) ||
-          (parsed.approved
-            ? 'Submission met all category requirements and restrictions.'
-            : 'Submission requires revisions before volunteer hours can be credited.'),
-        violatedRules: Array.isArray(parsed.violatedRules)
-          ? parsed.violatedRules.map((r) => String(r).trim().slice(0, 300)).filter(Boolean).slice(0, 15)
-          : [],
-        personalizedEmailSubject:
-          String(parsed.personalizedEmailSubject || '').trim().slice(0, 160) ||
-          (parsed.approved
-            ? `[Hours Verified] "${opportunityTitle}" — All Hearts United`
-            : `[Revision Needed] "${opportunityTitle}" — All Hearts United`),
-        personalizedEmailBody:
-          String(parsed.personalizedEmailBody || '').trim().slice(0, 2500) ||
-          String(parsed.summary || ''),
-      };
-
-      let emailDelivery: { emailed: boolean; reason?: string; recipientEmail: string } = {
-        emailed: false,
-        reason: isDryRun ? 'dry_run_skipped' : 'not_sent',
-        recipientEmail: verifiedUser.email,
-      };
-
-      if (!isDryRun) {
-        const htmlEmail = buildServerReviewEmailHtml({
-          approved: verdict.approved,
-          memberName,
-          opportunityTitle,
-          category,
-          hours: claimedHours,
-          summary: verdict.summary,
-          violatedRules: verdict.violatedRules,
-          personalizedBody: verdict.personalizedEmailBody,
         });
 
-        try {
-          emailDelivery = await sendWebsiteEmail({
-            to: verifiedUser.email,
-            cc: RECIPIENT_EMAIL,
-            subject: verdict.personalizedEmailSubject,
-            text: `${verdict.personalizedEmailBody}\n\nSummary: ${verdict.summary}${
-              verdict.violatedRules.length > 0
-                ? `\n\nViolated Rules:\n- ${verdict.violatedRules.join('\n- ')}`
-                : ''
-            }`,
-            html: htmlEmail,
-            replyTo: RECIPIENT_EMAIL,
+        const parsed = JSON.parse(response.text || '{}') as Partial<AiReviewVerdict>;
+        const aiMerits = Boolean(parsed.meritsVolunteerHours);
+        const aiFlags = Array.isArray(parsed.automatedFlags)
+          ? parsed.automatedFlags.map((s) => String(s).trim().slice(0, 300)).filter(Boolean)
+          : [];
+        const mergedFlags = Array.from(new Set([...aiFlags, ...deterministic.automatedFlags])).slice(0, 15);
+        const aiDenials = Array.isArray(parsed.suggestedDenialReasons)
+          ? parsed.suggestedDenialReasons.map((s) => String(s).trim().slice(0, 300)).filter(Boolean)
+          : [];
+        const mergedDenials = Array.from(
+          new Set([...aiDenials, ...deterministic.suggestedDenialReasons])
+        ).slice(0, 12);
+
+        const meritsFinal = aiMerits && deterministic.automatedFlags.length === 0;
+        verdict = {
+          approved: meritsFinal,
+          meritsVolunteerHours: meritsFinal,
+          officerOverview:
+            String(parsed.officerOverview || parsed.summary || '').trim().slice(0, 1200) ||
+            deterministic.officerOverview,
+          summary:
+            String(parsed.summary || parsed.officerOverview || '').trim().slice(0, 1200) ||
+            deterministic.officerOverview,
+          violatedRules: mergedFlags,
+          automatedFlags: mergedFlags,
+          suggestedDenialReasons: mergedDenials,
+          personalizedEmailSubject:
+            String(parsed.personalizedEmailSubject || '').trim().slice(0, 160) ||
+            `[Submission Logged] "${opportunityTitle}" — All Hearts United`,
+          personalizedEmailBody:
+            String(parsed.personalizedEmailBody || '').trim().slice(0, 2500) ||
+            deterministic.officerOverview,
+        };
+        aiUsed = true;
+      } catch (aiErr) {
+        console.warn('Gemini pre-review fallback triggered:', aiErr);
+        if (isDryRun) {
+          res.status(502).json({
+            ok: false,
+            aiUnavailable: true,
+            error: 'Gemini AI reviewer encountered an upstream error during dry-run test.',
           });
-        } catch (mailErr) {
-          console.error('Submission email send error:', mailErr);
-          emailDelivery = {
-            emailed: false,
-            reason: 'smtp_send_failed',
-            recipientEmail: verifiedUser.email,
-          };
+          return;
         }
       }
-
-      res.json({
-        ok: true,
-        verdict,
-        emailDelivery,
-        submitterEmail: verifiedUser.email,
-      });
-    } catch (err) {
-      console.error('Gemini review error:', err);
-      res.status(502).json({
+    } else if (isDryRun) {
+      res.status(503).json({
         ok: false,
         aiUnavailable: true,
-        error:
-          'Gemini AI reviewer encountered an upstream error. Please try again or submit for manual founder review.',
+        error: 'Gemini AI review is not configured yet (GEMINI_API_KEY missing on server).',
       });
+      return;
+    }
+
+    if (isDryRun) {
+      res.json({
+        ok: true,
+        isDryRun: true,
+        verdict,
+        submitterEmail: user.email,
+      });
+      return;
+    }
+
+    const rawConsent = String(body.publicationConsent || '').trim();
+    const normalizedConsent: HourLog['publicationConsent'] =
+      rawConsent === 'full_name' || rawConsent === 'publish_with_credit'
+        ? 'full_name'
+        : rawConsent === 'first_name'
+          ? 'first_name'
+          : rawConsent === 'anonymous' || rawConsent === 'publish_anonymous'
+            ? 'anonymous'
+            : rawConsent === 'internal_only' || rawConsent === 'private_hours_only'
+              ? 'internal_only'
+              : undefined;
+
+    const nowIso = new Date().toISOString();
+    const submissionId = `sub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const storedSubmission: HourLog = {
+      id: submissionId,
+      uid: user.uid,
+      memberId: user.uid,
+      memberName,
+      submitterEmail: user.email,
+      memberEmail: user.email,
+      opportunityTitle,
+      category,
+      hours: claimedHours,
+      date: nowIso.slice(0, 10),
+      loggedAtIso: nowIso,
+      supervisor: supervisor || 'Officer Team Review',
+      notes: notes || '',
+      projectUrl: projectUrl || undefined,
+      submissionText: submissionText || undefined,
+      status: 'pending',
+      aiFeedback: verdict.officerOverview,
+      aiViolatedRules: verdict.automatedFlags,
+      aiOverview: verdict.officerOverview,
+      automatedFlags: verdict.automatedFlags,
+      suggestedDenialReasons: verdict.suggestedDenialReasons,
+      meritsVolunteerHours: verdict.meritsVolunteerHours,
+      aiReviewedAtIso: nowIso,
+      instagramOptIn: Boolean(body.instagramOptIn),
+      publicationConsent: normalizedConsent,
+      copyrightTermsAccepted: Boolean(body.copyrightTermsAccepted),
+      attachedFileNames: attachedFileNames.length > 0 ? attachedFileNames : undefined,
+      competitionEventId,
+      competitionTitle,
+    };
+
+    saveOrUpdateSubmission(storedSubmission);
+
+    const baseUrl = getSafePublicBaseUrl(req);
+    const emailOutcome = await sendAutomatedSubmissionEmails({
+      baseUrl,
+      submission: storedSubmission,
+    });
+
+    res.json({
+      ok: true,
+      finalDecision: 'pending',
+      submission: storedSubmission,
+      verdict,
+      aiUsed,
+      emailDelivery: {
+        emailed: emailOutcome.memberEmailed || emailOutcome.officerEmailed,
+        memberEmailed: emailOutcome.memberEmailed,
+        officerEmailed: emailOutcome.officerEmailed,
+        officerRecipients: emailOutcome.officerRecipients,
+        recipientEmail: user.email,
+      },
+      submitterEmail: user.email,
+    });
+  });
+
+  // One-click signed officer decision from email ([Grant Hours] / [Deny Hours] / [Approve Hours] / [Deny Request])
+  app.get('/api/review/email-action', async (req, res) => {
+    const token = String(req.query.token || '').trim();
+    const payload = verifyActionToken(token);
+    if (!payload || payload.kind !== 'review_decision') {
+      res.status(400).send(
+        renderBrandedHtmlOutcome({
+          title: 'Link Expired or Invalid',
+          subtitle: 'One-Click Officer Action',
+          body: 'This email review link is invalid or has expired. Please open the Officer Portal directly on the website to complete the review.',
+        })
+      );
+      return;
+    }
+
+    const roster = getOfficerRoster();
+    const officerAccount = resolveOfficerAccount(payload.recipientEmail, roster);
+    const officerRole: OfficerRole = officerAccount?.accessRole || 'member';
+    const submission = getSubmissionById(payload.submissionId);
+
+    if (!submission) {
+      res.status(404).send(
+        renderBrandedHtmlOutcome({
+          title: 'Submission Not Found',
+          subtitle: 'Officer Review Action',
+          body: 'The referenced submission could not be located. Please check the Officer Portal for current queue items.',
+        })
+      );
+      return;
+    }
+
+    if (!isAnyOfficerRole(officerRole) || !canReviewSubmissionCategory(officerRole, submission.category)) {
+      res.status(403).send(
+        renderBrandedHtmlOutcome({
+          title: 'Role Permission Required',
+          subtitle: 'Access Restricted',
+          body: 'Only an authorized officer assigned to this submission category may approve or deny these volunteer hours.',
+        })
+      );
+      return;
+    }
+
+    const officerName = officerAccount?.name || payload.recipientEmail;
+    const reason =
+      payload.decision === 'verified'
+        ? `Approved via one-click officer email action by ${officerName}.`
+        : submission.suggestedDenialReasons?.[0] ||
+          `Denied via one-click officer email action by ${officerName}.`;
+
+    const updated = applySubmissionOfficerDecision({
+      submissionId: submission.id,
+      decision: payload.decision,
+      officerName,
+      officerEmail: payload.recipientEmail,
+      officerRole,
+      reason,
+      source: 'email_one_click',
+    });
+
+    const emailTarget = updated?.submission.memberEmail || updated?.submission.submitterEmail || '';
+    if (updated && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTarget)) {
+      const sub = updated.submission;
+      const approved = sub.status === 'verified';
+      const notifyHtml = buildServerReviewEmailHtml({
+        approved,
+        memberName: sub.memberName,
+        opportunityTitle: sub.opportunityTitle,
+        category: sub.category,
+        hours: sub.hours,
+        summary: reason,
+        violatedRules: approved ? [] : sub.suggestedDenialReasons || sub.automatedFlags || [],
+        personalizedBody: approved
+          ? `Hi ${sub.memberName},\n\nGreat news! ${officerName} reviewed and approved +${sub.hours.toFixed(2)} volunteer hours for "${sub.opportunityTitle}".`
+          : `Hi ${sub.memberName},\n\n${officerName} reviewed "${sub.opportunityTitle}" and could not approve hours yet. Please review the notes below and resubmit after updating.`,
+      });
+      sendWebsiteEmail({
+        to: emailTarget,
+        subject: approved
+          ? `[Hours Approved · +${sub.hours.toFixed(2)} hrs] "${sub.opportunityTitle}"`
+          : `[Hours Not Approved] "${sub.opportunityTitle}"`,
+        text: reason,
+        html: notifyHtml,
+        replyTo: RECIPIENT_EMAIL,
+      }).catch((err) => console.warn('Outcome member email error:', err));
+    }
+
+    const isApprove = payload.decision === 'verified';
+    res.send(
+      renderBrandedHtmlOutcome({
+        title: isApprove ? 'Volunteer Hours Approved' : 'Submission Denied',
+        subtitle: `${submission.opportunityTitle} (${submission.memberName})`,
+        body: isApprove
+          ? `Recorded +${submission.hours.toFixed(2)} verified hours by ${officerName} (${getOfficerRoleDisplayLabel(officerRole)}) and logged to the executive audit trail.`
+          : `Submission marked denied by ${officerName} (${getOfficerRoleDisplayLabel(officerRole)}), member notified, and action logged to the executive audit trail.`,
+        accentHex: isApprove ? '#14532D' : '#801824',
+      })
+    );
+  });
+
+  app.get('/api/member/submissions', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'Sign in required.' });
+      return;
+    }
+    const items = getAllSubmissions({ memberEmail: user.email });
+    res.json({ ok: true, submissions: items });
+  });
+
+  // =========================================================================
+  // OFFICER PORTAL API ROUTES (STRICT SERVER-SIDE RBAC)
+  // =========================================================================
+
+  app.get('/api/officer/dashboard-data', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !isAnyOfficerRole(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Officer sign-in required to access the Officer Portal.',
+      });
+      return;
+    }
+
+    const canResearch = canAccessResearchPublishingPortal(user.role);
+    const canFunFacts = canAccessFunFactPortal(user.role);
+    const canVolunteer = user.role === 'executive_admin' || user.role === 'volunteer_coordinator';
+    const canEvents = canManageEventAttendance(user.role);
+    const isExecutive = canAccessExecutiveAdmin(user.role);
+
+    let submissions: HourLog[] = [];
+    if (isExecutive) {
+      submissions = getAllSubmissions();
+    } else if (canResearch) {
+      submissions = getAllSubmissions({ researchOnly: true });
+    } else if (canVolunteer) {
+      submissions = getAllSubmissions({ nonResearchOnly: true });
+    }
+
+    const allSuggestions = getSuggestions();
+    const suggestions =
+      user.role === 'research_publisher'
+        ? allSuggestions.filter((s) => s.category === 'Research-Backed Fun Fact')
+        : allSuggestions;
+
+    res.json({
+      ok: true,
+      officer: user,
+      capabilities: {
+        canAccessResearchPublishing: canResearch,
+        canAccessFunFactPortal: canFunFacts,
+        canReviewVolunteerHours: canVolunteer,
+        canReviewSuggestions: isExecutive || canVolunteer || canFunFacts,
+        canManageEventAttendance: canEvents,
+        canAccessExecutiveAdmin: isExecutive,
+      },
+      submissions,
+      suggestions,
+      publishedWorks: canResearch ? getPublishedWorks() : [],
+      funFacts: canFunFacts ? getFunFacts() : [],
+      events: canEvents ? getServerEvents() : [],
+      eventRsvps: canEvents ? getEventRsvps() : [],
+      auditLogs: getAuditLogs(150),
+      roster: isExecutive ? getOfficerRoster() : [],
+      analytics: isExecutive ? computeRetentionAnalytics() : null,
+    });
+  });
+
+  app.post('/api/officer/review-decision', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !isAnyOfficerRole(user.role)) {
+      res.status(403).json({ ok: false, error: 'Officer authentication required.' });
+      return;
+    }
+
+    const submissionId = String(req.body?.submissionId || '').trim();
+    const decision = req.body?.decision === 'verified' ? 'verified' : req.body?.decision === 'denied' ? 'denied' : null;
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    if (!submissionId || !decision) {
+      res.status(400).json({ ok: false, error: 'Valid submissionId and decision (verified/denied) required.' });
+      return;
+    }
+
+    const submission = getSubmissionById(submissionId);
+    if (!submission) {
+      res.status(404).json({ ok: false, error: 'Submission not found.' });
+      return;
+    }
+
+    if (!canReviewSubmissionCategory(user.role, submission.category)) {
+      res.status(403).json({
+        ok: false,
+        error: `Your role (${getOfficerRoleDisplayLabel(user.role)}) cannot approve or deny "${submission.category}".`,
+      });
+      return;
+    }
+
+    const updated = applySubmissionOfficerDecision({
+      submissionId,
+      decision,
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+      reason:
+        reason ||
+        (decision === 'verified'
+          ? `Verified by ${user.displayName}`
+          : submission.suggestedDenialReasons?.[0] || `Denied by ${user.displayName}`),
+      source: 'officer_portal',
+    });
+
+    const outcomeEmailTarget = updated?.submission.memberEmail || updated?.submission.submitterEmail || '';
+    if (updated && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(outcomeEmailTarget)) {
+      const sub = updated.submission;
+      const approved = sub.status === 'verified';
+      const notifyHtml = buildServerReviewEmailHtml({
+        approved,
+        memberName: sub.memberName,
+        opportunityTitle: sub.opportunityTitle,
+        category: sub.category,
+        hours: sub.hours,
+        summary: reason || sub.aiOverview || 'Officer decision recorded.',
+        violatedRules: approved ? [] : sub.suggestedDenialReasons || sub.automatedFlags || [],
+        personalizedBody: approved
+          ? `Hi ${sub.memberName},\n\n${user.displayName} verified +${sub.hours.toFixed(2)} volunteer hours for "${sub.opportunityTitle}".`
+          : `Hi ${sub.memberName},\n\n${user.displayName} reviewed "${sub.opportunityTitle}" and marked it for revision.${reason ? `\n\nOfficer note: ${reason}` : ''}`,
+      });
+      sendWebsiteEmail({
+        to: outcomeEmailTarget,
+        subject: approved
+          ? `[Hours Verified · +${sub.hours.toFixed(2)} hrs] "${sub.opportunityTitle}"`
+          : `[Revision Needed] "${sub.opportunityTitle}"`,
+        text: reason || (approved ? 'Hours verified.' : 'Please revise and resubmit.'),
+        html: notifyHtml,
+        replyTo: RECIPIENT_EMAIL,
+      }).catch((err) => console.warn('Member outcome email skipped:', err));
+    }
+
+    res.json({ ok: true, submission: updated?.submission, audit: updated?.audit });
+  });
+
+  app.post('/api/officer/publish-work', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessResearchPublishingPortal(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Research & Publishing access (Nikhil or Executive Admin) required.',
+      });
+      return;
+    }
+    const work = publishWorkFromSubmission({
+      submissionId: typeof req.body?.submissionId === 'string' ? req.body.submissionId : undefined,
+      workInput: req.body?.workInput,
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+    });
+    res.json({ ok: true, work, publishedWorks: getPublishedWorks() });
+  });
+
+  app.post('/api/officer/unpublish-work', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessResearchPublishingPortal(user.role)) {
+      res.status(403).json({ ok: false, error: 'Research & Publishing access required.' });
+      return;
+    }
+    const workId = String(req.body?.workId || '').trim();
+    if (!workId) {
+      res.status(400).json({ ok: false, error: 'workId required.' });
+      return;
+    }
+    deletePublishedWork({
+      workId,
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+    });
+    res.json({ ok: true, publishedWorks: getPublishedWorks() });
+  });
+
+  app.post('/api/officer/fun-facts/promote', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessFunFactPortal(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Fun Fact Suggestion Portal access (Nikhil or Executive Admin) required.',
+      });
+      return;
+    }
+    const factText = String(req.body?.fact || '').trim();
+    const sourceCitation = String(req.body?.sourceCitation || 'AHA / CDC Verified').trim();
+    const category = String(req.body?.category || 'Cardiovascular Science').trim();
+    if (factText.length < 15) {
+      res.status(400).json({ ok: false, error: 'Fun fact statement must be at least 15 characters.' });
+      return;
+    }
+    const created = promoteFunFact({
+      fact: factText,
+      sourceCitation,
+      category,
+      suggestionId: typeof req.body?.suggestionId === 'string' ? req.body.suggestionId : undefined,
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+    });
+    res.json({ ok: true, funFact: created, funFacts: getFunFacts() });
+  });
+
+  app.post('/api/officer/suggestions/decide', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !isAnyOfficerRole(user.role)) {
+      res.status(403).json({ ok: false, error: 'Officer authentication required.' });
+      return;
+    }
+    const suggestionId = String(req.body?.suggestionId || '').trim();
+    const status =
+      req.body?.status === 'adopted'
+        ? 'adopted'
+        : req.body?.status === 'archived'
+          ? 'archived'
+          : 'reviewed';
+    const suggestion = getSuggestions().find((s) => s.id === suggestionId);
+    if (!suggestion) {
+      res.status(404).json({ ok: false, error: 'Suggestion not found.' });
+      return;
+    }
+    if (!canReviewSuggestionCategory(user.role, suggestion.category)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Your officer role does not have review access for this suggestion category.',
+      });
+      return;
+    }
+    const updated = updateSuggestionDecision({
+      suggestionId,
+      status,
+      note: typeof req.body?.note === 'string' ? req.body.note : undefined,
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+    });
+    res.json({ ok: true, suggestion: updated });
+  });
+
+  app.post('/api/officer/roster-config', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Only Executive Admins (Rithvik & Pari) can update officer directory emails.',
+      });
+      return;
+    }
+    const updates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+    const roster = updateOfficerRosterConfig(updates);
+    appendAuditLog({
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+      action: 'updated_roster_config',
+      targetType: 'roster_config',
+      targetId: 'officer_roster',
+      targetTitle: 'Updated officer notification emails',
+      source: 'officer_portal',
+    });
+    res.json({ ok: true, roster });
+  });
+
+  app.post('/api/officer/create-invite', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Only Executive Admins can issue one-time officer setup invite codes.',
+      });
+      return;
+    }
+    const targetEmail = normalizeOfficerEmail(req.body?.targetEmail);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      res.status(400).json({ ok: false, error: 'Valid target officer email required.' });
+      return;
+    }
+    const invite = createOfficerInviteCode({
+      targetEmail,
+      createdByEmail: user.email,
+    });
+    res.json({ ok: true, ...invite, targetEmail });
+  });
+
+  // =========================================================================
+  // PUBLIC CATALOGS: PUBLISHED WORKS & FUN FACTS
+  // =========================================================================
+
+  app.get('/api/published-works', (_req, res) => {
+    res.json({ ok: true, works: getPublishedWorks() });
+  });
+
+  app.get('/api/fun-facts', (_req, res) => {
+    res.json({ ok: true, facts: getFunFacts() });
+  });
+
+  // =========================================================================
+  // EVENTS, COMPETITIONS & ONE-CLICK SOCIAL EVENT RSVP CONFIRMATION
+  // =========================================================================
+
+  app.get('/api/events', (_req, res) => {
+    res.json({ ok: true, events: getServerEvents() });
+  });
+
+  app.post('/api/events', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canManageEventAttendance(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Volunteer Coordinator or Executive Admin sign-in required to manage events.',
+      });
+      return;
+    }
+    const b = req.body ?? {};
+    const title = String(b.title || '').trim().slice(0, 140);
+    if (!title) {
+      res.status(400).json({ ok: false, error: 'Event title is required.' });
+      return;
+    }
+    const eventType: EventTypeTag = b.eventType === 'Competition' ? 'Competition' : 'Social Event';
+    const eventObj: UpcomingEvent = {
+      id: String(b.id || `evt_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`),
+      title,
+      description: String(b.description || '').trim().slice(0, 800),
+      location: String(b.location || 'Virtual / TBD').trim().slice(0, 160),
+      eventDateTime: String(b.eventDateTime || new Date().toISOString()),
+      status:
+        b.status === 'scheduled' || b.status === 'coming_soon'
+          ? b.status
+          : 'coming_soon',
+      eventType,
+      flyerUrl: typeof b.flyerUrl === 'string' ? b.flyerUrl.slice(0, 300) : '',
+      flyerLink: typeof b.flyerLink === 'string' ? b.flyerLink.slice(0, 300) : '',
+      rsvpUrl: typeof b.rsvpUrl === 'string' ? b.rsvpUrl.slice(0, 300) : '',
+    };
+    const saved = saveServerEvent(eventObj);
+    res.json({ ok: true, event: saved, events: getServerEvents() });
+  });
+
+  app.delete('/api/events/:id', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canManageEventAttendance(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Volunteer Coordinator or Executive Admin sign-in required to delete events.',
+      });
+      return;
+    }
+    const ok = deleteServerEvent(req.params.id);
+    res.json({ ok, events: getServerEvents() });
+  });
+
+  app.post('/api/events/rsvp', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      eventId?: string;
+      eventTitle?: string;
+      eventType?: EventTypeTag;
+      memberName?: string;
+      memberEmail?: string;
+      notes?: string;
+    };
+
+    const eventId = String(body.eventId || '').trim();
+    const serverEvent = getServerEvents().find((e) => e.id === eventId);
+    const eventTitle = String(serverEvent?.title || body.eventTitle || '').trim().slice(0, 140);
+    const eventType: EventTypeTag =
+      serverEvent?.eventType || (body.eventType === 'Competition' ? 'Competition' : 'Social Event');
+    const memberName = String(body.memberName || '').trim().slice(0, 80);
+    const memberEmail = normalizeOfficerEmail(body.memberEmail);
+
+    if (!eventId || !eventTitle || memberName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(memberEmail)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Valid event, full name, and email address are required to RSVP.',
+      });
+      return;
+    }
+
+    const rsvp = upsertEventRsvp({
+      eventId,
+      eventTitle,
+      eventType,
+      memberName,
+      memberEmail,
+      notes: body.notes,
+    });
+
+    let emailSent = false;
+    const baseUrl = getSafePublicBaseUrl(req);
+    const confirmToken = issueActionToken({
+      kind: 'rsvp_confirm',
+      eventId,
+      rsvpId: rsvp.id,
+      email: memberEmail,
+    });
+    const confirmUrl = `${baseUrl}/api/events/confirm-rsvp?token=${encodeURIComponent(confirmToken)}`;
+
+    if (eventType === 'Social Event') {
+      const html = `
+<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:600px;margin:0 auto;background:#FFF9F6;border:1px solid #EBD8CE;border-radius:12px;padding:24px;color:#1D1716;">
+  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United · Social Event RSVP</p>
+  <h2 style="margin:0 0 10px 0;font-size:21px;">You are signed up for ${escapeHtml(eventTitle)}!</h2>
+  <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#5E514C;">
+    Hi <b>${escapeHtml(memberName)}</b>, please click the button below to confirm your attendance with one click so our event coordinators (Yuvi &amp; Vini) can prepare seats &amp; supplies.
+  </p>
+  <div style="margin:18px 0;">
+    <a href="${escapeHtml(confirmUrl)}" style="display:inline-block;background:#C93262;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:10px;">✓ Confirm Attendance</a>
+  </div>
+  <p style="margin:0;font-size:12px;color:#5E514C;">Event Time: ${escapeHtml(serverEvent?.eventDateTime || 'See website calendar')} · Location: ${escapeHtml(serverEvent?.location || 'See website details')}</p>
+</div>`.trim();
+
+      try {
+        const resMail = await sendWebsiteEmail({
+          to: memberEmail,
+          subject: `[Confirm Attendance] RSVP for ${eventTitle} — All Hearts United`,
+          text: `Hi ${memberName}, thanks for RSVPing to ${eventTitle}! Confirm your attendance in one click here: ${confirmUrl}`,
+          html,
+          replyTo: RECIPIENT_EMAIL,
+        });
+        emailSent = resMail.emailed;
+      } catch (err) {
+        console.warn('RSVP confirmation email failed:', err);
+      }
+    }
+
+    res.json({
+      ok: true,
+      rsvp,
+      confirmationEmailSent: emailSent,
+      confirmUrlPreview: !emailSent && process.env.NODE_ENV !== 'production' ? undefined : undefined,
+    });
+  });
+
+  app.get('/api/events/confirm-rsvp', (req, res) => {
+    const token = String(req.query.token || '').trim();
+    const payload = verifyActionToken(token);
+    if (!payload || payload.kind !== 'rsvp_confirm') {
+      res.status(400).send(
+        renderBrandedHtmlOutcome({
+          title: 'RSVP Link Expired or Invalid',
+          subtitle: 'Social Event Attendance',
+          body: 'This attendance confirmation link is invalid or expired. Please re-enter your RSVP on the Events section of our website.',
+        })
+      );
+      return;
+    }
+
+    const updated = confirmEventRsvpById(payload.rsvpId);
+    if (!updated) {
+      res.status(404).send(
+        renderBrandedHtmlOutcome({
+          title: 'RSVP Record Not Found',
+          subtitle: 'Social Event Attendance',
+          body: 'We could not locate that RSVP registration. Please submit your RSVP again on the Events page.',
+        })
+      );
+      return;
+    }
+
+    res.send(
+      renderBrandedHtmlOutcome({
+        title: 'Attendance Confirmed!',
+        subtitle: updated.eventTitle,
+        body: `Thank you, ${updated.memberName}! Your attendance status is now Confirmed (${updated.memberEmail}). We look forward to seeing you there!`,
+        accentHex: '#14532D',
+      })
+    );
+  });
+
+  app.post('/api/events/attendance', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canManageEventAttendance(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Volunteer Coordinator or Executive Admin access required to update attendance.',
+      });
+      return;
+    }
+    const rsvpId = String(req.body?.rsvpId || '').trim();
+    const status =
+      req.body?.status === 'attended'
+        ? 'attended'
+        : req.body?.status === 'cancelled'
+          ? 'cancelled'
+          : 'confirmed';
+    const updated = updateEventRsvpStatusByOfficer({
+      rsvpId,
+      status,
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+    });
+    if (!updated) {
+      res.status(404).json({ ok: false, error: 'RSVP not found.' });
+      return;
+    }
+    res.json({ ok: true, rsvp: updated });
+  });
+
+  // =========================================================================
+  // GAMES LEADERBOARD API
+  // =========================================================================
+
+  app.get('/api/games/scores', (req, res) => {
+    const gameId = req.query.gameId as ArcadeGameId | undefined;
+    const validGames: ArcadeGameId[] = ['heart_catcher', 'pink_snake', 'block_stacker', 'bubble_pop'];
+    const filteredGame = gameId && validGames.includes(gameId) ? gameId : undefined;
+    res.json({
+      ok: true,
+      scores: getArcadeLeaderboard(filteredGame, 20),
+    });
+  });
+
+  app.post('/api/games/scores', (req, res) => {
+    const playerName = String(req.body?.playerName || '').trim();
+    const gameId = String(req.body?.gameId || '') as ArcadeGameId;
+    const score = Number(req.body?.score);
+    const validGames: ArcadeGameId[] = ['heart_catcher', 'pink_snake', 'block_stacker', 'bubble_pop'];
+    if (playerName.length < 1 || !validGames.includes(gameId) || !Number.isFinite(score) || score < 0) {
+      res.status(400).json({ ok: false, error: 'Player name, valid gameId, and non-negative score required.' });
+      return;
+    }
+    const result = submitArcadeScore({ playerName, gameId, score });
+    res.json({ ok: true, ...result });
+  });
+
+  // =========================================================================
+  // RETENTION ANALYTICS & BIWEEKLY EXECUTIVE REPORT (RITHVIK & PARI)
+  // =========================================================================
+
+  app.post('/api/analytics/visit', (req, res) => {
+    const visitorId = String(req.body?.visitorId || '').trim();
+    const signedIn = Boolean(req.body?.signedIn);
+    if (!visitorId) {
+      res.status(400).json({ ok: false, error: 'visitorId required.' });
+      return;
+    }
+    const summary = recordAnalyticsVisit({ visitorId, signedIn });
+    // Trigger automatic biweekly report check lazily on visit
+    dispatchBiweeklyReportIfDue().catch(() => {});
+    res.json({
+      ok: true,
+      recorded: true,
+      totalPageViews: summary.totalPageViews,
+    });
+  });
+
+  app.get('/api/analytics/summary', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required for retention & site analytics.',
+      });
+      return;
+    }
+    res.json({ ok: true, analytics: computeRetentionAnalytics() });
+  });
+
+  app.get('/api/reports/biweekly', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({ ok: false, error: 'Executive Admin sign-in required.' });
+      return;
+    }
+    res.json({ ok: true, report: buildBiweeklyExecutiveReport(14) });
+  });
+
+  app.post('/api/reports/biweekly/send', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({ ok: false, error: 'Executive Admin sign-in required.' });
+      return;
+    }
+    const report = buildBiweeklyExecutiveReport(14);
+    try {
+      const mailRes = await sendWebsiteEmail({
+        to: report.recipients.length > 0 ? report.recipients : [RECIPIENT_EMAIL],
+        subject: report.subject,
+        text: report.plainTextBody,
+        html: report.htmlBody,
+        replyTo: RECIPIENT_EMAIL,
+      });
+      if (mailRes.emailed) {
+        markBiweeklyReportSent();
+      }
+      appendAuditLog({
+        officerName: user.displayName,
+        officerEmail: user.email,
+        officerRole: user.role,
+        action: 'dispatched_biweekly_report',
+        targetType: 'report',
+        targetId: report.periodEndIso,
+        targetTitle: `Biweekly Executive Report -> ${report.recipients.join(', ')}`,
+        source: 'officer_portal',
+      });
+      res.json({
+        ok: true,
+        emailed: mailRes.emailed,
+        reason: mailRes.reason,
+        recipients: report.recipients,
+        report,
+      });
+    } catch (err) {
+      console.error('Biweekly report dispatch error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to send biweekly executive report email.' });
     }
   });
 
-  // Founder-only interactive Test Send Email endpoint
-  app.post('/api/test-email', async (req, res) => {
-    const verifiedUser = await verifyFirebaseAuthHeader(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified || !isFounderEmail(verifiedUser.email)) {
-      res.status(403).json({
-        ok: false,
-        error: 'Founder Google sign-in required to test-send emails.',
+  // =========================================================================
+  // EXISTING ADMIN & CERTIFICATE ROUTES (Updated to Unified Officer Auth)
+  // =========================================================================
+
+  app.post('/api/monthly-report', async (req, res) => {
+    try {
+      const user = await authenticateRequest(req);
+      if (!user || !canAccessExecutiveAdmin(user.role)) {
+        res.status(403).json({ ok: false, error: 'Executive Admin sign-in required to dispatch monthly reports.' });
+        return;
+      }
+
+      const { monthLabel, subject, htmlBody, plainTextBody } = req.body ?? {};
+      if (typeof subject !== 'string' || typeof htmlBody !== 'string' || typeof plainTextBody !== 'string' || !subject.trim()) {
+        res.status(400).json({ ok: false, error: 'Invalid monthly report payload.' });
+        return;
+      }
+
+      const result = await sendWebsiteEmail({
+        to: RECIPIENT_EMAIL,
+        subject: subject.trim().slice(0, 160),
+        text: plainTextBody,
+        html: htmlBody,
       });
+
+      res.json({
+        ok: true,
+        emailed: result.emailed,
+        reason: result.reason,
+        recipientEmail: RECIPIENT_EMAIL,
+        monthLabel: typeof monthLabel === 'string' ? monthLabel : '',
+      });
+    } catch (error) {
+      console.error('Monthly report email error:', error);
+      res.status(500).json({ ok: false, error: 'Failed to send monthly member report email.' });
+    }
+  });
+
+  app.post('/api/test-email', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({ ok: false, error: 'Executive Admin sign-in required to test-send emails.' });
       return;
     }
 
@@ -910,51 +2199,50 @@ async function startServer() {
     const template = body.templateType || 'denial_preview';
 
     let subject = '[TEST EMAIL] All Hearts United Email Delivery Verification';
-    let summary = 'Personalized test email preview from All Hearts United Founder Hub.';
+    let summary = 'Personalized test email preview from All Hearts United Executive Hub.';
     let bodyText = 'This is a live test email dispatched from All Hearts United for Health.';
     let violatedRules: string[] = [];
     let approved = false;
 
     if (template === 'denial_preview') {
       subject = `[TEST EMAIL · Revision Needed] "${sampleCat}" — All Hearts United`;
-      summary = 'Missing AHA/CDC statistic citation at the bottom of the graphic and included unverified dietary cure wording.';
+      summary = 'Missing AHA/CDC statistic citation at the bottom of the graphic.';
       violatedRules = [
         'Cite authoritative cardiovascular statistics (AHA, CDC, or NIH) clearly at the bottom of the graphic.',
-        'No unverified medical claims (do not write statements like "Eating X cures heart disease").',
       ];
-      bodyText = `Hi ${sampleName},\n\nThank you for submitting your "${sampleCat}" project with All Hearts United for Health! Our AI guideline check could not verify hours yet because the graphic was missing a medical source citation (AHA/CDC/NIH) at the bottom and contained unverified health claim wording.\n\nPlease adjust those two items and resubmit in the Member Hours & Project Portal for instant re-review!`;
+      bodyText = `Hi ${sampleName},\n\nOur officer review noticed your "${sampleCat}" submission is missing an AHA/CDC source citation at the bottom.`;
       approved = false;
     } else if (template === 'approval_preview') {
       subject = `[TEST EMAIL · Hours Verified] +1.00 hr — ${sampleCat} — All Hearts United`;
-      summary = 'Passed all visual branding, word-count, and AHA source citation guidelines.';
-      bodyText = `Hi ${sampleName},\n\nGreat work! Your "${sampleCat}" submission passed all official guidelines and +1.00 verified volunteer hour has been added to your member record.`;
+      summary = 'Passed all visual branding and AHA source citation guidelines.';
+      bodyText = `Hi ${sampleName},\n\nGreat work! Your "${sampleCat}" submission was approved for +1.00 verified volunteer hour.`;
       approved = true;
     } else if (template === 'signup_preview') {
       subject = `[TEST EMAIL · Sign-Up] ${sampleName} joined Volunteer & Research — All Hearts United`;
       summary = `Free unified Volunteer & Research sign-up alert (${sampleCat}).`;
-      bodyText = `Hi Pari,\n\nThis is a test confirmation verifying automated sign-up routing for ${sampleName} (${sampleCat}) to ${recipient}.`;
+      bodyText = `Automated sign-up routing verified for ${sampleName} (${sampleCat}).`;
       approved = true;
     } else if (template === 'biweekly_preview') {
       subject = `[TEST EMAIL · Biweekly Reminder] New Opportunities in ${sampleCat} — All Hearts United`;
-      summary = 'Personalized biweekly opportunity digest emphasizing 9 of 10 tasks are 100% remote with zero time constraints.';
-      bodyText = `Hi ${sampleName},\n\nHere is your biweekly reminder based on your saved activity preference (${sampleCat}). Almost all activities (9 out of 10—everything besides scheduled social events) work 100% remotely with no time constraints, so you can make get-well cards, design graphics, write research, or map AEDs on your own schedule!`;
+      summary = 'Biweekly opportunity digest.';
+      bodyText = `Hi ${sampleName},\n\nHere is your biweekly reminder based on your saved activity preference (${sampleCat}).`;
       approved = true;
     } else if (template === 'event_blast_preview') {
       subject = `[TEST EMAIL · Monday Event Reminder] Community CPR & Blood Pressure Workshop — All Hearts United`;
-      summary = 'Twice-weekly (Monday & Thursday) community countdown blast sent to everyone until the scheduled event date.';
-      bodyText = `Hi ${sampleName},\n\nEveryone receives our Monday & Thursday countdown reminders leading up to official events! Join us for the Community CPR Workshop (or earn remote hours anytime with 9 of our 10 no-deadline remote tracks).`;
+      summary = 'Twice-weekly community countdown blast.';
+      bodyText = `Hi ${sampleName},\n\nJoin us for our upcoming Community CPR & Heart Health Workshop!`;
       approved = true;
     } else {
       subject = `[TEST EMAIL] ${String(body.customSubject || 'All Hearts United Test').trim().slice(0, 140)}`;
-      bodyText = String(body.customBody || 'Custom test email dispatched from Founder Hub.').trim().slice(0, 2000);
-      summary = 'Founder custom test email dispatch.';
+      bodyText = String(body.customBody || 'Custom test email dispatched from Executive Hub.').trim().slice(0, 2000);
+      summary = 'Executive custom test email dispatch.';
       approved = true;
     }
 
     const html = buildServerReviewEmailHtml({
       approved,
       memberName: sampleName,
-      opportunityTitle: template === 'custom' ? 'Founder Test Dispatch' : `Sample ${sampleCat} Preview`,
+      opportunityTitle: template === 'custom' ? 'Executive Test Dispatch' : `Sample ${sampleCat} Preview`,
       category: sampleCat,
       hours: 1,
       summary,
@@ -984,22 +2272,15 @@ async function startServer() {
       console.error('Test email send error:', err);
       res.status(500).json({
         ok: false,
-        error:
-          err instanceof Error
-            ? `SMTP error: ${err.message}`
-            : 'Unable to send test email via SMTP.',
+        error: err instanceof Error ? `SMTP error: ${err.message}` : 'Unable to send test email via SMTP.',
       });
     }
   });
 
-  // Founder-only Cadence Batch Email endpoint (Biweekly Opportunity Digest & Mon/Thu Event Countdown Blasts)
   app.post('/api/cadence-emails', async (req, res) => {
-    const verifiedUser = await verifyFirebaseAuthHeader(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified || !isFounderEmail(verifiedUser.email)) {
-      res.status(403).json({
-        ok: false,
-        error: 'Founder Google sign-in required to dispatch biweekly or Mon/Thu event blast emails.',
-      });
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({ ok: false, error: 'Executive Admin sign-in required to dispatch cadence emails.' });
       return;
     }
 
@@ -1054,7 +2335,11 @@ async function startServer() {
     const blastDay = body.blastDay === 'Thursday' ? 'Thursday' : 'Monday';
     const eventTitle = String(body.eventTitle || 'Community Heart Health Workshop').trim().slice(0, 140);
     const eventLocation = String(body.eventLocation || 'See website details').trim().slice(0, 160);
-    const eventDescription = String(body.eventDescription || 'Join us for interactive cardiovascular literacy and community volunteer hours.').trim().slice(0, 800);
+    const eventDescription = String(
+      body.eventDescription || 'Join us for interactive cardiovascular literacy and community volunteer hours.'
+    )
+      .trim()
+      .slice(0, 800);
     const customHighlight = String(body.customOpportunityHighlight || '').trim().slice(0, 400);
 
     let emailedCount = 0;
@@ -1077,24 +2362,20 @@ async function startServer() {
               `Hi ${rec.name},`,
               '',
               `Here is your biweekly reminder based on your saved activity preference: ${focusLabel}.`,
-              '9 of 10 activities (everything besides scheduled social events) work 100% remotely with no time constraints!',
               ...(customHighlight ? ['', `Highlight: ${customHighlight}`] : []),
               '',
-              `Upload completed cards, graphics, research, or AED maps anytime in the Member Project Portal.`,
+              `Upload completed work anytime in the Research & Volunteer Portal.`,
               `Pari Desai — All Hearts United for Health (${RECIPIENT_EMAIL})`,
             ].join('\n')
           : [
               `Hi ${rec.name},`,
               '',
-              `Twice-weekly ${blastDay} Event Reminder (sent Mon & Thu until event date): ${eventTitle}`,
+              `Twice-weekly ${blastDay} Event Reminder: ${eventTitle}`,
               `When: ${body.eventDateTime || 'Upcoming'} | Where: ${eventLocation}`,
               '',
               eventDescription,
               ...(body.rsvpUrl ? [`RSVP: ${body.rsvpUrl}`] : []),
               ...(body.flyerLink ? [`Flyer: ${body.flyerLink}`] : []),
-              '',
-              `Can't attend this date? Remember 9 of 10 volunteer & research activities work remotely anytime with zero deadlines!`,
-              `Pari Desai — All Hearts United for Health (${RECIPIENT_EMAIL})`,
             ].join('\n');
 
       const html = `<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:640px;margin:0 auto;color:#1D1716;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:12px;"><p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United for Health · ${mode === 'biweekly' ? 'Biweekly Digest' : `${blastDay} Event Countdown`}</p><h2 style="margin:0 0 10px 0;font-size:20px;">${escapeHtml(subject)}</h2><p style="font-size:13px;line-height:1.6;white-space:pre-line;">${escapeHtml(text)}</p></div>`;
@@ -1107,11 +2388,10 @@ async function startServer() {
           html,
           replyTo: RECIPIENT_EMAIL,
         });
-        if (sendRes.emailed) {
-          emailedCount += 1;
-        } else {
+        if (sendRes.emailed) emailedCount += 1;
+        else {
           skippedNoSmtpCount += 1;
-          break; // Avoid looping unconfigured SMTP checks unnecessarily
+          break;
         }
       } catch (err) {
         console.warn(`Cadence email send failed for ${rec.email}:`, err);
@@ -1132,13 +2412,12 @@ async function startServer() {
     });
   });
 
-  // Founder-only Official Certificate Email endpoint (attaches printable certificate sheet)
   app.post('/api/send-certificate', async (req, res) => {
-    const verifiedUser = await verifyFirebaseAuthHeader(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified || !isFounderEmail(verifiedUser.email)) {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
       res.status(403).json({
         ok: false,
-        error: 'Founder Google sign-in required to email official certificates.',
+        error: 'Executive Admin sign-in required to email official certificates.',
       });
       return;
     }
@@ -1165,9 +2444,7 @@ async function startServer() {
       'chapter_welcome',
       'chapter_milestone',
     ];
-    const templateId: CertificateTemplateId = allowedTemplates.includes(
-      body.templateId as CertificateTemplateId
-    )
+    const templateId: CertificateTemplateId = allowedTemplates.includes(body.templateId as CertificateTemplateId)
       ? (body.templateId as CertificateTemplateId)
       : 'volunteer_welcome';
 
@@ -1202,21 +2479,17 @@ async function startServer() {
       console.error('Certificate email send error:', err);
       res.status(500).json({
         ok: false,
-        error:
-          err instanceof Error
-            ? `SMTP error: ${err.message}`
-            : 'Unable to send certificate email via SMTP.',
+        error: err instanceof Error ? `SMTP error: ${err.message}` : 'Unable to send certificate email via SMTP.',
       });
     }
   });
 
-  // Member self-service automated certificate email endpoint (welcome on join, hours certificate on goal/milestone)
   app.post('/api/auto-certificate', async (req, res) => {
-    const verifiedUser = await verifyFirebaseAuthHeader(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified || !verifiedUser.email) {
+    const user = await authenticateRequest(req);
+    if (!user || !user.email) {
       res.status(401).json({
         ok: false,
-        error: 'Verified Google sign-in required for automated member certificates.',
+        error: 'Verified sign-in required for automated member certificates.',
       });
       return;
     }
@@ -1256,7 +2529,7 @@ async function startServer() {
       return;
     }
 
-    const volunteerName = String(body.volunteerName || verifiedUser.name || 'Official Volunteer')
+    const volunteerName = String(body.volunteerName || user.displayName || 'Official Volunteer')
       .trim()
       .slice(0, 100);
     const cert = buildCertificateContent({
@@ -1282,7 +2555,7 @@ async function startServer() {
 
     try {
       const result = await sendWebsiteEmail({
-        to: verifiedUser.email,
+        to: user.email,
         cc: templateId === 'individual_hours' ? RECIPIENT_EMAIL : undefined,
         subject: emailPayload.subject,
         text: emailPayload.text,
@@ -1295,21 +2568,29 @@ async function startServer() {
         ok: true,
         emailed: result.emailed,
         reason: result.reason,
-        recipientEmail: verifiedUser.email,
+        recipientEmail: user.email,
         subject: emailPayload.subject,
       });
     } catch (err) {
       console.error('Auto certificate email send error:', err);
       res.status(500).json({
         ok: false,
-        error:
-          err instanceof Error
-            ? `SMTP error: ${err.message}`
-            : 'Unable to send automatic certificate email via SMTP.',
+        error: err instanceof Error ? `SMTP error: ${err.message}` : 'Unable to send automatic certificate email via SMTP.',
       });
     }
   });
 
+  // Periodic biweekly executive report scheduler (every 6 hours)
+  const reportTimer = setInterval(() => {
+    dispatchBiweeklyReportIfDue().catch(() => {});
+  }, 6 * 3600 * 1000);
+  reportTimer.unref();
+
+  return app;
+}
+
+async function startServer() {
+  const app = await createAppServer();
   const distDir = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
@@ -1332,4 +2613,10 @@ async function startServer() {
   });
 }
 
-startServer();
+const isDirectEntry =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectEntry) {
+  startServer();
+}

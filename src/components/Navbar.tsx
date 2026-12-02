@@ -1,86 +1,92 @@
-import React from 'react';
-import type { User } from 'firebase/auth';
+import React, { useState } from 'react';
+import { Menu, X } from 'lucide-react';
+import type { AppSessionUser } from '../types';
 import { BrandLogo } from './BrandLogo';
 
 interface NavbarProps {
-  user: User | null;
+  user: AppSessionUser | null;
   isAdmin: boolean;
+  isOfficer?: boolean;
   onOpenAuthModal: () => void;
   onOpenAdminHub: () => void;
   onSignOut: () => void;
 }
 
+const MOBILE_NAV_LINKS = [
+  { href: '#home', label: 'Home' },
+  { href: '#events-competitions', label: 'Events & Competitions' },
+  { href: '#research-submissions', label: 'Research & Submissions' },
+  { href: '#games-leaderboard', label: 'Games & Leaderboard' },
+  { href: '#fun-facts-suggestions', label: 'Fun Facts & Suggestions' },
+  { href: '#officer-portal', label: 'Officer Portal' },
+];
+
 export const Navbar: React.FC<NavbarProps> = ({
   user,
   isAdmin,
+  isOfficer = false,
   onOpenAuthModal,
   onOpenAdminHub,
   onSignOut,
 }) => {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   return (
     <header className="sticky top-0 z-40 bg-[#FFF9F6]/95 backdrop-blur-sm border-b border-[#EBD8CE]">
-      <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Single-line Brand Wordmark + Official Logo */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6">
         <a
-          href="#top"
-          className="flex items-center gap-2.5 text-[#1D1716] font-serif text-lg font-semibold tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#801824] rounded"
+          href="#home"
+          onClick={() => setMobileMenuOpen(false)}
+          className="flex items-center gap-2 sm:gap-2.5 text-[#1D1716] font-serif text-base sm:text-lg font-semibold tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#801824] rounded"
         >
-          <BrandLogo className="w-8 h-8" />
+          <BrandLogo className="w-7 h-7 sm:w-8 sm:h-8" />
           <span>All Hearts United</span>
         </a>
 
-        {/* Zone 2: 6 concise single-line text navigation links */}
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-6 text-sm font-medium text-[#5E514C]"
+          className="hidden md:flex items-center gap-5 text-sm font-medium text-[#5E514C]"
         >
           <a
-            href="#member-portal"
-            className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-          >
-            Hours Portal
-          </a>
-          <a
-            href="#events"
+            href="#events-competitions"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
             Events
           </a>
           <a
-            href="#volunteer"
+            href="#research-submissions"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Volunteer
+            Submissions
           </a>
           <a
-            href="#chapters"
+            href="#games-leaderboard"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Chapters
+            Games
           </a>
           <a
-            href="#partnerships"
-            className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-          >
-            Partners
-          </a>
-          <a
-            href="#suggestions"
+            href="#fun-facts-suggestions"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
             Suggestions
           </a>
+          <a
+            href="#officer-portal"
+            className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          >
+            {isOfficer ? 'Officer Portal ★' : 'Officer Portal'}
+          </a>
         </nav>
 
-        {/* Zone 3: Single primary action zone */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {user ? (
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
               {isAdmin && (
                 <button
                   type="button"
                   onClick={onOpenAdminHub}
-                  className="px-3.5 py-2 text-xs font-semibold text-[#801824] border border-[#801824]/30 rounded-lg hover:bg-[#FFF0E7] transition-colors whitespace-nowrap shrink-0"
+                  className="hidden sm:inline-flex px-3.5 py-2 text-xs font-semibold text-[#801824] border border-[#801824]/30 rounded-lg hover:bg-[#FFF0E7] transition-colors whitespace-nowrap shrink-0"
                 >
                   Organizer Hub
                 </button>
@@ -88,7 +94,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#1D1716] rounded-lg hover:bg-[#362C2A] transition-colors whitespace-nowrap shrink-0"
+                className="px-3 sm:px-4 py-2 min-h-[40px] text-xs font-semibold text-white bg-[#1D1716] rounded-lg hover:bg-[#362C2A] transition-colors whitespace-nowrap shrink-0"
               >
                 Sign Out
               </button>
@@ -97,13 +103,64 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={onOpenAuthModal}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#801824] rounded-lg hover:bg-[#63111B] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#801824]"
+              className="px-3 sm:px-4 py-2 min-h-[40px] text-xs font-semibold text-white bg-[#801824] rounded-lg hover:bg-[#63111B] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#801824]"
             >
-              Join Free · Sign In
+              <span className="sm:hidden">Join / Sign In</span>
+              <span className="hidden sm:inline">Join Free · Sign In</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-nav-drawer"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            className="md:hidden inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg border border-[#EBD8CE] bg-white text-xs font-semibold text-[#1D1716] hover:bg-[#FDF2EC] transition-colors"
+          >
+            {mobileMenuOpen ? (
+              <X className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Menu className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>{mobileMenuOpen ? 'Close' : 'Menu'}</span>
+          </button>
         </div>
       </div>
+
+      {mobileMenuOpen && (
+        <nav
+          id="mobile-nav-drawer"
+          aria-label="Mobile navigation"
+          className="md:hidden border-t border-[#EBD8CE] bg-[#FFFFFF] px-4 py-3 space-y-2 shadow-lg"
+        >
+          <div className="grid grid-cols-2 gap-2">
+            {MOBILE_NAV_LINKS.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileMenuOpen(false)}
+                className="px-3 py-2.5 min-h-[44px] flex items-center text-xs font-semibold text-[#1D1716] bg-[#FFF9F6] border border-[#EBD8CE]/80 rounded-lg hover:bg-[#FFF0E7] hover:text-[#801824] transition-colors"
+              >
+                {item.label}
+              </a>
+            ))}
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenAdminHub();
+              }}
+              className="w-full py-2.5 px-4 min-h-[44px] text-xs font-semibold text-[#801824] bg-[#FFF0E7] border border-[#801824]/30 rounded-lg text-center"
+            >
+              Open Organizer Hub
+            </button>
+          )}
+        </nav>
+      )}
     </header>
   );
 };
+

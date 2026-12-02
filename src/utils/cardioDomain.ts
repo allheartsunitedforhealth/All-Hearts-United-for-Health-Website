@@ -26,6 +26,7 @@ export const FOUNDER_ADMIN_EMAILS = [
   'pari.desaii18@gmail.com',
   'allheartsunited_official@gmail.com',
   'allheartsunited.official@gmail.com',
+  'rithvik.shabari09@gmail.com',
 ] as const;
 
 export function isFounderAdminEmail(email?: string | null): boolean {

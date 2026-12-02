@@ -1,18 +1,27 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   CalendarClock,
   Camera,
+  CheckCircle2,
   Clock,
   Edit3,
   ExternalLink,
   Image as ImageIcon,
+  Mail,
   MapPin,
   Plus,
   Trash2,
   X,
 } from 'lucide-react';
-import type { HourCategory, UpcomingEvent, UpcomingEventStatus } from '../types';
-import { uploadFounderMediaFile } from '../services/cardioStore';
+import type {
+  AppSessionUser,
+  EventTypeTag,
+  HourCategory,
+  UpcomingEvent,
+  UpcomingEventStatus,
+} from '../types';
+import { submitSocialEventRsvp, uploadFounderMediaFile } from '../services/cardioStore';
 import {
   classifyAndSortEvents,
   formatDaysAgo,
@@ -22,10 +31,12 @@ import {
 
 interface UpcomingEventsSectionProps {
   events: UpcomingEvent[];
+  currentUser?: AppSessionUser | null;
   isAdmin: boolean;
   onSaveEvent: (event: Omit<UpcomingEvent, 'updatedAt'>) => Promise<void>;
   onDeleteEvent: (eventId: string) => Promise<void>;
   onSubmitEventPhotos?: (category: HourCategory) => void;
+  onSubmitCompetitionEntry?: (competitionEventId: string) => void;
 }
 
 function toDatetimeLocalValue(iso: string): string {
@@ -40,10 +51,12 @@ function toDatetimeLocalValue(iso: string): string {
 
 export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
   events,
+  currentUser = null,
   isAdmin,
   onSaveEvent,
   onDeleteEvent,
   onSubmitEventPhotos,
+  onSubmitCompetitionEntry,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [enlargedFlyer, setEnlargedFlyer] = useState<{
@@ -51,13 +64,14 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     url: string;
   } | null>(null);
 
-  // Founder inline editor state
+  // Officer inline editor state
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState('');
   const [status, setStatus] = useState<UpcomingEventStatus>('scheduled');
+  const [eventType, setEventType] = useState<EventTypeTag>('Social Event');
   const [eventDateTimeLocal, setEventDateTimeLocal] = useState('');
   const [flyerUrl, setFlyerUrl] = useState('');
   const [flyerLink, setFlyerLink] = useState('');
@@ -65,6 +79,22 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
   const [uploadingFlyer, setUploadingFlyer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
+
+  // Inline Social Event RSVP confirmation modal/drawer state
+  const [activeRsvpEvent, setActiveRsvpEvent] = useState<UpcomingEvent | null>(null);
+  const [rsvpName, setRsvpName] = useState(currentUser?.displayName || '');
+  const [rsvpEmail, setRsvpEmail] = useState(currentUser?.email || '');
+  const [rsvpNotes, setRsvpNotes] = useState('');
+  const [rsvpBusy, setRsvpBusy] = useState(false);
+  const [rsvpStatus, setRsvpStatus] = useState<{
+    type: 'ok' | 'err';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (currentUser?.displayName && !rsvpName) setRsvpName(currentUser.displayName);
+    if (currentUser?.email && !rsvpEmail) setRsvpEmail(currentUser.email);
+  }, [currentUser?.displayName, currentUser?.email]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -82,6 +112,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     setDescription('');
     setLocation('Virtual (Zoom) & Local Chapters');
     setStatus('scheduled');
+    setEventType('Social Event');
     setEventDateTimeLocal('');
     setFlyerUrl('');
     setFlyerLink('');
@@ -96,6 +127,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     setDescription(evt.description);
     setLocation(evt.location);
     setStatus(evt.status);
+    setEventType(evt.eventType || 'Social Event');
     setEventDateTimeLocal(toDatetimeLocalValue(evt.eventDateTime));
     setFlyerUrl(evt.flyerUrl);
     setFlyerLink(evt.flyerLink);
@@ -149,6 +181,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
         location: location || 'Details Coming Soon',
         eventDateTime: isoDate,
         status,
+        eventType,
         flyerUrl,
         flyerLink,
         rsvpUrl,
@@ -160,6 +193,42 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRsvpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRsvpEvent) return;
+    setRsvpStatus(null);
+    if (rsvpName.trim().length < 2 || !rsvpEmail.includes('@')) {
+      setRsvpStatus({ type: 'err', message: 'Enter your name and a valid email address.' });
+      return;
+    }
+
+    setRsvpBusy(true);
+    try {
+      const res = await submitSocialEventRsvp({
+        eventId: activeRsvpEvent.id,
+        eventTitle: activeRsvpEvent.title,
+        eventType: activeRsvpEvent.eventType || 'Social Event',
+        memberName: rsvpName.trim(),
+        memberEmail: rsvpEmail.trim(),
+        notes: rsvpNotes.trim(),
+      });
+      setRsvpStatus({
+        type: 'ok',
+        message: res.confirmationEmailSent
+          ? `RSVP recorded! Check ${rsvpEmail.trim()} for your automated email with the one-click "Confirm Attendance" button.`
+          : `RSVP recorded for ${rsvpName.trim()} (${activeRsvpEvent.title}). Your attendance confirmation link is ready and logged for coordinators Yuvi & Vini.`,
+      });
+      setRsvpNotes('');
+    } catch (err) {
+      setRsvpStatus({
+        type: 'err',
+        message: err instanceof Error ? err.message : 'Unable to save RSVP right now.',
+      });
+    } finally {
+      setRsvpBusy(false);
     }
   };
 
@@ -181,23 +250,23 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     <section
       id="events"
       data-testid="events-section"
-      className="scroll-mt-20 py-16 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6 space-y-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 sm:space-y-10">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="max-w-2xl">
             <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              04. Upcoming Events &amp; Flyers
+              02. Events &amp; Competitions
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
               {classified.pastEvents.length > 0
-                ? 'Upcoming Community Events & Event Archive'
-                : 'Upcoming Community Events'}
+                ? 'Upcoming Community Events, Competitions & Archive'
+                : 'Upcoming Community Events & Competitions'}
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
               {classified.closestUpcoming || classified.otherUpcoming.length > 0
-                ? 'Our closest upcoming event stays pinned at the top with a live countdown and flyer preview. Attended an event? Upload event photos in the Hours Portal for duration credit.'
-                : 'Check back soon for new chapter workshops, community drives, and live countdowns.'}
+                ? 'Sign up for Social Events to receive a one-click "Confirm Attendance" email, or enter active Competitions right inside the Research & Submissions portal.'
+                : 'Check back soon for new chapter Social Events, Research Competitions, and live countdowns.'}
             </p>
           </div>
 
@@ -205,23 +274,23 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
             <button
               type="button"
               onClick={openNewEvent}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-[#1D1716] text-white text-xs font-semibold rounded-lg hover:bg-[#362C2A] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#1D1716] text-white text-xs font-semibold rounded-lg hover:bg-[#362C2A] transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Add / Edit Event</span>
+              <span>Add Event / Competition</span>
             </button>
           )}
         </div>
 
-        {/* Founder Inline Event & Flyer Editor */}
+        {/* Inline Event / Competition Editor */}
         {showEditor && isAdmin && (
           <form
             onSubmit={handleSave}
-            className="bg-[#FFF9F6] border border-[#801824]/30 rounded-2xl p-6 space-y-4"
+            className="bg-[#FFF9F6] border border-[#801824]/30 rounded-2xl p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between gap-4">
               <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
-                {editingId ? 'Edit Event & Flyer' : 'Add New Event (or Coming Soon Card)'}
+                {editingId ? 'Edit Event & Flyer' : 'Add Social Event or Competition'}
               </h3>
               <button
                 type="button"
@@ -232,7 +301,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="sm:col-span-2">
                 <label htmlFor="evt-title" className="block text-xs font-semibold mb-1">
                   Event Title
@@ -243,9 +312,24 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Community CPR & AED Awareness Night"
+                  placeholder="e.g. Spring Cardiovascular Research Challenge"
                   className="w-full px-3.5 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
                 />
+              </div>
+
+              <div>
+                <label htmlFor="evt-type" className="block text-xs font-semibold mb-1">
+                  Event Tag
+                </label>
+                <select
+                  id="evt-type"
+                  value={eventType}
+                  onChange={(e) => setEventType(e.target.value as EventTypeTag)}
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
+                >
+                  <option value="Social Event">Social Event</option>
+                  <option value="Competition">Competition</option>
+                </select>
               </div>
 
               <div>
@@ -308,7 +392,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                 required
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe who can join, activities, and service hours available..."
+                placeholder="Describe who can join, activities, competition prompts, or service hours available..."
                 className="w-full px-3.5 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
               />
             </div>
@@ -361,7 +445,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
 
               <div>
                 <label htmlFor="evt-rsvp-link" className="block text-xs font-semibold mb-1">
-                  RSVP / Meeting Link (Optional)
+                  External Meeting / Zoom Link (Optional)
                 </label>
                 <input
                   id="evt-rsvp-link"
@@ -383,7 +467,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
             <button
               type="submit"
               disabled={saving || uploadingFlyer}
-              className="px-5 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+              className="px-5 py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
             >
               {saving ? 'Saving Event...' : 'Save Event'}
             </button>
@@ -397,9 +481,18 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
             className="bg-[#FFF9F6] border-2 border-[#801824] rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
           >
             <div className="lg:col-span-8 space-y-3">
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-1 bg-[#801824] text-white text-[11px] font-mono font-semibold uppercase tracking-wider rounded-md">
                   Next Up · Closest Event
+                </span>
+                <span
+                  className={`px-2.5 py-1 text-[11px] font-mono font-semibold uppercase tracking-wider rounded-md border ${
+                    classified.closestUpcoming.eventType === 'Competition'
+                      ? 'bg-[#FFF5F8] border-[#C93262]/40 text-[#801824]'
+                      : 'bg-white border-[#EBD8CE] text-[#1D1716]'
+                  }`}
+                >
+                  {classified.closestUpcoming.eventType || 'Social Event'}
                 </span>
                 <span
                   data-testid="event-countdown-badge"
@@ -429,16 +522,39 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                 {classified.closestUpcoming.description}
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {classified.closestUpcoming.eventType === 'Competition' ? (
+                  <button
+                    type="button"
+                    onClick={() => onSubmitCompetitionEntry?.(classified.closestUpcoming!.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
+                  >
+                    <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Submit Competition Entry &rarr;</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveRsvpEvent(classified.closestUpcoming!);
+                      setRsvpStatus(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
+                  >
+                    <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Sign Up for Social Event &amp; Confirm Attendance</span>
+                  </button>
+                )}
+
                 {classified.closestUpcoming.rsvpUrl && (
                   <a
                     href={classified.closestUpcoming.rsvpUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
                   >
-                    <span>RSVP / Join Event</span>
-                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Event Link</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-[#801824]" aria-hidden="true" />
                   </a>
                 )}
                 {classified.closestUpcoming.flyerLink && (
@@ -517,32 +633,44 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
           <div className="space-y-4">
             <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
               {classified.closestUpcoming
-                ? 'Later Upcoming & Coming Soon'
-                : 'Upcoming Events'}
+                ? 'Later Upcoming Events & Active Competitions'
+                : 'Upcoming Events & Competitions'}
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {[...classified.otherUpcoming, ...classified.comingSoon].map((evt) => {
                 const isSoon = evt.status === 'coming_soon' || !evt.eventDateTime;
+                const evtTag: EventTypeTag = evt.eventType || 'Social Event';
                 return (
                   <article
                     key={evt.id}
                     data-testid="upcoming-event-card"
-                    className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl p-6 flex flex-col justify-between gap-4"
+                    className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl p-4 sm:p-6 flex flex-col justify-between gap-4"
                   >
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold uppercase tracking-wider border ${
-                            isSoon
-                              ? 'bg-white border-[#F7B99B] text-[#801824]'
-                              : 'bg-[#FFF0E7] border-[#F7B99B] text-[#801824] tabular-nums'
-                          }`}
-                        >
-                          {isSoon
-                            ? 'Coming Soon'
-                            : formatEventCountdown(evt.eventDateTime, nowMs)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold uppercase tracking-wider border ${
+                              isSoon
+                                ? 'bg-white border-[#F7B99B] text-[#801824]'
+                                : 'bg-[#FFF0E7] border-[#F7B99B] text-[#801824] tabular-nums'
+                            }`}
+                          >
+                            {isSoon
+                              ? 'Coming Soon'
+                              : formatEventCountdown(evt.eventDateTime, nowMs)}
+                          </span>
+                          <span
+                            className={`px-2 py-1 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                              evtTag === 'Competition'
+                                ? 'bg-[#FFF5F8] border-[#C93262]/40 text-[#801824]'
+                                : 'bg-white border-[#EBD8CE] text-[#1D1716]'
+                            }`}
+                          >
+                            {evtTag}
+                          </span>
+                        </div>
 
                         {isAdmin && (
                           <div className="flex items-center gap-1.5">
@@ -596,32 +724,52 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                       )}
                     </div>
 
-                    {(evt.flyerLink || evt.rsvpUrl) && (
-                      <div className="pt-3 border-t border-[#EBD8CE] flex flex-wrap gap-3 text-xs font-semibold">
-                        {evt.rsvpUrl && (
-                          <a
-                            href={evt.rsvpUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[#801824] hover:underline"
-                          >
-                            <span>RSVP Link</span>
-                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                          </a>
-                        )}
-                        {evt.flyerLink && (
-                          <a
-                            href={evt.flyerLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[#1D1716] hover:underline"
-                          >
-                            <span>View Flyer</span>
-                            <ExternalLink className="w-3.5 h-3.5 text-[#801824]" aria-hidden="true" />
-                          </a>
-                        )}
-                      </div>
-                    )}
+                    <div className="pt-3 border-t border-[#EBD8CE] flex flex-wrap items-center gap-2.5 text-xs font-semibold">
+                      {evtTag === 'Competition' ? (
+                        <button
+                          type="button"
+                          onClick={() => onSubmitCompetitionEntry?.(evt.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#801824] text-white rounded-lg hover:bg-[#63111B]"
+                        >
+                          <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Submit for Competition &rarr;</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveRsvpEvent(evt);
+                            setRsvpStatus(null);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#801824] text-white rounded-lg hover:bg-[#63111B]"
+                        >
+                          <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>RSVP &amp; Confirm Attendance</span>
+                        </button>
+                      )}
+                      {evt.rsvpUrl && (
+                        <a
+                          href={evt.rsvpUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#801824] hover:underline"
+                        >
+                          <span>External Link</span>
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                      )}
+                      {evt.flyerLink && (
+                        <a
+                          href={evt.flyerLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#1D1716] hover:underline"
+                        >
+                          <span>View Flyer</span>
+                          <ExternalLink className="w-3.5 h-3.5 text-[#801824]" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
                   </article>
                 );
               })}
@@ -747,6 +895,122 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
         )}
       </div>
 
+      {/* Inline Social Event RSVP Modal */}
+      {activeRsvpEvent && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rsvp-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1D1716]/60 backdrop-blur-xs"
+        >
+          <div className="relative max-w-md w-full bg-white border border-[#EBD8CE] rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-mono font-semibold uppercase tracking-widest text-[#801824]">
+                  {activeRsvpEvent.eventType || 'Social Event'} RSVP
+                </p>
+                <h3
+                  id="rsvp-modal-title"
+                  className="font-serif text-xl font-semibold text-[#1D1716] mt-0.5"
+                >
+                  {activeRsvpEvent.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveRsvpEvent(null)}
+                aria-label="Close RSVP modal"
+                className="p-1.5 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#5E514C] leading-relaxed">
+              Sign up below to receive an automated email with a one-click{' '}
+              <strong className="text-[#1D1716]">Confirm Attendance</strong> button. Your RSVP status will update automatically once clicked.
+            </p>
+
+            <form onSubmit={handleRsvpSubmit} className="space-y-3">
+              <div>
+                <label htmlFor="rsvp-name-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Your Full Name
+                </label>
+                <input
+                  id="rsvp-name-input"
+                  type="text"
+                  required
+                  value={rsvpName}
+                  onChange={(e) => setRsvpName(e.target.value)}
+                  placeholder="Jane Doe"
+                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="rsvp-email-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Your Email Address (for Confirmation Button)
+                </label>
+                <input
+                  id="rsvp-email-input"
+                  type="email"
+                  required
+                  value={rsvpEmail}
+                  onChange={(e) => setRsvpEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="rsvp-notes-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Chapter / Notes (optional)
+                </label>
+                <input
+                  id="rsvp-notes-input"
+                  type="text"
+                  value={rsvpNotes}
+                  onChange={(e) => setRsvpNotes(e.target.value)}
+                  placeholder="e.g. Joining virtually from Allen Chapter"
+                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+
+              {rsvpStatus && (
+                <div
+                  role="status"
+                  className={`p-3 rounded-lg text-xs flex items-start gap-2 ${
+                    rsvpStatus.type === 'ok'
+                      ? 'bg-[#14532D]/8 border border-[#14532D]/20 text-[#14532D]'
+                      : 'bg-[#801824]/8 border border-[#801824]/25 text-[#801824]'
+                  }`}
+                >
+                  {rsvpStatus.type === 'ok' && (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  )}
+                  <span>{rsvpStatus.message}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveRsvpEvent(null)}
+                  className="px-4 py-2 text-xs font-semibold text-[#5E514C] hover:bg-[#FDF2EC] rounded-lg"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={rsvpBusy}
+                  className="px-4 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                >
+                  {rsvpBusy ? 'Sending Email...' : 'Sign Up & Send Confirmation Email'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Enlarged Flyer Lightbox Modal */}
       {enlargedFlyer && (
         <div
@@ -782,3 +1046,4 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     </section>
   );
 };
+

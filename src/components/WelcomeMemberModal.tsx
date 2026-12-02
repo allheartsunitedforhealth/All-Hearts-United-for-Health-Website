@@ -1,8 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, MapPin, ShieldCheck, X } from 'lucide-react';
-import type { MemberTrack } from '../types';
+import {
+  CheckCircle2,
+  Clock,
+  KeyRound,
+  Mail,
+  MapPin,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import type { AppSessionUser, MemberTrack } from '../types';
 import { findPreRegisteredMemberByEmail } from '../data/preRegisteredMembers';
 import { FOUNDER_NAME } from '../utils/cardioDomain';
+import {
+  checkEmailRosterStatus,
+  loginServerEmailUser,
+  registerServerEmailUser,
+  requestEmailCodeLogin,
+  verifyEmailCodeLogin,
+} from '../utils/authHelpers';
 import { BrandLogo } from './BrandLogo';
 
 interface WelcomeMemberModalProps {
@@ -15,6 +30,9 @@ interface WelcomeMemberModalProps {
   onChangeMemberLocation: (location: string) => void;
   onSignUpGoogle: () => Promise<void>;
   onExistingMemberGoogle: () => Promise<void>;
+  onServerUserAuthenticated?: (user: AppSessionUser) => void;
+  onRedirectSignIn?: () => Promise<void>;
+  inIframe?: boolean;
   onSkip: () => void;
   authError: string | null;
   isAuthenticating: boolean;
@@ -37,46 +55,240 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   onChangeMemberLocation,
   onSignUpGoogle,
   onExistingMemberGoogle,
+  onServerUserAuthenticated,
+  onRedirectSignIn,
+  inIframe = false,
   onSkip,
   authError,
   isAuthenticating,
 }) => {
   const [mode, setMode] = useState<'signup' | 'existing'>(initialMode);
-  const [checkEmail, setCheckEmail] = useState('');
+  const [authMethod, setAuthMethod] = useState<'password' | 'code'>('password');
+  const [emailCodesEnabled, setEmailCodesEnabled] = useState(false);
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+
+  const [codeSentMessage, setCodeSentMessage] = useState<string | null>(null);
+  const [oneTimeCode, setOneTimeCode] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+
   const [rosterLookupStatus, setRosterLookupStatus] = useState<
-    null | { found: boolean; label: string }
+    null | {
+      found: boolean;
+      label: string;
+      hasPasswordAccount?: boolean;
+      isOfficerEmail?: boolean;
+    }
   >(null);
 
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
+      setAuthMethod('password');
+      setLocalError(null);
+      setCodeSentMessage(null);
       setRosterLookupStatus(null);
+      fetch('/api/health')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { emailConfigured?: boolean } | null) => {
+          setEmailCodesEnabled(Boolean(d?.emailConfigured));
+        })
+        .catch(() => {
+          setEmailCodesEnabled(false);
+        });
     }
   }, [isOpen, initialMode]);
 
   if (!isOpen) return null;
+
+  const inspectEmailStatus = async (targetEmail: string) => {
+    const trimmed = targetEmail.trim();
+    if (!trimmed.includes('@')) return;
+    const preMatch = findPreRegisteredMemberByEmail(trimmed);
+    const serverStatus = await checkEmailRosterStatus(trimmed);
+
+    if (serverStatus) {
+      if (serverStatus.hasPasswordAccount) {
+        setRosterLookupStatus({
+          found: true,
+          hasPasswordAccount: true,
+          isOfficerEmail: serverStatus.isOfficerEmail,
+          label: `Account active (${serverStatus.preRegisteredName || trimmed}). Enter your password to sign in.`,
+        });
+        return;
+      }
+      if (serverStatus.isOfficerEmail) {
+        const officerLabel = serverStatus.preRegisteredName || trimmed;
+        if (!displayName.trim() && officerLabel && !officerLabel.startsWith('Member (')) {
+          setDisplayName(officerLabel);
+        }
+        setRosterLookupStatus({
+          found: true,
+          hasPasswordAccount: false,
+          isOfficerEmail: true,
+          label: `Officer email recognized (${officerLabel}). Choose any 6+ character password to activate and sign in — no invite code needed.`,
+        });
+        return;
+      }
+      if (serverStatus.isPreRegisteredMember || preMatch) {
+        const memberName = serverStatus.preRegisteredName || preMatch?.fullName || trimmed;
+        if (!displayName.trim() && memberName && !memberName.startsWith('Member (')) {
+          setDisplayName(memberName);
+        }
+        setRosterLookupStatus({
+          found: true,
+          hasPasswordAccount: false,
+          isOfficerEmail: false,
+          label: `Existing member found (${memberName}). Choose any 6+ character password below to sign in right away.`,
+        });
+        return;
+      }
+    }
+
+    if (preMatch) {
+      setRosterLookupStatus({
+        found: true,
+        hasPasswordAccount: false,
+        label: `Existing member found (${preMatch.fullName}). Enter a password below to activate your login.`,
+      });
+    } else {
+      setRosterLookupStatus({
+        found: false,
+        hasPasswordAccount: false,
+        label: 'Ready to join free — enter your name and any 6+ character password below.',
+      });
+    }
+  };
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail.includes('@')) {
+      setLocalError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 6) {
+      setLocalError('Please enter a password of at least 6 characters.');
+      return;
+    }
+
+    setLocalBusy(true);
+    try {
+      let signedUser: AppSessionUser;
+      const shouldRegister =
+        mode === 'signup' ||
+        (rosterLookupStatus && rosterLookupStatus.hasPasswordAccount === false);
+
+      if (shouldRegister) {
+        signedUser = await registerServerEmailUser({
+          email: trimmedEmail,
+          password,
+          displayName: displayName.trim() || undefined,
+        });
+      } else {
+        try {
+          signedUser = await loginServerEmailUser({ email: trimmedEmail, password });
+        } catch (loginErr) {
+          const needsActivation = Boolean(
+            (loginErr as Error & { needsActivation?: boolean })?.needsActivation
+          );
+          if (needsActivation) {
+            signedUser = await registerServerEmailUser({
+              email: trimmedEmail,
+              password,
+              displayName: displayName.trim() || undefined,
+            });
+          } else {
+            throw loginErr;
+          }
+        }
+      }
+
+      onServerUserAuthenticated?.(signedUser);
+      onSkip();
+    } catch (err) {
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : 'Could not complete email sign-in. Double-check your email and password.'
+      );
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+
+  const handleSendEmailCode = async () => {
+    setLocalError(null);
+    setCodeSentMessage(null);
+    const trimmed = email.trim();
+    if (!trimmed.includes('@')) {
+      setLocalError('Enter your email address first so we can send your 6-digit code.');
+      return;
+    }
+    setLocalBusy(true);
+    try {
+      const msg = await requestEmailCodeLogin(trimmed);
+      setCodeSentMessage(msg);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Unable to send verification code.');
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+
+  const handleVerifyEmailCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    const trimmed = email.trim();
+    const cleanCode = oneTimeCode.trim();
+    if (!trimmed.includes('@') || cleanCode.length < 6) {
+      setLocalError('Enter your email and the 6-digit code from your inbox.');
+      return;
+    }
+    setLocalBusy(true);
+    try {
+      const signedUser = await verifyEmailCodeLogin({
+        email: trimmed,
+        code: cleanCode,
+        displayName: displayName.trim() || undefined,
+      });
+      onServerUserAuthenticated?.(signedUser);
+      onSkip();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Verification code could not be confirmed.');
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+
+  const busy = isAuthenticating || localBusy;
+  const combinedError = localError || authError;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="welcome-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1D1716]/55 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#1D1716]/55 backdrop-blur-xs"
     >
-      <div className="relative w-full max-w-xl bg-[#FFFFFF] border border-[#EBD8CE] rounded-2xl shadow-2xl overflow-hidden">
-        <div className="p-6 sm:p-8">
-          <div className="flex items-start justify-between gap-4 mb-5">
-            <div className="flex items-start gap-3.5">
-              <BrandLogo className="w-12 h-12 mt-0.5" />
-              <div>
-                <p className="text-xs font-medium tracking-widest uppercase text-[#801824] mb-1">
+      <div className="relative w-full max-w-xl max-h-[92vh] overflow-y-auto bg-[#FFFFFF] border border-[#EBD8CE] rounded-2xl shadow-2xl">
+        <div className="p-4 sm:p-8">
+          <div className="flex items-start justify-between gap-3 sm:gap-4 mb-4 sm:mb-5">
+            <div className="flex items-start gap-3">
+              <BrandLogo className="w-10 h-10 sm:w-12 sm:h-12 mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[11px] sm:text-xs font-medium tracking-widest uppercase text-[#801824] mb-1">
                   All Hearts United · Free Membership · Founder {FOUNDER_NAME}
                 </p>
                 <h2
                   id="welcome-modal-title"
-                  className="font-serif text-2xl sm:text-3xl font-semibold text-[#1D1716] leading-tight"
+                  className="font-serif text-xl sm:text-3xl font-semibold text-[#1D1716] leading-tight"
                 >
-                  Join Free &amp; Track Your Heart Health Impact
+                  Join Free &amp; Sign In
                 </h2>
               </div>
             </div>
@@ -84,211 +296,364 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               type="button"
               onClick={onSkip}
               aria-label="Skip membership popup"
-              className="p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC] transition-colors shrink-0"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 -mt-2 p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC] transition-colors shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          <p className="text-sm text-[#5E514C] leading-relaxed mb-5">
-            Joining as a member is <strong className="text-[#801824]">100% free — no fees ever</strong>. Join{' '}
+          <p className="text-sm text-[#5E514C] leading-relaxed mb-4">
+            Joining is <strong className="text-[#801824]">100% free — no fees ever</strong>. Join{' '}
             <span className="font-mono font-semibold text-[#1D1716] tabular-nums">
               {memberCount.toLocaleString()}
             </span>{' '}
-            members advancing cardiovascular literacy, volunteer outreach, and research. Sign in to track service hours, or skip to browse freely.
+            members advancing heart health literacy &amp; outreach. Enter your email and choose a password below to start right away—officers and existing members sign in without any invite code.
           </p>
 
           {/* Segmented mode switch */}
           <div
             role="tablist"
             aria-label="Membership status"
-            className="grid grid-cols-2 gap-1 p-1 bg-[#FDF2EC] rounded-lg mb-5"
+            className="grid grid-cols-2 gap-1 p-1 bg-[#FDF2EC] rounded-lg mb-4"
           >
             <button
               type="button"
               role="tab"
               aria-selected={mode === 'signup'}
-              onClick={() => setMode('signup')}
-              className={`py-2 px-3 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              onClick={() => {
+                setMode('signup');
+                setLocalError(null);
+              }}
+              className={`py-2 px-2 sm:px-3 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors leading-tight text-center ${
                 mode === 'signup'
                   ? 'bg-white text-[#1D1716] shadow-xs'
                   : 'text-[#5E514C] hover:text-[#1D1716]'
               }`}
             >
-              Sign Up Free as a Member
+              New Member Sign Up Free
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={mode === 'existing'}
-              onClick={() => setMode('existing')}
-              className={`py-2 px-3 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              onClick={() => {
+                setMode('existing');
+                setLocalError(null);
+              }}
+              className={`py-2 px-2 sm:px-3 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors leading-tight text-center ${
                 mode === 'existing'
                   ? 'bg-white text-[#1D1716] shadow-xs'
                   : 'text-[#5E514C] hover:text-[#1D1716]'
               }`}
             >
-              I Am Already a Member
+              Existing Member / Officer Sign In
             </button>
           </div>
 
-          {mode === 'signup' ? (
-            <div className="space-y-4 mb-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label
-                    htmlFor="welcome-track-select"
-                    className="block text-xs font-semibold text-[#1D1716] mb-1.5"
-                  >
-                    Primary cardiovascular focus
-                  </label>
-                  <select
-                    id="welcome-track-select"
-                    value={selectedTrack}
-                    onChange={(e) => onSelectTrack(e.target.value as MemberTrack)}
-                    className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
-                  >
-                    {TRACKS.map((track) => (
-                      <option key={track} value={track}>
-                        {track}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="welcome-location-input"
-                    className="block text-xs font-semibold text-[#1D1716] mb-1.5"
-                  >
-                    Your Location (City, State, Country)
-                  </label>
-                  <input
-                    id="welcome-location-input"
-                    type="text"
-                    value={memberLocation}
-                    onChange={(e) => onChangeMemberLocation(e.target.value)}
-                    placeholder="Dallas, TX, United States"
-                    className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                <div className="flex items-start gap-2 text-xs text-[#5E514C]">
-                  <Clock className="w-4 h-4 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>Personal service hour ledger &amp; 50–500h milestone tracking.</span>
-                </div>
-                <div className="flex items-start gap-2 text-xs text-[#5E514C]">
-                  <MapPin className="w-4 h-4 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>Helps track states &amp; countries reached worldwide.</span>
-                </div>
-                <div className="flex items-start gap-2 text-xs text-[#5E514C]">
-                  <ShieldCheck className="w-4 h-4 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>100% free student &amp; community membership.</span>
-                </div>
+          {/* Auth Method Toggle (only show 6-digit code tab when SMTP is enabled) */}
+          {emailCodesEnabled && (
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="inline-flex rounded-lg border border-[#EBD8CE] bg-[#FFF9F6] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAuthMethod('password')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                    authMethod === 'password'
+                      ? 'bg-[#801824] text-white'
+                      : 'text-[#5E514C] hover:text-[#1D1716]'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Email + Password</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthMethod('code')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                    authMethod === 'code'
+                      ? 'bg-[#801824] text-white'
+                      : 'text-[#5E514C] hover:text-[#1D1716]'
+                  }`}
+                >
+                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>6-Digit Email Code</span>
+                </button>
               </div>
             </div>
-          ) : (
-            <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl mb-6 text-sm text-[#5E514C] space-y-3">
-              <div className="space-y-1">
-                <p className="font-semibold text-[#1D1716]">
-                  Welcome back — no need to register again!
-                </p>
-                <p className="text-xs leading-relaxed">
-                  Sign in with the Google account connected to your membership. Pre-loaded existing member records automatically link to your profile, verified hours, and location without duplicating our member count.
-                </p>
+          )}
+
+          {mode === 'signup' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+              <div>
+                <label
+                  htmlFor="welcome-track-select"
+                  className="block text-xs font-semibold text-[#1D1716] mb-1"
+                >
+                  Primary cardiovascular focus
+                </label>
+                <select
+                  id="welcome-track-select"
+                  value={selectedTrack}
+                  onChange={(e) => onSelectTrack(e.target.value as MemberTrack)}
+                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                >
+                  {TRACKS.map((track) => (
+                    <option key={track} value={track}>
+                      {track}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="pt-2 border-t border-[#EBD8CE]/80 space-y-2">
+              <div>
                 <label
-                  htmlFor="existing-roster-check"
-                  className="block text-[11px] font-semibold text-[#1D1716]"
+                  htmlFor="welcome-location-input"
+                  className="block text-xs font-semibold text-[#1D1716] mb-1"
                 >
-                  Check if your email is on our pre-loaded roster (optional)
+                  Location (City, State, Country)
                 </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    id="existing-roster-check"
-                    type="email"
-                    value={checkEmail}
-                    onChange={(e) => {
-                      setCheckEmail(e.target.value);
-                      setRosterLookupStatus(null);
-                    }}
-                    placeholder="you@example.com"
-                    className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const trimmed = checkEmail.trim();
-                      if (!trimmed) return;
-                      const match = findPreRegisteredMemberByEmail(trimmed);
-                      if (match) {
-                        setRosterLookupStatus({
-                          found: true,
-                          label: `Account ready: ${match.fullName} (${match.roleOrTrack}). Sign in with Google below to open your existing member account.`,
-                        });
-                      } else {
-                        setRosterLookupStatus({
-                          found: false,
-                          label:
-                            'Not found on the pre-loaded roster yet — click Sign In below if you registered online, or switch to Sign Up Free.',
-                        });
-                      }
-                    }}
-                    className="px-3 py-1.5 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#801824] rounded-lg hover:bg-[#FFF0E7] shrink-0"
-                  >
-                    Check Email
-                  </button>
-                </div>
-                {rosterLookupStatus && (
-                  <p
-                    className={`text-[11px] flex items-start gap-1.5 ${
-                      rosterLookupStatus.found ? 'text-[#14532D]' : 'text-[#5E514C]'
-                    }`}
-                  >
-                    {rosterLookupStatus.found && (
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                <input
+                  id="welcome-location-input"
+                  type="text"
+                  value={memberLocation}
+                  onChange={(e) => onChangeMemberLocation(e.target.value)}
+                  placeholder="Dallas, TX, United States"
+                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Email + Password or 6-Digit Email Code Form */}
+          {authMethod === 'password' ? (
+            <form
+              onSubmit={handlePasswordSubmit}
+              className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl space-y-3 mb-4"
+            >
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <div className="flex-1">
+                  <label htmlFor="auth-email-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                    Email Address
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="auth-email-input"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setRosterLookupStatus(null);
+                      }}
+                      onBlur={() => void inspectEmailStatus(email)}
+                      placeholder="you@example.com"
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                    />
+                    {mode === 'existing' && (
+                      <button
+                        type="button"
+                        onClick={() => void inspectEmailStatus(email)}
+                        className="px-2.5 py-2 bg-white border border-[#EBD8CE] text-[11px] font-semibold text-[#801824] rounded-lg hover:bg-[#FFF0E7] shrink-0"
+                      >
+                        Check
+                      </button>
                     )}
-                    <span>{rosterLookupStatus.label}</span>
-                  </p>
+                  </div>
+                </div>
+
+                {(mode === 'signup' || rosterLookupStatus?.hasPasswordAccount === false) && (
+                  <div className="sm:w-44">
+                    <label htmlFor="auth-name-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                      Full Name
+                    </label>
+                    <input
+                      id="auth-name-input"
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Your name"
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                    />
+                  </div>
                 )}
               </div>
-            </div>
+
+              <div>
+                <label htmlFor="auth-password-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  {mode === 'signup' || rosterLookupStatus?.hasPasswordAccount === false
+                    ? 'Create Password (6+ characters)'
+                    : 'Password (6+ characters)'}
+                </label>
+                <input
+                  id="auth-password-input"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="6+ characters"
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                />
+              </div>
+
+              {rosterLookupStatus && (
+                <p
+                  className={`text-[11px] flex items-start gap-1.5 ${
+                    rosterLookupStatus.found ? 'text-[#14532D]' : 'text-[#5E514C]'
+                  }`}
+                >
+                  {rosterLookupStatus.found && (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                  )}
+                  <span>{rosterLookupStatus.label}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-2.5 px-4 min-h-[44px] bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60 transition-colors"
+              >
+                {localBusy
+                  ? 'Signing In...'
+                  : mode === 'signup'
+                    ? 'Create Free Account & Sign In'
+                    : rosterLookupStatus?.hasPasswordAccount === false
+                      ? 'Set Password & Sign In'
+                      : 'Sign In with Email & Password'}
+              </button>
+            </form>
+          ) : (
+            <form
+              onSubmit={handleVerifyEmailCode}
+              className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl space-y-3 mb-4"
+            >
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="flex-1">
+                  <label htmlFor="code-email-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                    Member or Officer Email
+                  </label>
+                  <input
+                    id="code-email-input"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSendEmailCode()}
+                    className="w-full sm:w-auto px-4 py-2 min-h-[40px] bg-white border border-[#801824]/40 text-xs font-semibold text-[#801824] rounded-lg hover:bg-[#FFF0E7] disabled:opacity-60"
+                  >
+                    Send 6-Digit Code
+                  </button>
+                </div>
+              </div>
+
+              {codeSentMessage && (
+                <p className="text-[11px] text-[#14532D] font-medium">{codeSentMessage}</p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="code-value-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                    6-Digit Verification Code
+                  </label>
+                  <input
+                    id="code-value-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={oneTimeCode}
+                    onChange={(e) => setOneTimeCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    className="w-full px-3 py-2 text-sm font-mono tracking-widest bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="code-name-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                    Full Name (optional for new members)
+                  </label>
+                  <input
+                    id="code-name-input"
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Jane Doe"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-2.5 px-4 min-h-[44px] bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60 transition-colors"
+              >
+                Verify 6-Digit Code &amp; Sign In
+              </button>
+            </form>
           )}
 
-          {authError && (
+          {/* Member Benefits Quick Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4 text-[11px] text-[#5E514C]">
+            <div className="flex items-start gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>Service hour tracking &amp; 50–500h milestone certificates.</span>
+            </div>
+            <div className="flex items-start gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>Counts your city/state/country in our reach map.</span>
+            </div>
+            <div className="flex items-start gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>Works immediately without popup/domain blockers.</span>
+            </div>
+          </div>
+
+          {combinedError && (
             <div
               role="alert"
-              className="mb-4 p-3 rounded-lg bg-[#801824]/8 border border-[#801824]/25 text-xs text-[#801824]"
+              className="mb-4 p-3 rounded-lg bg-[#801824]/8 border border-[#801824]/25 text-xs text-[#801824] space-y-2"
             >
-              {authError}
+              <p className="leading-relaxed">{combinedError}</p>
+              {!inIframe && onRedirectSignIn && combinedError.toLowerCase().includes('google') && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onRedirectSignIn}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#801824]/40 text-[#801824] font-semibold hover:bg-[#FFF0E7] disabled:opacity-60 transition-colors"
+                >
+                  Try Google Redirect Sign-In Instead
+                </button>
+              )}
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-[#EBD8CE]">
+          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-3 border-t border-[#EBD8CE]">
             <button
               type="button"
               onClick={onSkip}
-              className="px-4 py-2.5 text-sm font-medium text-[#5E514C] hover:text-[#1D1716] hover:bg-[#FDF2EC] rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2.5 min-h-[44px] text-sm font-medium text-[#5E514C] hover:text-[#1D1716] hover:bg-[#FDF2EC] rounded-lg transition-colors whitespace-nowrap text-center"
             >
-              Skip for now
+              Browse without signing in
             </button>
 
             <button
               type="button"
-              disabled={isAuthenticating}
+              disabled={busy}
               onClick={mode === 'signup' ? onSignUpGoogle : onExistingMemberGoogle}
-              className="inline-flex items-center justify-center gap-2.5 px-6 py-2.5 text-sm font-semibold text-white bg-[#801824] rounded-lg hover:bg-[#63111B] disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-medium text-[#5E514C] bg-white border border-[#EBD8CE] rounded-lg hover:bg-[#FDF2EC] disabled:opacity-60 transition-colors whitespace-nowrap"
             >
               <span>
                 {isAuthenticating
                   ? 'Connecting...'
-                  : mode === 'signup'
-                    ? 'Join Free with Google'
-                    : 'Sign In to Member Account'}
+                  : 'Alternative: Google Sign-In'}
               </span>
             </button>
           </div>
@@ -297,3 +662,4 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
     </div>
   );
 };
+

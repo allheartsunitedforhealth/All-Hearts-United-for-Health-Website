@@ -129,9 +129,9 @@ export const FounderViewSection: React.FC<FounderViewSectionProps> = ({
     <section
       id="founder-view"
       data-testid="founder-view-section"
-      className="scroll-mt-20 py-14 sm:py-16 bg-[#FFFFFF] border-t border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-16 bg-[#FFFFFF] border-t border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6 space-y-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
             <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
@@ -145,22 +145,22 @@ export const FounderViewSection: React.FC<FounderViewSectionProps> = ({
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
               Private organizer workspace unlocked for verified founder account{' '}
-              <span className="font-mono text-[#1D1716]">{user?.email || ADMIN_EMAIL}</span>{' '}
+              <span className="font-mono text-[#1D1716] break-all">{user?.email || ADMIN_EMAIL}</span>{' '}
               to manage member rosters, service hour logs, pending chapters, partnerships, automated emails, and monthly reports.
             </p>
           </div>
 
-          <div className="shrink-0 flex flex-wrap items-center gap-3">
+          <div className="shrink-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
             <a
               href="#member-portal"
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FFF9F6] border border-[#EBD8CE] text-[#1D1716] text-sm font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#FFF9F6] border border-[#EBD8CE] text-[#1D1716] text-sm font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors text-center"
             >
               <span>Preview Member Submission Flow &uarr;</span>
             </a>
             <button
               type="button"
               onClick={() => onOpenAdminHub('reports')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors text-center"
             >
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
               <span>Open Founder Organizer Hub</span>

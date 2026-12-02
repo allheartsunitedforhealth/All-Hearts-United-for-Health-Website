@@ -97,43 +97,44 @@ const RAW_PRE_REGISTERED_TUPLES: RawSeedTuple[] = [
   {
     id: 'pre_off_shreyas_kamisetty',
     fullName: 'Shreyas Kamisetty',
-    email: '',
+    email: 'shreyas.kamisetty1@gmail.com',
     roleOrTrack: 'Treasurer',
   },
   {
     id: 'pre_off_isabella_calender',
     fullName: 'Isabella Calender',
-    email: '',
+    email: 'isabella.calender@icloud.com',
     roleOrTrack: 'Social Media Lead',
   },
   {
     id: 'pre_off_isha_shah',
     fullName: 'Isha Shah',
-    email: '',
+    email: 'ishaxshah10@gmail.com',
     roleOrTrack: 'Secretary',
   },
   {
     id: 'pre_off_shivani_chandra',
     fullName: 'Shivani Chandra',
-    email: '',
+    email: 'shivic2011@gmail.com',
     roleOrTrack: 'Fundraising Lead',
   },
   {
     id: 'pre_off_vini_sutariya',
     fullName: 'Vini Sutariya',
-    email: 'vini.sutariya@student.allenisd.org',
+    email: 'viniha1.sutariya@gmail.com',
+    altEmails: ['vini.sutariya@student.allenisd.org'],
     roleOrTrack: 'Community Outreach',
   },
   {
     id: 'pre_off_yuvraj_kharadi',
     fullName: 'Yuvraj Kharadi',
-    email: '',
+    email: 'yuvrajkharadi10@gmail.com',
     roleOrTrack: 'Community Outreach',
   },
   {
     id: 'pre_off_alexandra_dunlap',
     fullName: 'Alexandra Dunlap',
-    email: 'alexandra.dunlap@student.allenisd.org',
+    email: 'alexandra_dunlap@icloud.com',
     roleOrTrack: 'Event Coordinator',
   },
   {
@@ -147,7 +148,6 @@ const RAW_PRE_REGISTERED_TUPLES: RawSeedTuple[] = [
   { id: 'pre_001', email: 'shriyansvpati@gmail.com' },
   { id: 'pre_002', email: 'isla.phan@gmail.com', fullName: 'Isla Phan' },
   { id: 'pre_003', email: 'nimalanmanimuthu@gmail.com' },
-  { id: 'pre_004', email: 'shivic2011@gmail.com' },
   { id: 'pre_005', email: 'arianasaini101@gmail.com' },
   { id: 'pre_006', email: 'kzmkzm10kzm@gmail.com', fullName: 'Muhammad Zuhayr Khan' },
   { id: 'pre_007', email: 'ayush.desai@icloud.com', fullName: 'Ayush Desai' },
@@ -316,6 +316,18 @@ export function findPreRegisteredMemberByEmail(
     }
   }
   return null;
+}
+
+export function findPreRegisteredMember(
+  rawEmail?: string | null
+): (PreRegisteredMember & { memberNumber: number }) | null {
+  const match = findPreRegisteredMemberByEmail(rawEmail);
+  if (!match) return null;
+  const idx = PRE_REGISTERED_MEMBERS.findIndex((item) => item.id === match.id);
+  return {
+    ...match,
+    memberNumber: match.memberNumber ?? (idx >= 0 ? idx + 1 : 1),
+  };
 }
 
 export function formatPersonDisplayName(rawName: string): string {

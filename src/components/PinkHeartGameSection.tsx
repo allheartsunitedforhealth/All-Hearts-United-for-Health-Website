@@ -59,7 +59,15 @@ const BASKET_Y = LOGICAL_HEIGHT - 48;
 
 const PENTATONIC_HZ = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
 
-export const PinkHeartGameSection: React.FC = () => {
+interface PinkHeartGameSectionProps {
+  embedded?: boolean;
+  onScoreSubmitted?: (score: number) => void;
+}
+
+export const PinkHeartGameSection: React.FC<PinkHeartGameSectionProps> = ({
+  embedded = false,
+  onScoreSubmitted,
+}) => {
   const [gameState, setGameState] = useState<PinkGameState>('TITLE_MENU');
   const [mode, setMode] = useState<PinkGameMode>('sweet_rush');
   const [score, setScore] = useState(0);
@@ -230,6 +238,11 @@ export const PinkHeartGameSection: React.FC = () => {
     []
   );
 
+  const onScoreSubmittedRef = useRef(onScoreSubmitted);
+  useEffect(() => {
+    onScoreSubmittedRef.current = onScoreSubmitted;
+  }, [onScoreSubmitted]);
+
   const finishRound = useCallback(() => {
     const finalScore = simRef.current.score;
     const prevBest = readPinkGameBestScore(modeRef.current);
@@ -238,6 +251,9 @@ export const PinkHeartGameSection: React.FC = () => {
     setIsNewBest(finalScore > 0 && finalScore > prevBest);
     setGameState('GAME_OVER');
     gameStateRef.current = 'GAME_OVER';
+    if (finalScore > 0) {
+      onScoreSubmittedRef.current?.(finalScore);
+    }
   }, []);
 
   // Keyboard movement listeners when game is active
@@ -648,25 +664,31 @@ export const PinkHeartGameSection: React.FC = () => {
 
   return (
     <section
-      id="pink-game"
+      id={embedded ? undefined : 'pink-game'}
       data-testid="pink-heart-game-section"
-      className="scroll-mt-20 py-16 sm:py-20 bg-[#FFF5F8] border-t border-b border-[#F5C6D6]"
+      className={
+        embedded
+          ? 'bg-transparent'
+          : 'scroll-mt-20 py-12 sm:py-20 bg-[#FFF5F8] border-t border-b border-[#F5C6D6]'
+      }
     >
-      <div className="max-w-5xl mx-auto px-6 space-y-6">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-widest text-[#B83260] mb-1.5">
-              12. Cozy Pink Break
-            </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#2D141C]">
-              Sweet Heart Catcher
-            </h2>
-            <p className="mt-1.5 text-sm text-[#6E4452] max-w-xl leading-relaxed">
-              Need a quick brain break? Catch falling pink hearts and double-heart charms in your woven basket—zero stress, just cute pink fun.
-            </p>
+      <div className={embedded ? 'space-y-4' : 'max-w-5xl mx-auto px-4 sm:px-6 space-y-5 sm:space-y-6'}>
+        {!embedded && (
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-widest text-[#B83260] mb-1.5">
+                Cozy Pink Break
+              </p>
+              <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#2D141C]">
+                Sweet Heart Catcher
+              </h2>
+              <p className="mt-1.5 text-sm text-[#6E4452] max-w-xl leading-relaxed">
+                Need a quick brain break? Catch falling pink hearts and double-heart charms in your woven basket—zero stress, just cute pink fun.
+              </p>
+            </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSoundEnabled((prev) => !prev)}
@@ -710,17 +732,16 @@ export const PinkHeartGameSection: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#F5C6D6] rounded-lg text-xs font-semibold text-[#2D141C] hover:bg-[#FFEBF2] transition-colors whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[#C93262]" aria-hidden="true" />
-                <span>Restart</span>
-              </button>
-            )}
-          </div>
+              <span>Restart</span>
+            </button>
+          )}
         </div>
 
         {/* Game Card Frame */}
         <div className="bg-white border border-[#F5C6D6] rounded-2xl overflow-hidden shadow-xs">
           {/* Tidy Top HUD Strip (never covers gameplay) */}
-          <div className="px-5 py-3 bg-[#FFF9FB] border-b border-[#F5C6D6] flex flex-wrap items-center justify-between gap-4 text-xs">
-            <div className="flex flex-wrap items-center gap-5">
+          <div className="px-4 sm:px-5 py-3 bg-[#FFF9FB] border-b border-[#F5C6D6] flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-5">
               <div>
                 <span className="text-[#6E4452]">Hearts</span>{' '}
                 <strong
@@ -772,15 +793,22 @@ export const PinkHeartGameSection: React.FC = () => {
             <canvas
               ref={canvasRef}
               onPointerMove={handlePointerMove}
-              onPointerDown={handlePointerMove}
+              onPointerDown={(e) => {
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore pointer capture errors on synthetic test events
+                }
+                handlePointerMove(e);
+              }}
               aria-label="Sweet Heart Catcher game canvas"
-              className="w-full h-[320px] sm:h-[400px] block touch-none cursor-pointer select-none"
+              className="w-full h-[280px] sm:h-[400px] block touch-none cursor-pointer select-none"
             />
 
             {/* Title Menu Overlay */}
             {gameState === 'TITLE_MENU' && (
-              <div className="absolute inset-0 bg-[#FFF5F8]/88 backdrop-blur-xs flex items-center justify-center p-5">
-                <div className="max-w-md w-full bg-white border border-[#F5C6D6] rounded-2xl p-6 text-center space-y-4 shadow-sm">
+              <div className="absolute inset-0 bg-[#FFF5F8]/88 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+                <div className="max-w-md w-full bg-white border border-[#F5C6D6] rounded-2xl p-4 sm:p-6 text-center space-y-3 sm:space-y-4 shadow-sm">
                   <div className="mx-auto w-12 h-12 rounded-2xl bg-[#FFE6EF] border border-[#F5C6D6] flex items-center justify-center">
                     <Heart
                       className="w-6 h-6 text-[#E24A77] fill-[#FB95AF]"
@@ -805,7 +833,7 @@ export const PinkHeartGameSection: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setMode('sweet_rush')}
-                      className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`px-2 sm:px-3 py-2 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-lg transition-colors leading-tight ${
                         mode === 'sweet_rush'
                           ? 'bg-[#C93262] text-white'
                           : 'text-[#6E4452] hover:text-[#2D141C]'
@@ -816,7 +844,7 @@ export const PinkHeartGameSection: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setMode('cozy_endless')}
-                      className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`px-2 sm:px-3 py-2 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-lg transition-colors leading-tight ${
                         mode === 'cozy_endless'
                           ? 'bg-[#C93262] text-white'
                           : 'text-[#6E4452] hover:text-[#2D141C]'
@@ -830,7 +858,7 @@ export const PinkHeartGameSection: React.FC = () => {
                     type="button"
                     data-testid="pink-game-start-btn"
                     onClick={() => resetAndStartGame(mode)}
-                    className="w-full py-2.5 px-5 bg-[#C93262] text-white text-sm font-semibold rounded-xl hover:bg-[#A82450] transition-colors"
+                    className="w-full py-3 px-5 min-h-[44px] bg-[#C93262] text-white text-sm font-semibold rounded-xl hover:bg-[#A82450] transition-colors"
                   >
                     Start Game
                   </button>
@@ -911,18 +939,19 @@ export const PinkHeartGameSection: React.FC = () => {
           </div>
 
           {/* Mobile / Clickable Arrow Controls + Legend */}
-          <div className="px-5 py-3 bg-[#FFF9FB] border-t border-[#F5C6D6] flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E4452]">
-            <p>
+          <div className="px-4 sm:px-5 py-3 bg-[#FFF9FB] border-t border-[#F5C6D6] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#6E4452]">
+            <p className="leading-relaxed">
               Pink Heart +1 · Double Heart +3 · Berry Charm +2 &amp; Slow-Mo · Grumpy Cloud resets streak
             </p>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 aria-label="Move basket left"
                 onPointerDown={() => handleNudge('left', true)}
                 onPointerUp={() => handleNudge('left', false)}
+                onPointerCancel={() => handleNudge('left', false)}
                 onPointerLeave={() => handleNudge('left', false)}
-                className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-white border border-[#F5C6D6] text-[#2D141C] hover:bg-[#FFEBF2] active:scale-95 transition-transform"
+                className="inline-flex items-center justify-center w-14 h-12 touch-none select-none rounded-xl bg-white border border-[#F5C6D6] text-[#2D141C] hover:bg-[#FFEBF2] active:scale-95 transition-transform"
               >
                 <ChevronLeft className="w-5 h-5 text-[#C93262]" />
               </button>
@@ -931,8 +960,9 @@ export const PinkHeartGameSection: React.FC = () => {
                 aria-label="Move basket right"
                 onPointerDown={() => handleNudge('right', true)}
                 onPointerUp={() => handleNudge('right', false)}
+                onPointerCancel={() => handleNudge('right', false)}
                 onPointerLeave={() => handleNudge('right', false)}
-                className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-white border border-[#F5C6D6] text-[#2D141C] hover:bg-[#FFEBF2] active:scale-95 transition-transform"
+                className="inline-flex items-center justify-center w-14 h-12 touch-none select-none rounded-xl bg-white border border-[#F5C6D6] text-[#2D141C] hover:bg-[#FFEBF2] active:scale-95 transition-transform"
               >
                 <ChevronRight className="w-5 h-5 text-[#C93262]" />
               </button>

@@ -120,17 +120,17 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   return (
     <section
       id="top"
-      className="scroll-mt-20 pt-5 pb-12 sm:pt-6 sm:pb-14 border-b border-[#EBD8CE] bg-[#FFF9F6]"
+      className="scroll-mt-20 pt-4 pb-10 sm:pt-6 sm:pb-14 border-b border-[#EBD8CE] bg-[#FFF9F6]"
     >
-      <div className="max-w-7xl mx-auto px-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
         {/* Fun Fact of the Day right at the beginning */}
         {dailyFact && (
           <div
             data-testid="daily-fun-fact"
-            className="mb-6 bg-[#FFF0E7] border border-[#F7B99B] rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+            className="mb-4 sm:mb-6 bg-[#FFF0E7] border border-[#F7B99B] rounded-xl p-3.5 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4"
           >
             <div className="space-y-1 max-w-4xl">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#5E514C]">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-[#5E514C]">
                 <span className="font-semibold uppercase tracking-widest text-[#801824]">
                   Cardiology Fun Fact of the Day
                 </span>
@@ -140,16 +140,16 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   <span className="font-mono tabular-nums" data-testid="daily-fun-fact-date">
                     {todayDate || dailyFact.activeDate}
                   </span>{' '}
-                  <span aria-hidden="true">·</span>{' '}
-                  <span data-testid="daily-fun-fact-timezone">
+                  <span className="hidden sm:inline" aria-hidden="true">·</span>{' '}
+                  <span className="hidden sm:inline" data-testid="daily-fun-fact-timezone">
                     Updates 12:00 AM ({userTimeZone})
                   </span>
                 </span>
               </div>
-              <p className="font-serif text-base sm:text-lg text-[#1D1716] leading-snug">
+              <p className="font-serif text-sm sm:text-lg text-[#1D1716] leading-snug">
                 {dailyFact.fact}
               </p>
-              <p className="text-xs text-[#5E514C]">
+              <p className="text-[11px] sm:text-xs text-[#5E514C]">
                 Source: {dailyFact.sourceCitation}
               </p>
             </div>
@@ -164,7 +164,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         )}
 
         {/* Balanced 2-Column Editorial Hero */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-stretch">
           <div className="lg:col-span-7 flex flex-col justify-between space-y-5">
             <div className="space-y-3.5">
               <div className="flex items-center gap-3">
@@ -180,26 +180,26 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               </div>
 
               <h1
-                className="font-serif text-4xl sm:text-5xl lg:text-[3.05rem] font-semibold text-[#1D1716] leading-[1.08] tracking-tight"
+                className="font-serif text-3xl sm:text-5xl lg:text-[3.05rem] font-semibold text-[#1D1716] leading-[1.1] sm:leading-[1.08] tracking-tight"
                 style={{ textWrap: 'balance' }}
               >
                 Advancing heart health through community action, outreach, and research.
               </h1>
-              <p className="text-base text-[#5E514C] leading-relaxed max-w-2xl">
+              <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed max-w-2xl">
                 All Hearts United connects volunteers, students, clinicians, and school chapters to expand blood pressure literacy, CPR readiness, and cardiovascular education—100% free to join as a member.
               </p>
 
-              <div className="flex flex-wrap items-center gap-4 pt-1">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-4 pt-1">
                 <a
                   href="#volunteer"
-                  className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 sm:py-2.5 min-h-[44px] bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors whitespace-nowrap"
                 >
                   <span>Volunteer &amp; Join Free</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </a>
                 <a
                   href="#member-portal"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-white border border-[#EBD8CE] text-[#1D1716] text-sm font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 sm:py-2.5 min-h-[44px] bg-white border border-[#EBD8CE] text-[#1D1716] text-sm font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors whitespace-nowrap"
                 >
                   <BookOpen className="w-4 h-4 text-[#801824]" aria-hidden="true" />
                   <span>Track Service Hours</span>
@@ -209,7 +209,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
             {/* Member Count, Zero-Baseline Hours, & Geographic Reach */}
             <div className="pt-5 border-t border-[#EBD8CE] space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 items-start">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 sm:gap-6 items-start">
                 <div data-testid="member-count-block">
                   <p className="text-xs uppercase tracking-widest text-[#5E514C] mb-1">
                     Active Community Members
@@ -250,7 +250,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   )}
                 </div>
 
-                <div data-testid="geographic-reach-block">
+                <div data-testid="geographic-reach-block" className="col-span-2 sm:col-span-1">
                   <p className="text-xs uppercase tracking-widest text-[#5E514C] mb-1 flex items-center gap-1.5">
                     <Globe2 className="w-3.5 h-3.5 text-[#801824]" aria-hidden="true" />
                     <span>Geographic Reach</span>
@@ -301,7 +301,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-5 flex flex-col gap-3">
+          <div className="order-first lg:order-last lg:col-span-5 flex flex-col gap-3">
             <figure className="relative flex-1 flex flex-col bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden">
               {!imgFailed ? (
                 isVideoHero ? (
@@ -316,7 +316,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                     preload="auto"
                     aria-label={currentHero.altText}
                     onError={() => setImgFailed(true)}
-                    className="w-full h-72 lg:h-full object-cover object-center bg-white"
+                    className="w-full h-44 sm:h-64 lg:h-full object-cover object-center bg-white"
                   />
                 ) : (
                   <img
@@ -324,11 +324,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                     alt={currentHero.altText}
                     referrerPolicy="no-referrer"
                     onError={() => setImgFailed(true)}
-                    className="w-full h-72 lg:h-full object-cover"
+                    className="w-full h-44 sm:h-64 lg:h-full object-cover"
                   />
                 )
               ) : (
-                <div className="w-full h-72 lg:h-full bg-[#FFF0E7] flex flex-col items-center justify-center p-8 text-center">
+                <div className="w-full h-44 sm:h-64 lg:h-full bg-[#FFF0E7] flex flex-col items-center justify-center p-8 text-center">
                   <BrandLogo className="w-24 h-24 mb-4" />
                   <p className="font-serif text-lg text-[#1D1716]">
                     All Hearts United for Health

@@ -72,9 +72,9 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
   return (
     <section
       id="courses"
-      className="scroll-mt-20 py-16 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
           <div className="max-w-2xl">
             <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
@@ -103,7 +103,7 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
         {/* Textbook Coming Soon Callout (Digestible for High School Students) */}
         <div
           data-testid="textbook-coming-soon"
-          className="mb-8 bg-white border border-[#EBD8CE] rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6"
+          className="mb-8 bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-5 sm:gap-6"
         >
           <div className="space-y-2 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E514C]">

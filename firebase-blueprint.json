@@ -188,6 +188,45 @@
           "type": "number",
           "description": "Total number of photos and files attached to this submission."
         },
+        "competitionEventId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "competitionTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "aiOverview": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "automatedFlags": {
+          "type": "array",
+          "description": "Automated requirement flags surfaced to reviewing officer."
+        },
+        "suggestedDenialReasons": {
+          "type": "array",
+          "description": "Suggested denial reasons surfaced to reviewing officer."
+        },
+        "meritsVolunteerHours": {
+          "type": "boolean"
+        },
+        "reviewedByOfficerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "reviewedByOfficerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "reviewedByOfficerRole": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "reviewedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
         "status": {
           "type": "string",
           "enum": ["pending", "verified", "denied"]
@@ -836,7 +875,9 @@
             "Project Review Feedback",
             "Certificates",
             "Test Emails",
-            "System Test Runs"
+            "System Test Runs",
+            "Biweekly Executive Reports",
+            "Event Attendance RSVPs"
           ]
         },
         "subject": {
@@ -946,6 +987,10 @@
         "status": {
           "type": "string",
           "enum": ["coming_soon", "scheduled"]
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["Social Event", "Competition"]
         },
         "flyerUrl": {
           "type": "string",

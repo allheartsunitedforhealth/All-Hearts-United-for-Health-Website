@@ -52,12 +52,15 @@ export type AiVerdictStatus = 'approved' | 'denied' | 'manual_pending';
 export interface HourLog {
   id: string;
   uid: string;
+  memberId?: string;
   memberName: string;
   submitterEmail?: string;
+  memberEmail?: string;
   opportunityTitle: string;
   category: HourCategory;
   hours: number;
   date: string;
+  loggedAtIso?: string;
   supervisor: string;
   notes: string;
   projectUrl?: string;
@@ -65,12 +68,26 @@ export interface HourLog {
   instagramOptIn?: boolean;
   publicationConsent?: '' | 'anonymous' | 'first_name' | 'full_name' | 'internal_only';
   copyrightTermsAccepted?: boolean;
+  competitionEventId?: string;
+  competitionTitle?: string;
   aiVerdict?: AiVerdictStatus;
   aiFeedback?: string;
   violatedRules?: string[];
+  aiViolatedRules?: string[];
+  aiFlags?: string[];
+  automatedFlags?: string[];
+  suggestedDenialReasons?: string[];
+  aiOverview?: string;
+  aiReviewedAtIso?: string;
+  meritsVolunteerHours?: boolean;
   attachedFileNames?: string[];
   attachmentCount?: number;
   status: HourLogStatus;
+  reviewedByOfficerName?: string;
+  reviewedByOfficerEmail?: string;
+  reviewedByOfficerRole?: OfficerRole;
+  reviewedAtIso?: string;
+  officerDecisionNote?: string;
   createdAt?: unknown;
 }
 
@@ -122,6 +139,7 @@ export interface FunFact {
   category: string;
   activeDate: string;
   isFeatured: boolean;
+  promotedByOfficerName?: string;
   createdAt?: unknown;
 }
 
@@ -217,14 +235,19 @@ export type SuggestionCategory =
 
 export interface CommunitySuggestion {
   id: string;
-  uid: string;
+  uid?: string;
   authorName: string;
   authorEmail: string;
   category: SuggestionCategory;
   title: string;
   details: string;
-  researchCitation: string;
-  status: 'submitted' | 'approved' | 'archived';
+  researchCitation?: string;
+  status: 'new' | 'submitted' | 'reviewed' | 'adopted' | 'approved' | 'archived';
+  submittedAtIso?: string;
+  officerNote?: string;
+  reviewedByOfficerName?: string;
+  reviewedByOfficerEmail?: string;
+  reviewedAtIso?: string;
   createdAt?: unknown;
 }
 
@@ -236,7 +259,9 @@ export type NotificationChannel =
   | 'Community Suggestions'
   | 'Chapter Applications'
   | 'Monthly Member Reports'
+  | 'Biweekly Executive Reports'
   | 'Project Review Feedback'
+  | 'Event Attendance RSVPs'
   | 'Certificates'
   | 'Test Emails'
   | 'System Test Runs';
@@ -255,6 +280,10 @@ export interface EmailNotification {
 
 export interface AiReviewVerdict {
   approved: boolean;
+  meritsVolunteerHours?: boolean;
+  officerOverview?: string;
+  automatedFlags?: string[];
+  suggestedDenialReasons?: string[];
   summary: string;
   violatedRules: string[];
   personalizedEmailSubject: string;
@@ -330,6 +359,7 @@ export interface IntegrationSettings {
 }
 
 export type UpcomingEventStatus = 'coming_soon' | 'scheduled';
+export type EventTypeTag = 'Social Event' | 'Competition';
 
 export interface UpcomingEvent {
   id: string;
@@ -338,6 +368,7 @@ export interface UpcomingEvent {
   location: string;
   eventDateTime: string;
   status: UpcomingEventStatus;
+  eventType?: EventTypeTag;
   flyerUrl: string;
   flyerLink: string;
   rsvpUrl: string;
@@ -354,6 +385,7 @@ export interface SiteMediaItem {
 
 export interface PreRegisteredMember {
   id: string;
+  memberNumber?: number;
   fullName: string;
   email: string;
   altEmails?: string[];
@@ -363,4 +395,131 @@ export interface PreRegisteredMember {
   roleOrTrack: string;
   createdAt?: unknown;
 }
+
+export type OfficerRole =
+  | 'executive_admin'
+  | 'research_publisher'
+  | 'volunteer_coordinator'
+  | 'member';
+
+export interface OfficerAccountConfig {
+  id: string;
+  name: string;
+  roleTitle: string;
+  accessRole: OfficerRole;
+  emails: string[];
+}
+
+export type OfficerAuditAction =
+  | 'approved_hours'
+  | 'denied_hours'
+  | 'published_work'
+  | 'unpublished_work'
+  | 'approved_fun_fact'
+  | 'promoted_fun_fact'
+  | 'reviewed_suggestion'
+  | 'confirmed_attendance'
+  | 'updated_event'
+  | 'updated_officer_config'
+  | 'updated_roster_config'
+  | 'sent_biweekly_report'
+  | 'dispatched_biweekly_report';
+
+export interface OfficerAuditLog {
+  id: string;
+  officerName: string;
+  officerEmail: string;
+  officerRole: OfficerRole;
+  action: OfficerAuditAction;
+  targetType:
+    | 'submission'
+    | 'published_work'
+    | 'suggestion'
+    | 'fun_fact'
+    | 'event_rsvp'
+    | 'event'
+    | 'report'
+    | 'roster_config'
+    | 'system';
+  targetId: string;
+  targetTitle: string;
+  summary?: string;
+  memberName?: string;
+  memberEmail?: string;
+  reason?: string;
+  source: 'portal' | 'officer_portal' | 'email_one_click' | 'automated';
+  createdAtIso: string;
+}
+
+export interface EventRsvpRecord {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  eventType: EventTypeTag;
+  memberName: string;
+  memberEmail: string;
+  notes?: string;
+  status: 'pending_confirmation' | 'confirmed' | 'attended' | 'cancelled';
+  createdAtIso: string;
+  confirmedAtIso?: string;
+  confirmedByOfficerName?: string;
+  checkedInByOfficerName?: string;
+  checkedInAtIso?: string;
+}
+
+export type ArcadeGameId =
+  | 'heart_catcher'
+  | 'pink_snake'
+  | 'block_stacker'
+  | 'bubble_pop';
+
+export interface GameScoreEntry {
+  id: string;
+  gameId: ArcadeGameId;
+  playerName: string;
+  score: number;
+  streak?: number;
+  updatedAtIso: string;
+}
+
+export interface AnalyticsDayPoint {
+  date: string;
+  views: number;
+  uniqueVisitors: number;
+  signedInVisitors: number;
+  anonymousVisitors: number;
+}
+
+export interface AnalyticsRetentionSummary {
+  totalPageViews: number;
+  totalUniqueVisitors: number;
+  signedInUniqueVisitors: number;
+  anonymousUniqueVisitors: number;
+  returningVisitorsTotal: number;
+  returningAnonymousVisitors: number;
+  anonymousReturnRatePercent: number;
+  signedInReturnRatePercent: number;
+  activeLast7Days: number;
+  activeLast14Days: number;
+  multiSessionBreakdown: {
+    singleVisit: number;
+    twoToThreeVisits: number;
+    fourPlusVisits: number;
+  };
+  dailyTrend: AnalyticsDayPoint[];
+  lastBiweeklyReportSentIso?: string;
+}
+
+export interface AppSessionUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  emailVerified: boolean;
+  authProvider: 'google' | 'email_password' | 'email_code';
+  role: OfficerRole;
+  preRegistered?: boolean;
+  memberNumber?: number;
+  sessionToken?: string;
+}
+
 

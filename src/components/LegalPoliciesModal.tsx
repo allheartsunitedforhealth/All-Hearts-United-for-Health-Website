@@ -39,14 +39,14 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#1D1716]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#1D1716]/55 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="legal-policies-title"
     >
-      <div className="bg-white border border-[#EBD8CE] rounded-2xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <div className="bg-white border border-[#EBD8CE] rounded-2xl shadow-xl max-w-4xl w-full max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 bg-[#FFF0E7] border-b border-[#EBD8CE] flex items-start justify-between gap-4">
+        <div className="px-4 sm:px-6 py-4 bg-[#FFF0E7] border-b border-[#EBD8CE] flex items-start justify-between gap-3 sm:gap-4">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-white border border-[#EBD8CE] flex items-center justify-center shrink-0 mt-0.5">
               <Scale className="w-4 h-4 text-[#801824]" aria-hidden="true" />
@@ -78,7 +78,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
         </div>
 
         {/* Stop-use notice banner */}
-        <div className="px-6 py-2.5 bg-[#FDF2EC] border-b border-[#EBD8CE] flex items-start gap-2.5 text-xs text-[#1D1716]">
+        <div className="px-4 sm:px-6 py-2.5 bg-[#FDF2EC] border-b border-[#EBD8CE] flex items-start gap-2.5 text-xs text-[#1D1716]">
           <AlertTriangle className="w-4 h-4 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
           <p className="leading-relaxed">
             <span className="font-semibold">Mandatory Condition of Use:</span> By accessing or using this platform, you agree to every term below.{' '}
@@ -90,7 +90,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
 
         {/* Policy Category Tabs */}
         <div
-          className="px-6 pt-3 border-b border-[#EBD8CE] flex flex-wrap gap-2 bg-white"
+          className="px-4 sm:px-6 pt-3 border-b border-[#EBD8CE] flex flex-nowrap sm:flex-wrap overflow-x-auto no-scrollbar gap-1 sm:gap-2 bg-white"
           role="tablist"
           aria-label="Legal policy sections"
         >
@@ -103,7 +103,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(item.id)}
-                className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                className={`px-3 sm:px-3.5 py-2 min-h-[40px] text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'border-[#801824] text-[#801824]'
                     : 'border-transparent text-[#5E514C] hover:text-[#1D1716]'
@@ -116,7 +116,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="px-6 py-5 overflow-y-auto space-y-5 flex-1">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto space-y-4 sm:space-y-5 flex-1">
           <div className="space-y-1">
             <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
               {section.title}
@@ -150,7 +150,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-[#FDF9F6] border-t border-[#EBD8CE] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-4 bg-[#FDF9F6] border-t border-[#EBD8CE] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-[#5E514C]">
             <ShieldCheck className="w-4 h-4 text-[#801824] shrink-0" aria-hidden="true" />
             <span>
@@ -165,11 +165,11 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="w-full sm:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <button
               type="button"
               onClick={onDecline}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-[#EBD8CE] bg-white text-[#801824] hover:bg-[#FDF2EC] transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-lg border border-[#EBD8CE] bg-white text-[#801824] hover:bg-[#FDF2EC] transition-colors"
             >
               <Ban className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Disagree &amp; Stop Using Service</span>
@@ -180,7 +180,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                 onAccept();
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#801824] text-white hover:bg-[#63111B] transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-lg bg-[#801824] text-white hover:bg-[#63111B] transition-colors"
             >
               <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>I Agree &amp; Continue</span>

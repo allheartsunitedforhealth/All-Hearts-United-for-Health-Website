@@ -77,9 +77,9 @@ export const PartnershipsAndDonateSection: React.FC<
   return (
     <section
       id="partnerships"
-      className="scroll-mt-20 py-16 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
+      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-6 space-y-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12 sm:space-y-16">
         {/* Partnerships Request Intake */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
           <div className="lg:col-span-5 space-y-5">
@@ -106,7 +106,7 @@ export const PartnershipsAndDonateSection: React.FC<
 
           <form
             onSubmit={handleSubmit}
-            className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-6 sm:p-8 space-y-4"
+            className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-8 space-y-4"
           >
             <div className="flex items-center gap-2 mb-1">
               <Handshake className="w-5 h-5 text-[#801824]" aria-hidden="true" />
@@ -223,7 +223,7 @@ export const PartnershipsAndDonateSection: React.FC<
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-6 py-2.5 bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60 transition-colors"
+              className="w-full sm:w-auto px-6 py-3 min-h-[44px] bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60 transition-colors"
             >
               {isSubmitting ? 'Routing to Partnerships...' : 'Submit Partnership Request'}
             </button>
@@ -233,7 +233,7 @@ export const PartnershipsAndDonateSection: React.FC<
         {/* Donate Section (Coming Soon with legal/nonprofit transparency) */}
         <div
           id="donate"
-          className="scroll-mt-20 bg-[#FFF0E7]/60 border border-[#F7B99B] rounded-2xl p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+          className="scroll-mt-20 bg-[#FFF0E7]/60 border border-[#F7B99B] rounded-2xl p-5 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
         >
           <div className="space-y-2 max-w-2xl">
             <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-widest text-[#801824]">

@@ -79,6 +79,14 @@ test('firestore.rules supports chapter founderName updates and scoped Certificat
   assert.ok(rules.includes("incoming().senderEmail == 'allheartsunited.official@gmail.com'"));
 });
 
+test('firestore.rules recognizes executive admin Rithvik, Social Event/Competition tags, and officer review metadata', () => {
+  assert.ok(rules.includes("'rithvik.shabari09@gmail.com'"));
+  assert.ok(rules.includes("'Social Event'"));
+  assert.ok(rules.includes("'Competition'"));
+  assert.ok(rules.includes("'reviewedByOfficerEmail'"));
+  assert.ok(rules.includes("'competitionEventId'"));
+});
+
 
 
 

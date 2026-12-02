@@ -15,13 +15,19 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AiReviewVerdict,
+  AnalyticsRetentionSummary,
+  AppSessionUser,
+  ArcadeGameId,
   ChapterApplication,
   ChapterDirectoryEntry,
   ChapterStatus,
   CommunitySuggestion,
   CourseItem,
   EmailNotification,
+  EventRsvpRecord,
+  EventTypeTag,
   FunFact,
+  GameScoreEntry,
   GeographicReachEntry,
   GeographicReachSummary,
   HourCategory,
@@ -31,6 +37,8 @@ import type {
   MemberTrack,
   MonthlyMemberReport,
   NotificationChannel,
+  OfficerAccountConfig,
+  OfficerAuditLog,
   PartnershipRequest,
   PreRegisteredMember,
   PublishedWork,
@@ -45,6 +53,7 @@ import {
   findPreRegisteredMemberByEmail,
   normalizeMemberEmail,
 } from '../data/preRegisteredMembers';
+import { getServerSessionToken } from '../utils/authHelpers';
 import {
   ADMIN_EMAIL,
   BASELINE_HOURS_LOGGED,
@@ -69,8 +78,13 @@ import {
 } from '../utils/certificates';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const token = await auth.currentUser?.getIdToken().catch(() => null);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'AHU-Client',
+  };
+  const firebaseToken = await auth.currentUser?.getIdToken().catch(() => null);
+  const serverToken = getServerSessionToken();
+  const token = firebaseToken || serverToken;
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -153,6 +167,23 @@ export async function getOrCreateMemberProfile(params: {
   track: MemberTrack;
   location?: string;
 }): Promise<MemberProfile> {
+  const preReg = findPreRegisteredMemberByEmail(params.email);
+  if (!auth.currentUser) {
+    const parsedLoc = parseLocationString(params.location || '');
+    return {
+      uid: params.uid,
+      displayName: params.displayName || preReg?.fullName || 'Heart Member',
+      email: normalizeMemberEmail(params.email) || params.email,
+      track: params.track,
+      location: parsedLoc.valid ? parsedLoc.formatted : preReg?.location || '',
+      state: parsedLoc.valid ? parsedLoc.state : preReg?.state || '',
+      country: parsedLoc.valid ? parsedLoc.country : preReg?.country || '',
+      totalHours: 0,
+      goalHours: 40,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
   const path = `members/${params.uid}`;
   try {
     const ref = doc(db, 'members', params.uid);
@@ -161,26 +192,26 @@ export async function getOrCreateMemberProfile(params: {
       return snap.data() as MemberProfile;
     }
 
-    const preReg = findPreRegisteredMemberByEmail(params.email);
+    const preRegLookup = preReg || findPreRegisteredMemberByEmail(params.email);
     const parsedInputLoc = parseLocationString(params.location || '');
     const effectiveLocation = parsedInputLoc.valid
       ? parsedInputLoc.formatted
-      : preReg?.location && preReg.location !== 'Not listed'
-        ? preReg.location
+      : preRegLookup?.location && preRegLookup.location !== 'Not listed'
+        ? preRegLookup.location
         : '';
     const effectiveState = parsedInputLoc.valid
       ? parsedInputLoc.state
-      : preReg?.state || '';
+      : preRegLookup?.state || '';
     const effectiveCountry = parsedInputLoc.valid
       ? parsedInputLoc.country
-      : preReg?.country || '';
+      : preRegLookup?.country || '';
 
     const rawName = params.displayName.trim();
     const resolvedName =
       rawName && rawName !== 'Heart Member'
         ? rawName
-        : preReg && !preReg.fullName.startsWith('Member (')
-          ? preReg.fullName
+        : preRegLookup && !preRegLookup.fullName.startsWith('Member (')
+          ? preRegLookup.fullName
           : 'Heart Member';
 
     const newProfile: MemberProfile = {
@@ -263,14 +294,18 @@ export async function updateMemberPreferences(
   }
 ): Promise<{ location: string; state: string; country: string }> {
   const path = `members/${uid}`;
-  try {
-    const parsedLoc = parseLocationString(updates.location || '');
-    const location = parsedLoc.valid
-      ? parsedLoc.formatted
-      : (updates.location || '').trim().slice(0, 140);
-    const state = parsedLoc.valid ? parsedLoc.state : '';
-    const country = parsedLoc.valid ? parsedLoc.country : '';
+  const parsedLoc = parseLocationString(updates.location || '');
+  const location = parsedLoc.valid
+    ? parsedLoc.formatted
+    : (updates.location || '').trim().slice(0, 140);
+  const state = parsedLoc.valid ? parsedLoc.state : '';
+  const country = parsedLoc.valid ? parsedLoc.country : '';
 
+  if (!auth.currentUser) {
+    return { location, state, country };
+  }
+
+  try {
     await updateDoc(doc(db, 'members', uid), {
       displayName: updates.displayName.trim().slice(0, 80),
       track: updates.track,
@@ -293,14 +328,42 @@ export async function updateMemberPreferences(
 
 export async function fetchMemberHourLogs(uid: string): Promise<HourLog[]> {
   const path = 'hour_logs';
-  try {
-    const q = query(collection(db, path), where('uid', '==', uid));
-    const snap = await getDocs(q);
-    const rows = snap.docs.map((d) => d.data() as HourLog);
-    return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  let firestoreRows: HourLog[] = [];
+  if (auth.currentUser) {
+    try {
+      const q = query(collection(db, path), where('uid', '==', uid));
+      const snap = await getDocs(q);
+      firestoreRows = snap.docs.map((d) => d.data() as HourLog);
+    } catch (error) {
+      console.warn('Firestore hour_logs read fallback:', error);
+    }
   }
+
+  let serverRows: HourLog[] = [];
+  try {
+    const headers = await getAuthHeaders();
+    if (headers.Authorization) {
+      const res = await fetch('/api/member/submissions', { headers, credentials: 'same-origin' });
+      if (res.ok) {
+        const json = (await res.json()) as { ok?: boolean; submissions?: HourLog[] };
+        serverRows = Array.isArray(json.submissions) ? json.submissions : [];
+      }
+    }
+  } catch {
+    // Ignore when server session isn't active
+  }
+
+  const byId = new Map<string, HourLog>();
+  for (const r of firestoreRows) {
+    byId.set(r.id, r);
+  }
+  for (const s of serverRows) {
+    // Server rows reflect latest officer decisions (verified/denied/reviewedByOfficerName)
+    byId.set(s.id, { ...byId.get(s.id), ...s });
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    (b.loggedAtIso || b.date || '').localeCompare(a.loggedAtIso || a.date || '')
+  );
 }
 
 export interface ProjectSubmissionResult {
@@ -342,10 +405,11 @@ export async function createHourLogEntry(params: {
   images?: Array<{ base64: string; mimeType: string }>;
   pdfFiles?: Array<{ name: string; base64: string }>;
   attachedFileNames?: string[];
+  competitionEventId?: string;
+  competitionTitle?: string;
   activeTrack?: VolunteerTrack | null;
 }): Promise<ProjectSubmissionResult> {
-  const id = sanitizeId('hlog');
-  const path = `hour_logs/${id}`;
+  const localId = sanitizeId('hlog');
   const submitterEmail = (
     params.submitterEmail ||
     auth.currentUser?.email ||
@@ -355,6 +419,7 @@ export async function createHourLogEntry(params: {
     .slice(0, 120);
 
   let verdict: AiReviewVerdict | null = null;
+  let serverEntry: HourLog | null = null;
   let aiUnavailable = false;
   let aiError: string | undefined;
   let emailSentToSubmitter = false;
@@ -364,12 +429,12 @@ export async function createHourLogEntry(params: {
     .filter(Boolean)
     .slice(0, 20);
 
-  // Run server-side Gemini evaluation when project deliverables are provided
   try {
     const headers = await getAuthHeaders();
     const res = await fetch('/api/review-submission', {
       method: 'POST',
       headers,
+      credentials: 'same-origin',
       body: JSON.stringify({
         opportunityTitle: params.opportunityTitle,
         category: params.category,
@@ -382,6 +447,8 @@ export async function createHourLogEntry(params: {
         instagramOptIn: Boolean(params.instagramOptIn),
         publicationConsent: params.publicationConsent || '',
         copyrightTermsAccepted: Boolean(params.copyrightTermsAccepted),
+        competitionEventId: params.competitionEventId || '',
+        competitionTitle: params.competitionTitle || '',
         imageBase64: params.imageBase64 || params.images?.[0]?.base64 || '',
         imageMimeType: params.imageMimeType || params.images?.[0]?.mimeType || '',
         images: params.images || [],
@@ -397,9 +464,11 @@ export async function createHourLogEntry(params: {
 
     if (res.ok) {
       const json = (await res.json()) as {
+        submission?: HourLog;
         verdict?: AiReviewVerdict;
         emailDelivery?: { emailed?: boolean };
       };
+      if (json.submission) serverEntry = json.submission;
       if (json.verdict) {
         verdict = json.verdict;
         emailSentToSubmitter = Boolean(json.emailDelivery?.emailed);
@@ -410,25 +479,74 @@ export async function createHourLogEntry(params: {
         error?: string;
       };
       aiUnavailable = true;
-      aiError = errJson.error || 'Automated AI reviewer could not complete.';
+      aiError = errJson.error || 'Submission could not be processed.';
     }
   } catch (err) {
     aiUnavailable = true;
     aiError =
-      err instanceof Error ? err.message : 'Unable to reach AI submission reviewer.';
+      err instanceof Error ? err.message : 'Unable to reach project review server.';
   }
 
-  const nextStatus: HourLogStatus = verdict
-    ? verdict.approved
-      ? 'verified'
-      : 'denied'
-    : 'pending';
+  const effectiveId = (serverEntry?.id || localId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `hour_logs/${effectiveId}`;
+  // All real member submissions enter Officer Review as 'pending'
+  const nextStatus: HourLogStatus = serverEntry?.status || 'pending';
+  const creditedHours = nextStatus === 'verified' ? roundHours(params.hours) : 0;
 
-  const creditedHours = nextStatus === 'denied' ? 0 : roundHours(params.hours);
+  const entry: HourLog = serverEntry || {
+    id: effectiveId,
+    uid: params.uid,
+    memberName: params.memberName.trim().slice(0, 80),
+    submitterEmail,
+    memberEmail: submitterEmail,
+    opportunityTitle: params.opportunityTitle.trim().slice(0, 120),
+    category: params.category,
+    hours: roundHours(params.hours),
+    date: params.date,
+    supervisor: params.supervisor.trim().slice(0, 80),
+    notes: params.notes.trim().slice(0, 400),
+    projectUrl: (params.projectUrl || '').trim().slice(0, 300),
+    submissionText: (params.submissionText || '').trim().slice(0, 8000),
+    instagramOptIn: Boolean(params.instagramOptIn),
+    publicationConsent: params.publicationConsent || '',
+    copyrightTermsAccepted: Boolean(params.copyrightTermsAccepted),
+    competitionEventId: params.competitionEventId || undefined,
+    competitionTitle: params.competitionTitle || undefined,
+    aiVerdict: 'manual_pending',
+    aiFeedback: (
+      verdict?.officerOverview ||
+      verdict?.summary ||
+      aiError ||
+      'Routed to designated officer for final approval.'
+    )
+      .trim()
+      .slice(0, 1500),
+    aiOverview: verdict?.officerOverview?.slice(0, 1500),
+    automatedFlags: verdict?.automatedFlags?.slice(0, 15) || [],
+    suggestedDenialReasons: verdict?.suggestedDenialReasons?.slice(0, 15) || [],
+    meritsVolunteerHours: verdict?.meritsVolunteerHours,
+    violatedRules: verdict?.violatedRules?.slice(0, 15) || [],
+    attachedFileNames,
+    attachmentCount: attachedFileNames.length,
+    status: nextStatus,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!auth.currentUser) {
+    return {
+      entry,
+      verdict,
+      aiUnavailable,
+      aiError,
+      emailSentToSubmitter,
+      creditedHours,
+      certificateTriggered: null,
+    };
+  }
 
   try {
-    const entry: HourLog = {
-      id,
+    const firestorePayload: HourLog = {
+      id: effectiveId,
       uid: params.uid,
       memberName: params.memberName.trim().slice(0, 80),
       submitterEmail,
@@ -443,18 +561,14 @@ export async function createHourLogEntry(params: {
       instagramOptIn: Boolean(params.instagramOptIn),
       publicationConsent: params.publicationConsent || '',
       copyrightTermsAccepted: Boolean(params.copyrightTermsAccepted),
-      aiVerdict: verdict
-        ? verdict.approved
-          ? 'approved'
-          : 'denied'
-        : 'manual_pending',
-      aiFeedback: (
-        verdict?.summary ||
-        aiError ||
-        'Submitted for organizer verification.'
-      )
-        .trim()
-        .slice(0, 1500),
+      ...(params.competitionEventId ? { competitionEventId: params.competitionEventId } : {}),
+      ...(params.competitionTitle ? { competitionTitle: params.competitionTitle } : {}),
+      aiVerdict: 'manual_pending',
+      aiFeedback: (verdict?.officerOverview || verdict?.summary || 'Routed for officer review.').slice(0, 1500),
+      ...(verdict?.officerOverview ? { aiOverview: verdict.officerOverview.slice(0, 1500) } : {}),
+      ...(verdict?.automatedFlags ? { automatedFlags: verdict.automatedFlags.slice(0, 15) } : {}),
+      ...(verdict?.suggestedDenialReasons ? { suggestedDenialReasons: verdict.suggestedDenialReasons.slice(0, 15) } : {}),
+      ...(typeof verdict?.meritsVolunteerHours === 'boolean' ? { meritsVolunteerHours: verdict.meritsVolunteerHours } : {}),
       violatedRules: verdict?.violatedRules?.slice(0, 15) || [],
       attachedFileNames,
       attachmentCount: attachedFileNames.length,
@@ -463,7 +577,7 @@ export async function createHourLogEntry(params: {
     };
 
     const batch = writeBatch(db);
-    batch.set(doc(db, 'hour_logs', id), entry);
+    batch.set(doc(db, 'hour_logs', effectiveId), firestorePayload);
 
     if (creditedHours > 0) {
       batch.update(doc(db, 'members', params.uid), {
@@ -558,6 +672,7 @@ export async function deleteHourLogEntry(
   log: HourLog,
   currentTotalHours: number
 ): Promise<void> {
+  if (!auth.currentUser) return;
   const path = `hour_logs/${log.id}`;
   try {
     const batch = writeBatch(db);
@@ -1128,42 +1243,43 @@ export async function submitCommunitySuggestion(params: {
 }): Promise<{ id: string; deliveryStatus: 'queued' | 'emailed' }> {
   const id = sanitizeId('sugg');
   const path = `suggestions/${id}`;
+  const payload: CommunitySuggestion = {
+    id,
+    uid: auth.currentUser ? params.uid || auth.currentUser.uid : 'guest',
+    authorName: params.authorName.trim().slice(0, 100),
+    authorEmail: params.authorEmail.trim().slice(0, 120),
+    category: params.category,
+    title: params.title.trim().slice(0, 140),
+    details: params.details.trim().slice(0, 800),
+    researchCitation: params.researchCitation.trim().slice(0, 300),
+    status: 'submitted',
+    createdAt: serverTimestamp(),
+  };
   try {
-    const payload: CommunitySuggestion = {
-      id,
-      uid: params.uid || 'guest',
-      authorName: params.authorName.trim().slice(0, 100),
-      authorEmail: params.authorEmail.trim().slice(0, 120),
-      category: params.category,
-      title: params.title.trim().slice(0, 140),
-      details: params.details.trim().slice(0, 800),
-      researchCitation: params.researchCitation.trim().slice(0, 300),
-      status: 'submitted',
-      createdAt: serverTimestamp(),
-    };
     await setDoc(doc(db, 'suggestions', id), payload);
-
-    const { deliveryStatus } = await dispatchAutomatedNotification({
-      channel: 'Community Suggestions',
-      senderName: payload.authorName,
-      senderEmail: payload.authorEmail || 'no-email-provided',
-      detailTitle: `${payload.category}: ${payload.title}`,
-      summary: `${payload.details}${payload.researchCitation ? ` (Source: ${payload.researchCitation})` : ''}`.slice(
-        0,
-        600
-      ),
-      fields: {
-        suggestionId: id,
-        category: payload.category,
-        title: payload.title,
-        researchCitation: payload.researchCitation,
-      },
-    });
-
-    return { id, deliveryStatus };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    console.warn('Firestore suggestion log skipped, forwarding to server officer relay:', error);
   }
+
+  const { deliveryStatus } = await dispatchAutomatedNotification({
+    channel: 'Community Suggestions',
+    senderName: payload.authorName,
+    senderEmail: payload.authorEmail || 'no-email-provided',
+    detailTitle: `${payload.category}: ${payload.title}`,
+    summary: `${payload.details}${payload.researchCitation ? ` (Source: ${payload.researchCitation})` : ''}`.slice(
+      0,
+      600
+    ),
+    fields: {
+      suggestionId: id,
+      category: payload.category,
+      title: payload.title,
+      details: payload.details,
+      researchCitation: payload.researchCitation || '',
+    },
+  });
+
+  return { id, deliveryStatus };
 }
 
 // Admin Hub Operations (only called when signed-in user === ADMIN_EMAIL)
@@ -1682,44 +1798,93 @@ export async function uploadFounderMediaFile(
 }
 
 export async function fetchUpcomingEvents(): Promise<UpcomingEvent[]> {
+  let firestoreEvents: UpcomingEvent[] = [];
   try {
     const snap = await getDocs(collection(db, 'upcoming_events'));
-    return snap.docs.map((d) => d.data() as UpcomingEvent);
+    firestoreEvents = snap.docs.map((d) => ({
+      ...(d.data() as UpcomingEvent),
+      eventType: (d.data() as UpcomingEvent).eventType || 'Social Event',
+    }));
   } catch (error) {
-    console.warn('Error loading upcoming events:', error);
-    return [];
+    console.warn('Error loading Firestore upcoming events:', error);
   }
+
+  let serverEvents: UpcomingEvent[] = [];
+  try {
+    const res = await fetch('/api/events');
+    if (res.ok) {
+      const json = (await res.json()) as { ok?: boolean; events?: UpcomingEvent[] };
+      serverEvents = Array.isArray(json.events) ? json.events : [];
+    }
+  } catch {
+    // Ignore when offline
+  }
+
+  const byId = new Map<string, UpcomingEvent>();
+  for (const ev of firestoreEvents) byId.set(ev.id, ev);
+  for (const ev of serverEvents) byId.set(ev.id, { ...byId.get(ev.id), ...ev });
+  return Array.from(byId.values());
 }
 
 export async function saveUpcomingEvent(
   event: Omit<UpcomingEvent, 'updatedAt'>
 ): Promise<void> {
-  const path = `upcoming_events/${event.id}`;
+  const payload = {
+    id: event.id.trim().slice(0, 128),
+    title: event.title.trim().slice(0, 140),
+    description: event.description.trim().slice(0, 800),
+    location: event.location.trim().slice(0, 160),
+    eventDateTime:
+      event.status === 'coming_soon' ? '' : event.eventDateTime.trim().slice(0, 40),
+    status: event.status,
+    eventType: (event.eventType === 'Competition' ? 'Competition' : 'Social Event') as EventTypeTag,
+    flyerUrl: event.flyerUrl.trim().slice(0, 500),
+    flyerLink: event.flyerLink.trim().slice(0, 300),
+    rsvpUrl: event.rsvpUrl.trim().slice(0, 300),
+  };
+
   try {
-    await setDoc(doc(db, 'upcoming_events', event.id), {
-      id: event.id.trim().slice(0, 128),
-      title: event.title.trim().slice(0, 140),
-      description: event.description.trim().slice(0, 800),
-      location: event.location.trim().slice(0, 160),
-      eventDateTime:
-        event.status === 'coming_soon' ? '' : event.eventDateTime.trim().slice(0, 40),
-      status: event.status,
-      flyerUrl: event.flyerUrl.trim().slice(0, 500),
-      flyerLink: event.flyerLink.trim().slice(0, 300),
-      rsvpUrl: event.rsvpUrl.trim().slice(0, 300),
-      updatedAt: serverTimestamp(),
+    const headers = await getAuthHeaders();
+    await fetch('/api/events', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(payload),
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+  } catch (err) {
+    console.warn('Server event save skipped:', err);
+  }
+
+  if (auth.currentUser) {
+    const path = `upcoming_events/${event.id}`;
+    try {
+      await setDoc(doc(db, 'upcoming_events', event.id), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      console.warn('Firestore upcoming_events write note:', error);
+    }
   }
 }
 
 export async function deleteUpcomingEvent(eventId: string): Promise<void> {
-  const path = `upcoming_events/${eventId}`;
   try {
-    await deleteDoc(doc(db, 'upcoming_events', eventId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    const headers = await getAuthHeaders();
+    await fetch(`/api/events/${encodeURIComponent(eventId)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'same-origin',
+    });
+  } catch (err) {
+    console.warn('Server event delete skipped:', err);
+  }
+  if (auth.currentUser) {
+    try {
+      await deleteDoc(doc(db, 'upcoming_events', eventId));
+    } catch (error) {
+      console.warn('Firestore upcoming_events delete note:', error);
+    }
   }
 }
 
@@ -2004,4 +2169,366 @@ export async function triggerAutoCertificateEmail(params: {
     return null;
   }
 }
+
+// =========================================================================
+// SOCIAL EVENT RSVPs, ARCADE LEADERBOARD, RETENTION ANALYTICS & OFFICER PORTAL
+// =========================================================================
+
+export async function submitSocialEventRsvp(params: {
+  eventId: string;
+  eventTitle: string;
+  eventType: EventTypeTag;
+  memberName: string;
+  memberEmail: string;
+  notes?: string;
+}): Promise<{ rsvp: EventRsvpRecord; confirmationEmailSent: boolean }> {
+  const res = await fetch('/api/events/rsvp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    rsvp?: EventRsvpRecord;
+    confirmationEmailSent?: boolean;
+  };
+  if (!res.ok || !json.rsvp) {
+    throw new Error(json.error || 'Could not save event RSVP.');
+  }
+  return {
+    rsvp: json.rsvp,
+    confirmationEmailSent: Boolean(json.confirmationEmailSent),
+  };
+}
+
+export async function fetchArcadeLeaderboardScores(
+  gameId?: ArcadeGameId
+): Promise<GameScoreEntry[]> {
+  try {
+    const qs = gameId ? `?gameId=${encodeURIComponent(gameId)}` : '';
+    const res = await fetch(`/api/games/scores${qs}`);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { ok?: boolean; scores?: GameScoreEntry[] };
+    return Array.isArray(json.scores) ? json.scores : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function submitArcadeLeaderboardScore(params: {
+  playerName: string;
+  gameId: ArcadeGameId;
+  score: number;
+}): Promise<{ saved: GameScoreEntry; leaderboard: GameScoreEntry[]; isPersonalBest: boolean }> {
+  const res = await fetch('/api/games/scores', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    saved?: GameScoreEntry;
+    leaderboard?: GameScoreEntry[];
+    isPersonalBest?: boolean;
+  };
+  if (!res.ok || !json.saved) {
+    throw new Error(json.error || 'Could not submit game score.');
+  }
+  return {
+    saved: json.saved,
+    leaderboard: json.leaderboard || [],
+    isPersonalBest: Boolean(json.isPersonalBest),
+  };
+}
+
+export async function recordAnalyticsVisitToServer(
+  visitorId: string,
+  signedIn: boolean
+): Promise<void> {
+  try {
+    await fetch('/api/analytics/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId, signedIn }),
+    });
+  } catch {
+    // Non-blocking visitor analytics
+  }
+}
+
+export interface OfficerDashboardPayload {
+  officer: AppSessionUser;
+  capabilities: {
+    canAccessResearchPublishing: boolean;
+    canAccessFunFactPortal: boolean;
+    canReviewVolunteerHours: boolean;
+    canReviewSuggestions: boolean;
+    canManageEventAttendance: boolean;
+    canAccessExecutiveAdmin: boolean;
+  };
+  submissions: HourLog[];
+  suggestions: CommunitySuggestion[];
+  publishedWorks: PublishedWork[];
+  funFacts: FunFact[];
+  events: UpcomingEvent[];
+  eventRsvps: EventRsvpRecord[];
+  auditLogs: OfficerAuditLog[];
+  roster: OfficerAccountConfig[];
+  analytics: AnalyticsRetentionSummary | null;
+}
+
+export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPayload> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/dashboard-data', {
+    headers,
+    credentials: 'same-origin',
+  });
+  const json = (await res.json().catch(() => ({}))) as OfficerDashboardPayload & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || 'Officer sign-in required.');
+  }
+  return json;
+}
+
+export async function submitOfficerReviewDecision(params: {
+  submissionId: string;
+  decision: 'verified' | 'denied';
+  reason?: string;
+}): Promise<{ submission?: HourLog; audit?: OfficerAuditLog }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/review-decision', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    submission?: HourLog;
+    audit?: OfficerAuditLog;
+  };
+  if (!res.ok) {
+    throw new Error(json.error || 'Could not record officer decision.');
+  }
+  return { submission: json.submission, audit: json.audit };
+}
+
+export async function publishWorkViaOfficer(params: {
+  submissionId?: string;
+  workInput?: Partial<PublishedWork>;
+}): Promise<{ work: PublishedWork; publishedWorks: PublishedWork[] }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/publish-work', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    work?: PublishedWork;
+    publishedWorks?: PublishedWork[];
+  };
+  if (!res.ok || !json.work) {
+    throw new Error(json.error || 'Could not publish work.');
+  }
+  return { work: json.work, publishedWorks: json.publishedWorks || [] };
+}
+
+export async function unpublishWorkViaOfficer(workId: string): Promise<PublishedWork[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/unpublish-work', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify({ workId }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    publishedWorks?: PublishedWork[];
+  };
+  if (!res.ok) {
+    throw new Error(json.error || 'Could not unpublish work.');
+  }
+  return json.publishedWorks || [];
+}
+
+export async function promoteFunFactViaOfficer(params: {
+  fact: string;
+  sourceCitation: string;
+  category: string;
+  suggestionId?: string;
+}): Promise<{ funFact: FunFact; funFacts: FunFact[] }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/fun-facts/promote', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    funFact?: FunFact;
+    funFacts?: FunFact[];
+  };
+  if (!res.ok || !json.funFact) {
+    throw new Error(json.error || 'Could not promote fun fact.');
+  }
+  return { funFact: json.funFact, funFacts: json.funFacts || [] };
+}
+
+export async function decideSuggestionViaOfficer(params: {
+  suggestionId: string;
+  status: 'reviewed' | 'adopted' | 'archived';
+  note?: string;
+}): Promise<CommunitySuggestion> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/suggestions/decide', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    suggestion?: CommunitySuggestion;
+  };
+  if (!res.ok || !json.suggestion) {
+    throw new Error(json.error || 'Could not update suggestion status.');
+  }
+  return json.suggestion;
+}
+
+export async function updateEventAttendanceViaOfficer(params: {
+  rsvpId: string;
+  status: 'confirmed' | 'attended' | 'cancelled';
+}): Promise<EventRsvpRecord> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/events/attendance', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    rsvp?: EventRsvpRecord;
+  };
+  if (!res.ok || !json.rsvp) {
+    throw new Error(json.error || 'Could not update attendee status.');
+  }
+  return json.rsvp;
+}
+
+export async function updateOfficerRosterViaAdmin(
+  updates: Array<{ id: string; emails: string[] }>
+): Promise<OfficerAccountConfig[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/roster-config', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify({ updates }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    roster?: OfficerAccountConfig[];
+  };
+  if (!res.ok || !json.roster) {
+    throw new Error(json.error || 'Could not update officer directory.');
+  }
+  return json.roster;
+}
+
+export async function createOfficerInviteViaAdmin(
+  targetEmail: string
+): Promise<{ code: string; preview: string; expiresAtIso: string; targetEmail: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/officer/create-invite', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify({ targetEmail }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    code?: string;
+    preview?: string;
+    expiresAtIso?: string;
+    targetEmail?: string;
+  };
+  if (!res.ok || !json.code) {
+    throw new Error(json.error || 'Could not generate invite code.');
+  }
+  return {
+    code: json.code,
+    preview: json.preview || '',
+    expiresAtIso: json.expiresAtIso || '',
+    targetEmail: json.targetEmail || targetEmail,
+  };
+}
+
+export async function sendBiweeklyExecutiveReportNow(): Promise<{
+  emailed: boolean;
+  reason?: string;
+  recipients: string[];
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/reports/biweekly/send', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    emailed?: boolean;
+    reason?: string;
+    recipients?: string[];
+  };
+  if (!res.ok) {
+    throw new Error(json.error || 'Could not send biweekly executive report.');
+  }
+  return {
+    emailed: Boolean(json.emailed),
+    reason: json.reason,
+    recipients: json.recipients || [],
+  };
+}
+
+export async function fetchServerPublishedWorks(): Promise<PublishedWork[]> {
+  try {
+    const res = await fetch('/api/published-works');
+    if (!res.ok) return [];
+    const json = (await res.json()) as { ok?: boolean; works?: PublishedWork[] };
+    return Array.isArray(json.works) ? json.works : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchServerFunFacts(): Promise<FunFact[]> {
+  try {
+    const res = await fetch('/api/fun-facts');
+    if (!res.ok) return [];
+    const json = (await res.json()) as { ok?: boolean; facts?: FunFact[] };
+    return Array.isArray(json.facts) ? json.facts : [];
+  } catch {
+    return [];
+  }
+}
+
 
