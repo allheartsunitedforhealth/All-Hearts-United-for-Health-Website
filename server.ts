@@ -19,6 +19,7 @@ import type {
   EventTypeTag,
   HourCategory,
   HourLog,
+  MemberTrack,
   OfficerRole,
   SuggestionCategory,
   UpcomingEvent,
@@ -51,13 +52,16 @@ import {
   createOfficerInviteCode,
   deletePublishedWork,
   deleteServerEvent,
+  ensureMemberAccountFromSignup,
   findStoredUserByEmail,
+  getAdminMemberAccountsSummary,
   getAllSubmissions,
   getArcadeLeaderboard,
   getAuditLogs,
   getEventRsvps,
   getFunFacts,
   getOfficerRoster,
+  getOrUpdateStoredMemberProfile,
   getPublishedWorks,
   getServerEvents,
   getSubmissionById,
@@ -71,9 +75,11 @@ import {
   publishWorkFromSubmission,
   recordAnalyticsVisit,
   registerEmailPasswordUser,
+  runAdminSignInDiagnostic,
   saveOrUpdateSubmission,
   saveServerEvent,
   saveSuggestionRecord,
+  setMemberPasswordUser,
   submitArcadeScore,
   updateEventRsvpStatusByOfficer,
   updateOfficerRosterConfig,
@@ -82,7 +88,10 @@ import {
   verifyActionToken,
   verifySessionToken,
 } from './server/store.ts';
-import { findPreRegisteredMember } from './src/data/preRegisteredMembers.ts';
+import {
+  findPreRegisteredMember,
+  normalizeMemberEmail,
+} from './src/data/preRegisteredMembers.ts';
 
 dotenv.config();
 
@@ -725,7 +734,7 @@ export async function createAppServer(): Promise<express.Express> {
   });
 
   app.post('/api/auth/register', (req, res) => {
-    const email = normalizeOfficerEmail(req.body?.email);
+    const email = normalizeMemberEmail(req.body?.email) || normalizeOfficerEmail(req.body?.email);
     const result = registerEmailPasswordUser({
       email,
       password: String(req.body?.password || ''),
@@ -734,6 +743,8 @@ export async function createAppServer(): Promise<express.Express> {
         typeof req.body?.verificationCode === 'string' ? req.body.verificationCode : undefined,
       officerInviteCode:
         typeof req.body?.officerInviteCode === 'string' ? req.body.officerInviteCode : undefined,
+      track: typeof req.body?.track === 'string' ? (req.body.track as AppSessionUser['role'] extends never ? never : any) : undefined,
+      location: typeof req.body?.location === 'string' ? req.body.location : undefined,
     });
     if (!result.ok) {
       const failResult = result as {
@@ -747,6 +758,24 @@ export async function createAppServer(): Promise<express.Express> {
         error: failResult.error,
         requiresOfficerVerification: Boolean(failResult.requiresOfficerVerification),
       });
+      return;
+    }
+    setSessionCookie(req, res, result.sessionToken);
+    res.json({ ok: true, user: result.user, sessionToken: result.sessionToken });
+  });
+
+  app.post('/api/auth/set-password', (req, res) => {
+    const email = normalizeMemberEmail(req.body?.email) || normalizeOfficerEmail(req.body?.email);
+    const result = setMemberPasswordUser({
+      email,
+      password: String(req.body?.password || ''),
+      displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
+      verificationCode:
+        typeof req.body?.verificationCode === 'string' ? req.body.verificationCode : undefined,
+    });
+    if (!result.ok) {
+      const failResult = result as { ok: false; status: number; error: string };
+      res.status(failResult.status).json({ ok: false, error: failResult.error });
       return;
     }
     setSessionCookie(req, res, result.sessionToken);
@@ -796,25 +825,79 @@ export async function createAppServer(): Promise<express.Express> {
   });
 
   app.get('/api/auth/check-roster', (req, res) => {
-    const email = normalizeOfficerEmail(String(req.query.email || ''));
+    const raw = String(req.query.email || '');
+    const email = normalizeMemberEmail(raw) || normalizeOfficerEmail(raw);
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({ ok: false, error: 'Valid email query required.' });
       return;
     }
     const stored = findStoredUserByEmail(email);
     const preReg = findPreRegisteredMember(email);
-    const role = resolveOfficerRole(email, getOfficerRoster());
+    const roster = getOfficerRoster();
+    const role = resolveOfficerRole(stored?.email || email, roster);
+    const officerAccount = resolveOfficerAccount(stored?.email || email, roster);
     res.json({
       ok: true,
       hasPasswordAccount: Boolean(stored?.passwordHash),
-      isPreRegisteredMember: Boolean(preReg),
-      preRegisteredName: preReg?.fullName || null,
+      accountExists: Boolean(stored),
+      isPreRegisteredMember: Boolean(preReg || stored?.preRegistered),
+      preRegisteredName: preReg?.fullName || officerAccount?.name || stored?.displayName || null,
       isOfficerEmail: role !== 'member',
       firstRunAdminClaimOpen:
         role === 'executive_admin' &&
         !String(process.env.OFFICER_BOOTSTRAP_CODE || '').trim() &&
         countActiveExecutiveAdminAccounts() === 0,
     });
+  });
+
+  app.get('/api/member/profile', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !user.email) {
+      res.status(401).json({ ok: false, error: 'Sign in required.' });
+      return;
+    }
+    const profile = getOrUpdateStoredMemberProfile({
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName,
+    });
+    res.json({ ok: true, profile });
+  });
+
+  app.post('/api/member/profile', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !user.email) {
+      res.status(401).json({ ok: false, error: 'Sign in required.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      displayName?: unknown;
+      track?: unknown;
+      location?: unknown;
+      goalHours?: unknown;
+    };
+    const allowedTracks: MemberTrack[] = [
+      'Community Outreach',
+      'Cardio Research',
+      'CPR & Education',
+      'General Member',
+    ];
+    const parsedTrack =
+      typeof body.track === 'string' && allowedTracks.includes(body.track as MemberTrack)
+        ? (body.track as MemberTrack)
+        : undefined;
+    const profile = getOrUpdateStoredMemberProfile({
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName,
+      updates: {
+        displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+        track: parsedTrack,
+        location: typeof body.location === 'string' ? body.location : undefined,
+        goalHours: typeof body.goalHours === 'number' ? body.goalHours : undefined,
+      },
+    });
+    res.json({ ok: true, profile });
   });
 
   // =========================================================================
@@ -990,6 +1073,13 @@ export async function createAppServer(): Promise<express.Express> {
         safeChannel === 'Volunteer & Research Sign-ups' &&
         /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeSenderEmail)
       ) {
+        ensureMemberAccountFromSignup({
+          email: safeSenderEmail,
+          fullName: safeSenderName,
+          location: typeof safeFields.location === 'string' ? safeFields.location : '',
+          source: 'volunteer_signup',
+        });
+
         const chosenLabel = String(
           safeFields.selectedActivities || 'No Preference (All Volunteer & Research Opportunities)'
         ).slice(0, 350);
@@ -1906,6 +1996,12 @@ export async function createAppServer(): Promise<express.Express> {
       notes: body.notes,
     });
 
+    ensureMemberAccountFromSignup({
+      email: memberEmail,
+      fullName: memberName,
+      source: 'event_rsvp',
+    });
+
     let emailSent = false;
     const baseUrl = getSafePublicBaseUrl(req);
     const confirmToken = issueActionToken({
@@ -2023,8 +2119,9 @@ export async function createAppServer(): Promise<express.Express> {
   // =========================================================================
 
   app.get('/api/games/scores', (req, res) => {
-    const gameId = req.query.gameId as ArcadeGameId | undefined;
-    const validGames: ArcadeGameId[] = ['heart_catcher', 'pink_snake', 'block_stacker', 'bubble_pop'];
+    const rawGameId = req.query.gameId as string | undefined;
+    const gameId = (rawGameId === 'pink_snake' ? 'pink_sudoku' : rawGameId) as ArcadeGameId | undefined;
+    const validGames: ArcadeGameId[] = ['heart_catcher', 'pink_sudoku', 'block_stacker', 'bubble_pop'];
     const filteredGame = gameId && validGames.includes(gameId) ? gameId : undefined;
     res.json({
       ok: true,
@@ -2034,9 +2131,10 @@ export async function createAppServer(): Promise<express.Express> {
 
   app.post('/api/games/scores', (req, res) => {
     const playerName = String(req.body?.playerName || '').trim();
-    const gameId = String(req.body?.gameId || '') as ArcadeGameId;
+    const rawGameId = String(req.body?.gameId || '');
+    const gameId = (rawGameId === 'pink_snake' ? 'pink_sudoku' : rawGameId) as ArcadeGameId;
     const score = Number(req.body?.score);
-    const validGames: ArcadeGameId[] = ['heart_catcher', 'pink_snake', 'block_stacker', 'bubble_pop'];
+    const validGames: ArcadeGameId[] = ['heart_catcher', 'pink_sudoku', 'block_stacker', 'bubble_pop'];
     if (playerName.length < 1 || !validGames.includes(gameId) || !Number.isFinite(score) || score < 0) {
       res.status(400).json({ ok: false, error: 'Player name, valid gameId, and non-negative score required.' });
       return;
@@ -2076,6 +2174,42 @@ export async function createAppServer(): Promise<express.Express> {
       return;
     }
     res.json({ ok: true, analytics: computeRetentionAnalytics() });
+  });
+
+  app.get('/api/admin/member-accounts', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required to view member account diagnostics.',
+      });
+      return;
+    }
+    const q = String(req.query.q || '').trim();
+    const data = getAdminMemberAccountsSummary(q);
+    res.json({ ok: true, ...data });
+  });
+
+  app.post('/api/admin/check-signin', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required to run sign-in diagnostics.',
+      });
+      return;
+    }
+    const action =
+      req.body?.action === 'ensure_account' ||
+      req.body?.action === 'reset_password_access' ||
+      req.body?.action === 'run_self_test'
+        ? req.body.action
+        : 'inspect';
+    const result = runAdminSignInDiagnostic({
+      email: typeof req.body?.email === 'string' ? req.body.email : '',
+      action,
+    });
+    res.json({ ok: true, result });
   });
 
   app.get('/api/reports/biweekly', async (req, res) => {

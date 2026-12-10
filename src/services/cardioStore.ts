@@ -14,7 +14,11 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AdminMemberAccountEntry,
+  AdminMemberAccountsSummary,
+  AdminSignInDiagnosticResult,
   AiReviewVerdict,
+  AnalyticsMonthPoint,
   AnalyticsRetentionSummary,
   AppSessionUser,
   ArcadeGameId,
@@ -53,7 +57,23 @@ import {
   findPreRegisteredMemberByEmail,
   normalizeMemberEmail,
 } from '../data/preRegisteredMembers';
-import { getServerSessionToken } from '../utils/authHelpers';
+import {
+  fetchCurrentServerSession,
+  getServerSessionToken,
+  getStaticAdminMemberAccounts,
+  isNonJsonBackendFallback,
+} from '../utils/authHelpers';
+import {
+  canAccessExecutiveAdmin,
+  canAccessFunFactPortal,
+  canAccessResearchPublishingPortal,
+  canManageEventAttendance,
+  canReviewSuggestions,
+  canReviewVolunteerHours,
+  DEFAULT_OFFICER_ROSTER,
+  isAnyOfficerRole,
+  resolveOfficerRole,
+} from '../utils/rbac';
 import {
   ADMIN_EMAIL,
   BASELINE_HOURS_LOGGED,
@@ -169,13 +189,77 @@ export async function getOrCreateMemberProfile(params: {
 }): Promise<MemberProfile> {
   const preReg = findPreRegisteredMemberByEmail(params.email);
   if (!auth.currentUser) {
+    const cleanEmail = (normalizeMemberEmail(params.email) || params.email || '').trim().toLowerCase();
     const parsedLoc = parseLocationString(params.location || '');
-    return {
+    const storageKey = 'ahu_static_profiles_v1';
+
+    try {
+      const headers = await getAuthHeaders();
+      if (headers.Authorization && !headers.Authorization.startsWith('Bearer local_')) {
+        const qs = new URLSearchParams();
+        if (params.track) qs.set('track', params.track);
+        if (params.location) qs.set('location', params.location);
+        const res = await fetch(`/api/member/profile?${qs.toString()}`, {
+          headers,
+          credentials: 'same-origin',
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          const json = (await res.json()) as {
+            ok?: boolean;
+            profile?: {
+              uid: string;
+              displayName: string;
+              email: string;
+              track: MemberTrack;
+              location: string;
+              state: string;
+              country: string;
+              goalHours: number;
+              createdAt?: string;
+              updatedAt?: string;
+            };
+          };
+          if (json.ok && json.profile) {
+            return {
+              uid: json.profile.uid || params.uid,
+              displayName: json.profile.displayName || params.displayName || preReg?.fullName || 'Heart Member',
+              email: json.profile.email || cleanEmail,
+              track: json.profile.track || params.track,
+              location: json.profile.location || (parsedLoc.valid ? parsedLoc.formatted : preReg?.location || ''),
+              state: json.profile.state || (parsedLoc.valid ? parsedLoc.state : preReg?.state || ''),
+              country: json.profile.country || (parsedLoc.valid ? parsedLoc.country : preReg?.country || ''),
+              totalHours: 0,
+              goalHours: Number(json.profile.goalHours) || 40,
+              createdAt: json.profile.createdAt || new Date().toISOString(),
+              updatedAt: json.profile.updatedAt || new Date().toISOString(),
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback to localStorage profile store when running statically
+    }
+
+    let storedProfiles: Record<string, MemberProfile> = {};
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage?.getItem(storageKey);
+        if (raw) storedProfiles = JSON.parse(raw) as Record<string, MemberProfile>;
+      } catch {
+        storedProfiles = {};
+      }
+    }
+    const existingLocal = storedProfiles[cleanEmail] || storedProfiles[params.uid];
+    if (existingLocal) {
+      return existingLocal;
+    }
+
+    const fallbackProfile: MemberProfile = {
       uid: params.uid,
       displayName: params.displayName || preReg?.fullName || 'Heart Member',
-      email: normalizeMemberEmail(params.email) || params.email,
+      email: cleanEmail,
       track: params.track,
-      location: parsedLoc.valid ? parsedLoc.formatted : preReg?.location || '',
+      location: parsedLoc.valid ? parsedLoc.formatted : preReg?.location && preReg.location !== 'Not listed' ? preReg.location : '',
       state: parsedLoc.valid ? parsedLoc.state : preReg?.state || '',
       country: parsedLoc.valid ? parsedLoc.country : preReg?.country || '',
       totalHours: 0,
@@ -183,6 +267,15 @@ export async function getOrCreateMemberProfile(params: {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+    if (typeof window !== 'undefined') {
+      try {
+        storedProfiles[cleanEmail || params.uid] = fallbackProfile;
+        window.localStorage?.setItem(storageKey, JSON.stringify(storedProfiles));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    return fallbackProfile;
   }
   const path = `members/${params.uid}`;
   try {
@@ -302,7 +395,68 @@ export async function updateMemberPreferences(
   const country = parsedLoc.valid ? parsedLoc.country : '';
 
   if (!auth.currentUser) {
-    return { location, state, country };
+    let resolved = { location, state, country };
+    try {
+      const headers = await getAuthHeaders();
+      if (headers.Authorization && !headers.Authorization.startsWith('Bearer local_')) {
+        const res = await fetch('/api/member/profile', {
+          method: 'POST',
+          headers,
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            displayName: updates.displayName,
+            track: updates.track,
+            goalHours: updates.goalHours,
+            location: updates.location || '',
+          }),
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          const json = (await res.json()) as {
+            ok?: boolean;
+            profile?: { location: string; state: string; country: string };
+          };
+          if (json.ok && json.profile) {
+            resolved = {
+              location: json.profile.location,
+              state: json.profile.state,
+              country: json.profile.country,
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback to localStorage below
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        const storageKey = 'ahu_static_profiles_v1';
+        const raw = window.localStorage?.getItem(storageKey);
+        const map = (raw ? JSON.parse(raw) : {}) as Record<string, MemberProfile>;
+        const matchKey =
+          Object.keys(map).find((k) => map[k]?.uid === uid) || uid;
+        const prev = map[matchKey] || {
+          uid,
+          email: '',
+          totalHours: 0,
+          createdAt: new Date().toISOString(),
+        };
+        map[matchKey] = {
+          ...prev,
+          displayName: updates.displayName.trim().slice(0, 80),
+          track: updates.track,
+          goalHours: Math.max(1, Math.min(500, Math.round(updates.goalHours))),
+          location: resolved.location,
+          state: resolved.state,
+          country: resolved.country,
+          updatedAt: new Date().toISOString(),
+        };
+        window.localStorage?.setItem(storageKey, JSON.stringify(map));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return resolved;
   }
 
   try {
@@ -2202,18 +2356,37 @@ export async function submitSocialEventRsvp(params: {
   };
 }
 
+const STATIC_LEADERBOARD_STORAGE_KEY = 'ahu_static_leaderboard_v1';
+
+function loadStaticLeaderboard(): GameScoreEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage?.getItem(STATIC_LEADERBOARD_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as GameScoreEntry[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchArcadeLeaderboardScores(
   gameId?: ArcadeGameId
 ): Promise<GameScoreEntry[]> {
   try {
     const qs = gameId ? `?gameId=${encodeURIComponent(gameId)}` : '';
     const res = await fetch(`/api/games/scores${qs}`);
-    if (!res.ok) return [];
-    const json = (await res.json()) as { ok?: boolean; scores?: GameScoreEntry[] };
-    return Array.isArray(json.scores) ? json.scores : [];
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && contentType.includes('application/json')) {
+      const json = (await res.json()) as { ok?: boolean; scores?: GameScoreEntry[] };
+      if (Array.isArray(json.scores)) return json.scores;
+    }
   } catch {
-    return [];
+    // Fallback below for static builds
   }
+  const local = loadStaticLeaderboard();
+  const filtered = gameId ? local.filter((s) => s.gameId === gameId) : local;
+  return filtered.sort((a, b) => b.score - a.score).slice(0, 20);
 }
 
 export async function submitArcadeLeaderboardScore(params: {
@@ -2221,25 +2394,303 @@ export async function submitArcadeLeaderboardScore(params: {
   gameId: ArcadeGameId;
   score: number;
 }): Promise<{ saved: GameScoreEntry; leaderboard: GameScoreEntry[]; isPersonalBest: boolean }> {
-  const res = await fetch('/api/games/scores', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    error?: string;
-    saved?: GameScoreEntry;
-    leaderboard?: GameScoreEntry[];
-    isPersonalBest?: boolean;
-  };
-  if (!res.ok || !json.saved) {
-    throw new Error(json.error || 'Could not submit game score.');
+  try {
+    const res = await fetch('/api/games/scores', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
+      body: JSON.stringify(params),
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        saved?: GameScoreEntry;
+        leaderboard?: GameScoreEntry[];
+        isPersonalBest?: boolean;
+      };
+      if (res.ok && json.saved) {
+        return {
+          saved: json.saved,
+          leaderboard: json.leaderboard || [],
+          isPersonalBest: Boolean(json.isPersonalBest),
+        };
+      }
+      if (res.status >= 400 && res.status < 404) {
+        throw new Error(json.error || 'Could not submit game score.');
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Player name')) {
+      throw err;
+    }
+    // Fallback below for static hosting
+  }
+
+  const list = loadStaticLeaderboard();
+  const cleanName = params.playerName.trim().slice(0, 40) || 'Heart Player';
+  const cleanScore = Math.max(0, Math.round(Number(params.score) || 0));
+  const nowIso = new Date().toISOString();
+  const idx = list.findIndex(
+    (s) => s.gameId === params.gameId && s.playerName.toLowerCase() === cleanName.toLowerCase()
+  );
+  let isPersonalBest = true;
+  let saved: GameScoreEntry;
+  if (idx >= 0) {
+    if (cleanScore >= list[idx].score) {
+      saved = { ...list[idx], playerName: cleanName, score: cleanScore, updatedAtIso: nowIso };
+      list[idx] = saved;
+    } else {
+      isPersonalBest = false;
+      saved = list[idx];
+    }
+  } else {
+    saved = {
+      id: `loc_score_${Date.now()}`,
+      gameId: params.gameId,
+      playerName: cleanName,
+      score: cleanScore,
+      updatedAtIso: nowIso,
+    };
+    list.push(saved);
+  }
+  list.sort((a, b) => b.score - a.score || b.updatedAtIso.localeCompare(a.updatedAtIso));
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage?.setItem(STATIC_LEADERBOARD_STORAGE_KEY, JSON.stringify(list.slice(0, 100)));
+    } catch {
+      // ignore
+    }
   }
   return {
-    saved: json.saved,
-    leaderboard: json.leaderboard || [],
-    isPersonalBest: Boolean(json.isPersonalBest),
+    saved,
+    leaderboard: list.filter((s) => s.gameId === params.gameId).slice(0, 15),
+    isPersonalBest,
+  };
+}
+
+const STATIC_ANALYTICS_STORAGE_KEY = 'ahu_static_analytics_v1';
+
+interface StaticAnalyticsVisitorRecord {
+  visitorId: string;
+  firstSeenIso: string;
+  lastSeenIso: string;
+  visitCount: number;
+  daysActive: string[];
+  everSignedIn: boolean;
+}
+
+interface StaticAnalyticsDayBucket {
+  date: string;
+  views: number;
+  visitorIds: string[];
+  signedInVisitorIds: string[];
+}
+
+interface StaticAnalyticsStore {
+  visitors: Record<string, StaticAnalyticsVisitorRecord>;
+  dailyViews: Record<string, StaticAnalyticsDayBucket>;
+}
+
+function loadStaticAnalyticsStore(): StaticAnalyticsStore {
+  if (typeof window === 'undefined') return { visitors: {}, dailyViews: {} };
+  try {
+    const raw = window.localStorage?.getItem(STATIC_ANALYTICS_STORAGE_KEY);
+    if (!raw) return { visitors: {}, dailyViews: {} };
+    const parsed = JSON.parse(raw) as Partial<StaticAnalyticsStore>;
+    return {
+      visitors: parsed?.visitors && typeof parsed.visitors === 'object' ? parsed.visitors : {},
+      dailyViews:
+        parsed?.dailyViews && typeof parsed.dailyViews === 'object' ? parsed.dailyViews : {},
+    };
+  } catch {
+    return { visitors: {}, dailyViews: {} };
+  }
+}
+
+function recordStaticAnalyticsVisit(visitorId: string, signedIn: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const store = loadStaticAnalyticsStore();
+    const nowIso = new Date().toISOString();
+    const dateKey = nowIso.slice(0, 10);
+    const safeId =
+      String(visitorId || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 64) || `anon_${Date.now().toString(36)}`;
+
+    const existing = store.visitors[safeId];
+    if (existing) {
+      existing.lastSeenIso = nowIso;
+      existing.visitCount += 1;
+      if (!existing.daysActive.includes(dateKey)) {
+        existing.daysActive.push(dateKey);
+        existing.daysActive = existing.daysActive.slice(-90);
+      }
+      if (signedIn) existing.everSignedIn = true;
+      store.visitors[safeId] = existing;
+    } else {
+      store.visitors[safeId] = {
+        visitorId: safeId,
+        firstSeenIso: nowIso,
+        lastSeenIso: nowIso,
+        visitCount: 1,
+        daysActive: [dateKey],
+        everSignedIn: signedIn,
+      };
+    }
+
+    const daily = store.dailyViews[dateKey] || {
+      date: dateKey,
+      views: 0,
+      visitorIds: [],
+      signedInVisitorIds: [],
+    };
+    daily.views += 1;
+    if (!daily.visitorIds.includes(safeId)) daily.visitorIds.push(safeId);
+    if (signedIn && !daily.signedInVisitorIds.includes(safeId)) {
+      daily.signedInVisitorIds.push(safeId);
+    }
+    store.dailyViews[dateKey] = daily;
+    window.localStorage?.setItem(STATIC_ANALYTICS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function computeStaticRetentionAnalytics(now: Date = new Date()): AnalyticsRetentionSummary {
+  const store = loadStaticAnalyticsStore();
+  const visitors = Object.values(store.visitors);
+  const dailyList = Object.values(store.dailyViews);
+
+  const totalPageViews = dailyList.reduce((acc, d) => acc + (d.views || 0), 0);
+  const totalUniqueVisitors = visitors.length;
+  const signedInVisitors = visitors.filter((v) => v.everSignedIn);
+  const anonymousVisitors = visitors.filter((v) => !v.everSignedIn);
+
+  const returningVisitorsTotal = visitors.filter(
+    (v) => v.visitCount >= 2 || v.daysActive.length >= 2
+  ).length;
+  const returningSignedInVisitors = signedInVisitors.filter(
+    (v) => v.visitCount >= 2 || v.daysActive.length >= 2
+  ).length;
+  const returningAnonymousVisitors = anonymousVisitors.filter(
+    (v) => v.visitCount >= 2 || v.daysActive.length >= 2
+  ).length;
+
+  const sevenDaysAgoMs = now.getTime() - 7 * 24 * 3600 * 1000;
+  const fourteenDaysAgoMs = now.getTime() - 14 * 24 * 3600 * 1000;
+
+  const activeLast7Days = visitors.filter(
+    (v) => new Date(v.lastSeenIso).getTime() >= sevenDaysAgoMs
+  ).length;
+  const activeLast14Days = visitors.filter(
+    (v) => new Date(v.lastSeenIso).getTime() >= fourteenDaysAgoMs
+  ).length;
+
+  const singleVisit = visitors.filter((v) => v.visitCount <= 1).length;
+  const twoToThreeVisits = visitors.filter((v) => v.visitCount >= 2 && v.visitCount <= 3).length;
+  const fourPlusVisits = visitors.filter((v) => v.visitCount >= 4).length;
+
+  const dailyTrend = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const d = new Date(now.getTime() - i * 24 * 3600 * 1000);
+    const key = d.toISOString().slice(0, 10);
+    const rec = store.dailyViews[key];
+    const uniqueCount = rec?.visitorIds.length || 0;
+    const signedCount = rec?.signedInVisitorIds.length || 0;
+    dailyTrend.push({
+      date: key,
+      views: rec?.views || 0,
+      uniqueVisitors: uniqueCount,
+      signedInVisitors: signedCount,
+      anonymousVisitors: Math.max(0, uniqueCount - signedCount),
+    });
+  }
+
+  const last14DaysPageViews = dailyTrend.reduce((acc, pt) => acc + pt.views, 0);
+
+  const monthBuckets: Record<
+    string,
+    { views: number; visitorIds: Set<string>; signedInVisitorIds: Set<string> }
+  > = {};
+  for (const rec of dailyList) {
+    if (!rec?.date) continue;
+    const monthKey = rec.date.slice(0, 7);
+    if (!monthBuckets[monthKey]) {
+      monthBuckets[monthKey] = {
+        views: 0,
+        visitorIds: new Set<string>(),
+        signedInVisitorIds: new Set<string>(),
+      };
+    }
+    const b = monthBuckets[monthKey];
+    b.views += rec.views || 0;
+    for (const id of rec.visitorIds || []) b.visitorIds.add(id);
+    for (const id of rec.signedInVisitorIds || []) b.signedInVisitorIds.add(id);
+  }
+  const monthlyTrend: AnalyticsMonthPoint[] = Object.keys(monthBuckets)
+    .sort()
+    .map((month) => {
+      const b = monthBuckets[month];
+      const uniqueCount = b.visitorIds.size;
+      const signedCount = b.signedInVisitorIds.size;
+      return {
+        month,
+        views: b.views,
+        uniqueVisitors: uniqueCount,
+        signedInVisitors: signedCount,
+        anonymousVisitors: Math.max(0, uniqueCount - signedCount),
+      };
+    });
+
+  const sortedDayKeys = dailyList
+    .filter((d) => (d.views || 0) > 0 && d.date)
+    .map((d) => d.date)
+    .sort();
+  const earliestVisitorFirstSeen = visitors
+    .map((v) => v.firstSeenIso)
+    .filter(Boolean)
+    .sort()[0];
+  const trackingSinceIso =
+    sortedDayKeys[0] || (earliestVisitorFirstSeen ? earliestVisitorFirstSeen.slice(0, 10) : undefined);
+
+  return {
+    totalPageViews,
+    last14DaysPageViews,
+    totalUniqueVisitors,
+    signedInUniqueVisitors: signedInVisitors.length,
+    anonymousUniqueVisitors: anonymousVisitors.length,
+    returningVisitorsTotal,
+    returningAnonymousVisitors,
+    lifetimeReturnRatePercent:
+      totalUniqueVisitors > 0
+        ? Math.round((returningVisitorsTotal / totalUniqueVisitors) * 100)
+        : 0,
+    anonymousReturnRatePercent:
+      anonymousVisitors.length > 0
+        ? Math.round((returningAnonymousVisitors / anonymousVisitors.length) * 100)
+        : 0,
+    signedInReturnRatePercent:
+      signedInVisitors.length > 0
+        ? Math.round((returningSignedInVisitors / signedInVisitors.length) * 100)
+        : 0,
+    averageVisitsPerVisitor:
+      totalUniqueVisitors > 0
+        ? Math.round((totalPageViews / totalUniqueVisitors) * 10) / 10
+        : 0,
+    activeLast7Days,
+    activeLast14Days,
+    totalDaysTracked: sortedDayKeys.length,
+    trackingSinceIso,
+    multiSessionBreakdown: {
+      singleVisit,
+      twoToThreeVisits,
+      fourPlusVisits,
+    },
+    dailyTrend,
+    monthlyTrend,
   };
 }
 
@@ -2247,6 +2698,7 @@ export async function recordAnalyticsVisitToServer(
   visitorId: string,
   signedIn: boolean
 ): Promise<void> {
+  recordStaticAnalyticsVisit(visitorId, signedIn);
   try {
     await fetch('/api/analytics/visit', {
       method: 'POST',
@@ -2281,18 +2733,66 @@ export interface OfficerDashboardPayload {
 
 export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPayload> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/officer/dashboard-data', {
-    headers,
-    credentials: 'same-origin',
-  });
-  const json = (await res.json().catch(() => ({}))) as OfficerDashboardPayload & {
-    ok?: boolean;
-    error?: string;
-  };
-  if (!res.ok || !json.ok) {
-    throw new Error(json.error || 'Officer sign-in required.');
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/officer/dashboard-data', {
+      headers,
+      credentials: 'same-origin',
+    });
+  } catch {
+    res = null;
   }
-  return json;
+
+  if (!isNonJsonBackendFallback(res) && res) {
+    const json = (await res.json().catch(() => ({}))) as OfficerDashboardPayload & {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error || 'Officer sign-in required.');
+    }
+    return json;
+  }
+
+  const localUser =
+    (await fetchCurrentServerSession().catch(() => null)) ||
+    (auth.currentUser
+      ? {
+          uid: auth.currentUser.uid,
+          email: auth.currentUser.email || '',
+          displayName: auth.currentUser.displayName || auth.currentUser.email || 'Officer',
+          emailVerified: auth.currentUser.emailVerified,
+          authProvider: 'email_password' as const,
+          role: resolveOfficerRole(auth.currentUser.email, DEFAULT_OFFICER_ROSTER),
+        }
+      : null);
+
+  if (!localUser || !isAnyOfficerRole(localUser.role)) {
+    throw new Error('Officer sign-in required.');
+  }
+
+  return {
+    officer: localUser,
+    capabilities: {
+      canAccessResearchPublishing: canAccessResearchPublishingPortal(localUser.role),
+      canAccessFunFactPortal: canAccessFunFactPortal(localUser.role),
+      canReviewVolunteerHours: canReviewVolunteerHours(localUser.role),
+      canReviewSuggestions: canReviewSuggestions(localUser.role),
+      canManageEventAttendance: canManageEventAttendance(localUser.role),
+      canAccessExecutiveAdmin: canAccessExecutiveAdmin(localUser.role),
+    },
+    submissions: [],
+    suggestions: [],
+    publishedWorks: [],
+    funFacts: [],
+    events: [],
+    eventRsvps: [],
+    auditLogs: [],
+    roster: DEFAULT_OFFICER_ROSTER,
+    analytics: canAccessExecutiveAdmin(localUser.role)
+      ? computeStaticRetentionAnalytics()
+      : null,
+  };
 }
 
 export async function submitOfficerReviewDecision(params: {
@@ -2530,5 +3030,65 @@ export async function fetchServerFunFacts(): Promise<FunFact[]> {
     return [];
   }
 }
+
+export async function fetchAdminMemberAccounts(
+  searchQuery?: string
+): Promise<{
+  summary: AdminMemberAccountsSummary;
+  accounts: AdminMemberAccountEntry[];
+}> {
+  const headers = await getAuthHeaders();
+  const qs = searchQuery?.trim() ? `?q=${encodeURIComponent(searchQuery.trim())}` : '';
+  let res: Response | null = null;
+  try {
+    res = await fetch(`/api/admin/member-accounts${qs}`, {
+      headers,
+      credentials: 'same-origin',
+    });
+  } catch {
+    res = null;
+  }
+
+  if (isNonJsonBackendFallback(res) || !res) {
+    return getStaticAdminMemberAccounts(searchQuery);
+  }
+
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    summary?: AdminMemberAccountsSummary;
+    accounts?: AdminMemberAccountEntry[];
+  };
+  if (!res.ok || !json.ok || !json.summary) {
+    throw new Error(json.error || 'Could not load member accounts summary.');
+  }
+  return {
+    summary: json.summary,
+    accounts: Array.isArray(json.accounts) ? json.accounts : [],
+  };
+}
+
+export async function runAdminSignInCheck(params: {
+  email?: string;
+  action: 'inspect' | 'ensure_account' | 'reset_password_access' | 'run_self_test';
+}): Promise<AdminSignInDiagnosticResult> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/check-signin', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    result?: AdminSignInDiagnosticResult;
+  };
+  if (!res.ok || !json.ok || !json.result) {
+    throw new Error(json.error || 'Sign-in diagnostic check failed.');
+  }
+  return json.result;
+}
+
 
 

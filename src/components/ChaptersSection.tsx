@@ -1,8 +1,24 @@
 import React, { useState } from 'react';
-import { Building2, CheckCircle2, Clock3, MapPin, ShieldCheck, Users } from 'lucide-react';
+import {
+  Building2,
+  CheckCircle2,
+  Clock3,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  MapPin,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from 'lucide-react';
 import type { ChapterDirectoryEntry } from '../types';
 import { SEED_LEADERSHIP_TEAM } from '../data/seedCatalog';
-import { SOCIAL_LINKS, validateChapterApplicationInput } from '../utils/cardioDomain';
+import {
+  ADMIN_EMAIL,
+  SOCIAL_LINKS,
+  validateChapterApplicationInput,
+} from '../utils/cardioDomain';
 
 interface ChaptersSectionProps {
   chapters: ChapterDirectoryEntry[];
@@ -23,6 +39,14 @@ interface ChaptersSectionProps {
   }>;
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
   chapters,
   onSubmitChapter,
@@ -37,9 +61,165 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
   const [sponsorEmail, setSponsorEmail] = useState('');
   const [ideasAndOfferings, setIdeasAndOfferings] = useState('');
 
+  // Custom editable overrides for Sponsor Pitch Brochure Kit (falls back cleanly to chapter form inputs)
+  const [brochureTagline, setBrochureTagline] = useState(
+    'Empowering youth leaders to advance cardiovascular literacy, CPR education, and preventive outreach.'
+  );
+  const [brochureCustomSponsor, setBrochureCustomSponsor] = useState('');
+  const [brochureCustomPitch, setBrochureCustomPitch] = useState('');
+  const [brochureCustomBenefits, setBrochureCustomBenefits] = useState(
+    '• Zero membership or chapter fees ever\n• Verified community service hours (50–500h milestone certificates)\n• Access to published research, creative STEM competitions, and international leadership'
+  );
+  const [brochureFeedback, setBrochureFeedback] = useState<string | null>(null);
+
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const effectiveChapterTitle =
+    chapterName.trim() || 'Your School / Community Heart Chapter';
+  const effectiveLocation = location.trim() || 'Your City, State, Country';
+  const effectiveFounder = applicantName.trim() || 'Student Chapter Founder';
+  const effectiveFounderEmail = applicantEmail.trim() || ADMIN_EMAIL;
+  const effectiveTargetSponsor =
+    brochureCustomSponsor.trim() ||
+    [sponsorName.trim(), sponsorAffiliation.trim()].filter(Boolean).join(' · ') ||
+    'Prospective Faculty Advisor / Community Sponsor';
+  const effectivePitch =
+    brochureCustomPitch.trim() ||
+    ideasAndOfferings.trim() ||
+    'Host hands-only CPR workshops, student research & infographic campaigns, hospital get-well card drives, and local AED awareness initiatives.';
+
+  const buildBrochurePlainText = () =>
+    [
+      `ALL HEARTS UNITED FOR HEALTH — SPONSOR PITCH BROCHURE`,
+      `======================================================`,
+      `Chapter Proposal: ${effectiveChapterTitle}`,
+      `Location: ${effectiveLocation}`,
+      `Proposed Founder: ${effectiveFounder} (${effectiveFounderEmail})`,
+      `Prepared For: ${effectiveTargetSponsor}`,
+      ``,
+      `OUR MISSION`,
+      brochureTagline,
+      ``,
+      `PROPOSED LOCAL CHAPTER INITIATIVES`,
+      effectivePitch,
+      ``,
+      `WHY SPONSOR THIS CHAPTER?`,
+      brochureCustomBenefits,
+      ``,
+      `GLOBAL IMPACT & CREDIBILITY`,
+      `• Youth-led international nonprofit founded by Pari Desai`,
+      `• Verified service hours & official 50–500 hour certificates`,
+      `• Open access to research publishing, competitions, and community drives`,
+      ``,
+      `LET'S PARTNER`,
+      `Contact ${effectiveFounder} at ${effectiveFounderEmail} or National HQ at ${ADMIN_EMAIL}`,
+    ].join('\n');
+
+  const buildSponsorOutreachEmail = () =>
+    [
+      `Subject: Partnership & Faculty Sponsorship Invitation — ${effectiveChapterTitle}`,
+      ``,
+      `Dear ${brochureCustomSponsor.trim() || sponsorName.trim() || 'Faculty Advisor / Community Sponsor'},`,
+      ``,
+      `I am writing to invite you to serve as the faculty/community sponsor for a new local chapter of All Hearts United for Health (${effectiveChapterTitle}) in ${effectiveLocation}.`,
+      ``,
+      `What our chapter aims to bring to our community:`,
+      effectivePitch,
+      ``,
+      `Why partnering with All Hearts United is rewarding and low-lift:`,
+      brochureCustomBenefits,
+      ``,
+      `Would you be open to a brief 10-minute chat this week so I can share our chapter brochure and sponsorship form?`,
+      ``,
+      `Warm regards,`,
+      effectiveFounder,
+      effectiveFounderEmail,
+    ].join('\n');
+
+  const copyTextToClipboard = async (text: string, message: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      setBrochureFeedback(message);
+    } catch {
+      setBrochureFeedback(message);
+    }
+  };
+
+  const handleDownloadPrintableBrochure = () => {
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${escapeHtml(effectiveChapterTitle)} — Sponsor Pitch Brochure</title>
+<style>
+  body { font-family: Georgia, serif; background: #FFF9F6; color: #1D1716; margin: 0; padding: 32px; }
+  .sheet { max-width: 820px; margin: 0 auto; background: #FFFFFF; border: 2px solid #EBD8CE; border-radius: 20px; overflow: hidden; }
+  .hero { background: linear-gradient(135deg, #801824 0%, #C93262 100%); color: #FFFFFF; padding: 32px; }
+  .eyebrow { font-family: Arial, sans-serif; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.9; margin: 0 0 8px; }
+  h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.2; }
+  .sub { font-family: Arial, sans-serif; font-size: 14px; opacity: 0.95; margin: 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 28px 32px; }
+  .card { background: #FFF9F6; border: 1px solid #EBD8CE; border-radius: 14px; padding: 18px; }
+  .card h2 { font-family: Arial, sans-serif; font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: #801824; margin: 0 0 10px; }
+  .card p, .card pre { font-family: Arial, sans-serif; font-size: 13px; line-height: 1.6; color: #1D1716; margin: 0; white-space: pre-wrap; }
+  .footer { background: #FDF2EC; border-top: 1px solid #EBD8CE; padding: 20px 32px; font-family: Arial, sans-serif; font-size: 12px; color: #5E514C; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  @media print { body { background: #FFFFFF; padding: 0; } .sheet { border: none; } }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="hero">
+      <p class="eyebrow">All Hearts United for Health · Chapter Sponsor Pitch</p>
+      <h1>${escapeHtml(effectiveChapterTitle)}</h1>
+      <p class="sub">${escapeHtml(effectiveLocation)} · Prepared for ${escapeHtml(effectiveTargetSponsor)}</p>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <h2>Our Mission &amp; Vision</h2>
+        <p>${escapeHtml(brochureTagline)}</p>
+      </div>
+      <div class="card">
+        <h2>Local Chapter Initiatives</h2>
+        <p>${escapeHtml(effectivePitch)}</p>
+      </div>
+      <div class="card">
+        <h2>Why Sponsor Our Chapter</h2>
+        <pre>${escapeHtml(brochureCustomBenefits)}</pre>
+      </div>
+      <div class="card">
+        <h2>Chapter Lead Contact</h2>
+        <p><strong>Founder:</strong> ${escapeHtml(effectiveFounder)}<br/><strong>Email:</strong> ${escapeHtml(effectiveFounderEmail)}<br/><strong>National HQ:</strong> ${escapeHtml(ADMIN_EMAIL)}</p>
+      </div>
+    </div>
+    <div class="footer">
+      <span>100% Free Youth Nonprofit · Open Print (Ctrl/Cmd + P) to Save as PDF</span>
+      <span>${escapeHtml(SOCIAL_LINKS.instagram.handle)}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${effectiveChapterTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '') || 'all-hearts-united'}-sponsor-brochure.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setBrochureFeedback(
+      'Downloaded printable Sponsor Pitch Brochure (.html) — open in any browser and Print -> Save as PDF!'
+    );
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,7 +373,6 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
                 </div>
               )}
             </div>
-
           </div>
 
           {/* Right Column: Start a Chapter Application Form */}
@@ -208,7 +387,7 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
               </h3>
             </div>
             <p className="text-xs text-[#5E514C]">
-              All fields are reviewed before approval to ensure every new chapter has a verified sponsor and mission-aligned community initiatives.
+              All fields are reviewed before approval to ensure every new chapter has a verified sponsor and mission-aligned community initiatives. Need to pitch a faculty advisor first? Customize our Sponsor Brochure Kit right below.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -379,6 +558,199 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
                 : 'Submit Chapter Application'}
             </button>
           </form>
+        </div>
+
+        {/* Editable Sponsor Pitch Brochure Builder & Canva Kit */}
+        <div
+          data-testid="sponsor-brochure-builder"
+          className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-8 space-y-6"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#EBD8CE] pb-5">
+            <div className="space-y-1 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-[#801824]">
+                <FileText className="w-4 h-4" aria-hidden="true" />
+                <span>Editable Sponsor Pitch Brochure &amp; Canva Kit</span>
+              </div>
+              <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#1D1716]">
+                Customize &amp; Send Your Sponsor Pitch Brochure
+              </h3>
+              <p className="text-xs sm:text-sm text-[#5E514C] leading-relaxed">
+                Tailor the brochure sections below (synced automatically with your chapter application fields above), open Canva with your custom pitch copied to clipboard, or download a ready-to-print HTML/PDF brochure to pitch faculty advisors and community sponsors.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <a
+                href="https://www.canva.com/create/brochures/"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() =>
+                  void copyTextToClipboard(
+                    buildBrochurePlainText(),
+                    'Your customized brochure copy was copied! Paste it straight into Canva.'
+                  )
+                }
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#C93262] text-white text-xs font-semibold rounded-lg hover:bg-[#B02652] transition-colors"
+              >
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                <span>Customize in Canva</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+
+              <button
+                type="button"
+                onClick={handleDownloadPrintableBrochure}
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] transition-colors"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>Download Printable Brochure (.html)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void copyTextToClipboard(
+                    buildSponsorOutreachEmail(),
+                    'Sponsor outreach email copied! Paste it into your email app to pitch your sponsor.'
+                  )
+                }
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#FFF9F6] border border-[#EBD8CE] text-[#1D1716] text-xs font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#801824]" aria-hidden="true" />
+                <span>Copy Sponsor Pitch Email</span>
+              </button>
+            </div>
+          </div>
+
+          {brochureFeedback && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-[#14532D]/10 border border-[#14532D]/25 text-xs font-medium text-[#14532D] flex items-center justify-between gap-3"
+            >
+              <span>{brochureFeedback}</span>
+              <button
+                type="button"
+                onClick={() => setBrochureFeedback(null)}
+                className="underline font-semibold"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Editable Brochure Controls */}
+            <div className="lg:col-span-5 space-y-3 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#801824]">
+                Edit Brochure Fields Live
+              </p>
+
+              <div>
+                <label htmlFor="brochure-sponsor-target" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Target Sponsor / Advisor Name
+                </label>
+                <input
+                  id="brochure-sponsor-target"
+                  type="text"
+                  value={brochureCustomSponsor}
+                  onChange={(e) => setBrochureCustomSponsor(e.target.value)}
+                  placeholder={effectiveTargetSponsor}
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="brochure-tagline" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Mission Headline
+                </label>
+                <input
+                  id="brochure-tagline"
+                  type="text"
+                  value={brochureTagline}
+                  onChange={(e) => setBrochureTagline(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="brochure-pitch" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Proposed Chapter Initiatives &amp; Impact Pitch
+                </label>
+                <textarea
+                  id="brochure-pitch"
+                  rows={3}
+                  value={brochureCustomPitch}
+                  onChange={(e) => setBrochureCustomPitch(e.target.value)}
+                  placeholder={effectivePitch}
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="brochure-benefits" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Sponsor &amp; Student Benefits (Bullet Points)
+                </label>
+                <textarea
+                  id="brochure-benefits"
+                  rows={4}
+                  value={brochureCustomBenefits}
+                  onChange={(e) => setBrochureCustomBenefits(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+            </div>
+
+            {/* Live Branded Brochure Preview */}
+            <div className="lg:col-span-7 border border-[#EBD8CE] rounded-2xl overflow-hidden shadow-xs bg-white">
+              <div className="bg-gradient-to-r from-[#801824] to-[#C93262] text-white p-6 space-y-1.5">
+                <p className="text-[11px] font-mono uppercase tracking-widest text-white/90">
+                  All Hearts United for Health · Official Chapter Proposal
+                </p>
+                <h4 className="font-serif text-2xl sm:text-3xl font-semibold leading-tight">
+                  {effectiveChapterTitle}
+                </h4>
+                <p className="text-xs text-white/90">
+                  {effectiveLocation} · Prepared for {effectiveTargetSponsor}
+                </p>
+              </div>
+
+              <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#FFF9F6]">
+                <div className="bg-white border border-[#EBD8CE] rounded-xl p-4 space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#801824]">
+                    Why All Hearts United
+                  </p>
+                  <p className="text-xs text-[#1D1716] leading-relaxed">
+                    {brochureTagline}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#EBD8CE] rounded-xl p-4 space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#801824]">
+                    Planned Chapter Impact
+                  </p>
+                  <p className="text-xs text-[#1D1716] leading-relaxed">
+                    {effectivePitch}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#EBD8CE] rounded-xl p-4 space-y-1.5 sm:col-span-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#801824]">
+                    Benefits for Advisors, Sponsors &amp; Students
+                  </p>
+                  <p className="text-xs text-[#1D1716] leading-relaxed whitespace-pre-line">
+                    {brochureCustomBenefits}
+                  </p>
+                </div>
+              </div>
+
+              <div className="px-6 py-3.5 bg-[#FDF2EC] border-t border-[#EBD8CE] flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E514C]">
+                <span>
+                  <strong className="text-[#1D1716]">Chapter Lead:</strong> {effectiveFounder} ({effectiveFounderEmail})
+                </span>
+                <span className="font-mono text-[#801824]">100% Free Youth Nonprofit</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Founder & Executive Officer Roster (Synced with Official Sheet & Instagram) */}

@@ -4,31 +4,51 @@ import {
   BarChart3,
   BookOpen,
   CalendarCheck,
+  CheckCircle2,
   Clock,
   FileCheck2,
+  KeyRound,
   Lightbulb,
   Lock,
   Mail,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
+  UserCheck,
   Users,
+  XCircle,
 } from 'lucide-react';
-import type { AppSessionUser, HourLog } from '../types';
+import type {
+  AdminMemberAccountEntry,
+  AdminMemberAccountsSummary,
+  AdminSignInDiagnosticResult,
+  AppSessionUser,
+  HourLog,
+} from '../types';
 import type { AdminTab } from './OrganizerHubModal';
 import {
   decideSuggestionViaOfficer,
+  fetchAdminMemberAccounts,
   fetchOfficerDashboardData,
   type OfficerDashboardPayload,
   promoteFunFactViaOfficer,
   publishWorkViaOfficer,
+  runAdminSignInCheck,
   sendBiweeklyExecutiveReportNow,
   submitOfficerReviewDecision,
   unpublishWorkViaOfficer,
   updateEventAttendanceViaOfficer,
   updateOfficerRosterViaAdmin,
 } from '../services/cardioStore';
+import {
+  clearCachedGmailAccessToken,
+  connectGoogleWithGmail,
+  getCachedGmailAccessToken,
+} from '../firebase';
+import { sendEmailViaConnectedGmail } from '../utils/gmailClient';
 import { getOfficerRoleDisplayLabel, isAnyOfficerRole, isWritingOrResearchCategory } from '../utils/rbac';
+import { BASELINE_HOURS_LOGGED, BASELINE_MEMBER_COUNT, roundHours } from '../utils/cardioDomain';
 
 interface OfficerPortalSectionProps {
   currentUser: AppSessionUser | null;
@@ -55,7 +75,8 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const [data, setData] = useState<OfficerDashboardPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<OfficerPortalTab>('research');
+  const [activeTab, setActiveTab] = useState<OfficerPortalTab | null>(null);
+  const [analyticsScope, setAnalyticsScope] = useState<'lifetime' | '14d'>('lifetime');
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -72,11 +93,34 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   // Executive admin roster editor
   const [rosterDrafts, setRosterDrafts] = useState<Record<string, string>>({});
 
+  // Executive Admin: Member Accounts & Sign-In Diagnostic Checker
+  const [accountsData, setAccountsData] = useState<{
+    summary: AdminMemberAccountsSummary;
+    accounts: AdminMemberAccountEntry[];
+  } | null>(null);
+  const [accountSearch, setAccountSearch] = useState('');
+  const [diagnosticEmail, setDiagnosticEmail] = useState('');
+  const [diagnosticResult, setDiagnosticResult] = useState<AdminSignInDiagnosticResult | null>(null);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+
+  // Client-side Google Gmail (gmail.send) in-memory session + confirmation modal
+  const [gmailToken, setGmailToken] = useState<string | null>(() => getCachedGmailAccessToken());
+  const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string | null>(null);
+  const [gmailConnecting, setGmailConnecting] = useState(false);
+  const [gmailTo, setGmailTo] = useState('rithvik.shabari09@gmail.com');
+  const [gmailSubject, setGmailSubject] = useState('All Hearts United Executive Update');
+  const [gmailBody, setGmailBody] = useState(
+    'Hello Team,\n\nSharing our latest All Hearts United for Health executive highlights, volunteer impact metrics, and upcoming community initiatives.\n\nWarm regards,\nAll Hearts United Leadership'
+  );
+  const [showGmailConfirmModal, setShowGmailConfirmModal] = useState(false);
+  const [gmailSending, setGmailSending] = useState(false);
+
   const isOfficer = Boolean(currentUser && isAnyOfficerRole(currentUser.role));
 
   const loadPortal = useCallback(async () => {
     if (!isOfficer) {
       setData(null);
+      setActiveTab(null);
       return;
     }
     setLoading(true);
@@ -91,11 +135,16 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
       }
       setRosterDrafts(drafts);
 
-      // Select appropriate default tab for the officer's role
+      // Select appropriate default tab for the officer's role on initial load
       setActiveTab((prev) => {
-        if (prev === 'research' && payload.capabilities.canAccessResearchPublishing) return 'research';
-        if (prev === 'volunteer' && payload.capabilities.canReviewVolunteerHours) return 'volunteer';
         if (prev === 'executive' && payload.capabilities.canAccessExecutiveAdmin) return 'executive';
+        if (prev === 'research' && payload.capabilities.canAccessResearchPublishing) return 'research';
+        if (prev === 'fun_facts' && payload.capabilities.canAccessFunFactPortal) return 'fun_facts';
+        if (prev === 'volunteer' && payload.capabilities.canReviewVolunteerHours) return 'volunteer';
+        if (prev === 'suggestions' && payload.capabilities.canReviewSuggestions) return 'suggestions';
+        if (prev === 'attendance' && payload.capabilities.canManageEventAttendance) return 'attendance';
+        if (prev === 'audit') return 'audit';
+        if (payload.capabilities.canAccessExecutiveAdmin) return 'executive';
         if (payload.capabilities.canAccessResearchPublishing) return 'research';
         if (payload.capabilities.canReviewVolunteerHours) return 'volunteer';
         return 'audit';
@@ -114,6 +163,35 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   useEffect(() => {
     void loadPortal();
   }, [loadPortal]);
+
+  const loadMemberAccounts = useCallback(
+    async (queryText?: string) => {
+      if (!data?.capabilities.canAccessExecutiveAdmin) return;
+      try {
+        const res = await fetchAdminMemberAccounts(queryText);
+        setAccountsData(res);
+      } catch (err) {
+        setStatusMessage(
+          err instanceof Error ? err.message : 'Unable to load member accounts summary.'
+        );
+      }
+    },
+    [data?.capabilities.canAccessExecutiveAdmin]
+  );
+
+  useEffect(() => {
+    if (activeTab === 'executive' && data?.capabilities.canAccessExecutiveAdmin) {
+      void loadMemberAccounts(accountSearch);
+    }
+  }, [activeTab, data?.capabilities.canAccessExecutiveAdmin, loadMemberAccounts, accountSearch]);
+
+  useEffect(() => {
+    const token = getCachedGmailAccessToken();
+    setGmailToken(token);
+    if (!token) {
+      setGmailConnectedEmail(null);
+    }
+  }, [currentUser]);
 
   // Support #officer-portal?submission=<id> deep linking from officer emails
   useEffect(() => {
@@ -298,6 +376,88 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     }
   };
 
+  const handleDiagnosticAction = async (
+    action: 'inspect' | 'ensure_account' | 'reset_password_access' | 'run_self_test',
+    overrideEmail?: string
+  ) => {
+    const targetEmail = (overrideEmail ?? diagnosticEmail).trim();
+    if (action !== 'run_self_test' && !targetEmail.includes('@')) {
+      setStatusMessage('Enter a valid email address to check or update.');
+      return;
+    }
+    setDiagnosticBusy(true);
+    setStatusMessage(null);
+    try {
+      const result = await runAdminSignInCheck({
+        email: targetEmail || undefined,
+        action,
+      });
+      setDiagnosticResult(result);
+      setStatusMessage(result.summary);
+      await loadMemberAccounts(accountSearch);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Sign-in diagnostic check failed.');
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  };
+
+  const handleConnectGmail = async () => {
+    setGmailConnecting(true);
+    setStatusMessage(null);
+    try {
+      const connected = await connectGoogleWithGmail();
+      setGmailToken(connected.accessToken);
+      setGmailConnectedEmail(connected.user.email || 'Google Account');
+      setStatusMessage(
+        `Connected Google Gmail for ${connected.user.email || 'your account'}. Review & confirm any email before sending.`
+      );
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Could not connect Google Gmail.');
+    } finally {
+      setGmailConnecting(false);
+    }
+  };
+
+  const handleDisconnectGmail = () => {
+    clearCachedGmailAccessToken();
+    setGmailToken(null);
+    setGmailConnectedEmail(null);
+    setShowGmailConfirmModal(false);
+    setStatusMessage('Disconnected in-memory Gmail send session.');
+  };
+
+  const handleConfirmedGmailSend = async () => {
+    const token = gmailToken || getCachedGmailAccessToken();
+    if (!token) {
+      setShowGmailConfirmModal(false);
+      setStatusMessage('Please connect Google Gmail first.');
+      return;
+    }
+    setGmailSending(true);
+    try {
+      await sendEmailViaConnectedGmail({
+        accessToken: token,
+        to: gmailTo,
+        subject: gmailSubject,
+        bodyText: gmailBody,
+      });
+      setShowGmailConfirmModal(false);
+      setStatusMessage(`Email sent directly via your connected Gmail to ${gmailTo}.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gmail send failed.';
+      if (/401|403|unauthorized|invalid credentials|expired/i.test(msg)) {
+        clearCachedGmailAccessToken();
+        setGmailToken(null);
+        setGmailConnectedEmail(null);
+      }
+      setShowGmailConfirmModal(false);
+      setStatusMessage(msg);
+    } finally {
+      setGmailSending(false);
+    }
+  };
+
   const researchSubmissions =
     data?.submissions.filter((s) => isWritingOrResearchCategory(s.category)) || [];
   const generalSubmissions =
@@ -373,7 +533,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                   : 'Sign In to Access Your Officer Responsibilities'}
               </h3>
               <p className="text-sm text-[#5E514C] leading-relaxed">
-                Sign in with your designated officer email using <strong>Email + Password</strong> (no invite code needed) or Google to unlock review buttons, publishing tools, and audit logs.
+                Sign in with your designated officer email using <strong>Email + Password</strong> (no invite code needed) to unlock review tools, publishing workflows, Executive Analytics &amp; User Retention, and audit logs.
               </p>
               <button
                 type="button"
@@ -1065,121 +1225,693 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                 {/* TAB: EXECUTIVE ADMIN (Rithvik & Pari) */}
                 {activeTab === 'executive' && data.capabilities.canAccessExecutiveAdmin && (
                   <div className="space-y-6">
-                    {/* Visitor & Anonymous Retention Stats */}
+                    {/* Visitor, Lifetime & Anonymous Retention Stats */}
                     {data.analytics && (
                       <div className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-5">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                           <div>
                             <h3 className="font-serif text-2xl font-semibold text-[#1D1716]">
-                              Visitor Traffic &amp; Non-Signed-In User Retention
+                              Visitor Traffic, Retention &amp; Lifetime Analytics
                             </h3>
                             <p className="text-xs text-[#5E514C]">
-                              Tracks anonymous browser visitors alongside signed-in member activity without storing personal data.
+                              Tracks all-time lifetime totals and 14-day retention across non-signed-in visitors and signed-in members
+                              {data.analytics.trackingSinceIso
+                                ? ` · Tracking since ${data.analytics.trackingSinceIso} (${data.analytics.totalDaysTracked} active days)`
+                                : ''}
+                              .
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            disabled={actionBusyId === 'send_biweekly'}
-                            onClick={() => void handleSendBiweeklyNow()}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] shrink-0"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>
-                              {actionBusyId === 'send_biweekly'
-                                ? 'Sending Biweekly Report...'
-                                : 'Send Biweekly Report to Rithvik & Pari'}
-                            </span>
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                          <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
-                            <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">Total Views (14d)</p>
-                            <p className="font-mono text-2xl font-semibold text-[#1D1716] mt-1 tabular-nums">
-                              {data.analytics.totalPageViews.toLocaleString()}
-                            </p>
-                          </div>
-                          <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
-                            <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">Unique Visitors</p>
-                            <p className="font-mono text-2xl font-semibold text-[#1D1716] mt-1 tabular-nums">
-                              {data.analytics.totalUniqueVisitors.toLocaleString()}
-                            </p>
-                            <p className="text-[11px] text-[#5E514C]">
-                              {data.analytics.anonymousUniqueVisitors} without signing in
-                            </p>
-                          </div>
-                          <div className="p-4 bg-[#FFF5F8] border border-[#F5C6D6] rounded-xl">
-                            <p className="text-[11px] uppercase tracking-wider text-[#B83260]">Non-Signed-In Retention</p>
-                            <p className="font-mono text-2xl font-semibold text-[#C93262] mt-1 tabular-nums">
-                              {data.analytics.anonymousReturnRatePercent}%
-                            </p>
-                            <p className="text-[11px] text-[#6E4452]">Returned across multiple days/visits</p>
-                          </div>
-                          <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
-                            <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">Signed-In Retention</p>
-                            <p className="font-mono text-2xl font-semibold text-[#14532D] mt-1 tabular-nums">
-                              {data.analytics.signedInReturnRatePercent}%
-                            </p>
-                            <p className="text-[11px] text-[#5E514C]">
-                              {data.analytics.signedInUniqueVisitors} active signed-in accounts
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Frequency Breakdown + 14-Day Visual Trend Bars */}
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-                          <div className="lg:col-span-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2 text-xs">
-                            <p className="font-semibold text-[#1D1716]">Visitor Depth Breakdown</p>
-                            <p className="flex justify-between">
-                              <span>1 Visit (New Browsers):</span>
-                              <strong className="font-mono">{data.analytics.multiSessionBreakdown.singleVisit}</strong>
-                            </p>
-                            <p className="flex justify-between">
-                              <span>2–3 Repeat Visits:</span>
-                              <strong className="font-mono text-[#801824]">
-                                {data.analytics.multiSessionBreakdown.twoToThreeVisits}
-                              </strong>
-                            </p>
-                            <p className="flex justify-between">
-                              <span>4+ Loyal Returning Visits:</span>
-                              <strong className="font-mono text-[#14532D]">
-                                {data.analytics.multiSessionBreakdown.fourPlusVisits}
-                              </strong>
-                            </p>
-                          </div>
-
-                          <div className="lg:col-span-8 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2">
-                            <p className="text-xs font-semibold text-[#1D1716]">
-                              14-Day Daily Views &amp; Anonymous Visitors Trend
-                            </p>
-                            <div className="flex items-end gap-1.5 h-28 pt-2">
-                              {(() => {
-                                const maxViews = Math.max(
-                                  1,
-                                  ...data.analytics.dailyTrend.map((d) => d.views)
-                                );
-                                return data.analytics.dailyTrend.map((pt) => {
-                                  const hPct = Math.max(6, Math.round((pt.views / maxViews) * 100));
-                                  return (
-                                    <div key={pt.date} className="flex-1 flex flex-col items-center gap-1 min-w-0">
-                                      <span className="text-[9px] font-mono text-[#5E514C]">{pt.views}</span>
-                                      <div
-                                        title={`${pt.date}: ${pt.views} views (${pt.anonymousVisitors} non-signed-in, ${pt.signedInVisitors} signed-in)`}
-                                        className="w-full bg-[#C93262]/85 rounded-t"
-                                        style={{ height: `${hPct}%` }}
-                                      />
-                                      <span className="text-[9px] font-mono text-[#5E514C] truncate w-full text-center">
-                                        {pt.date.slice(5)}
-                                      </span>
-                                    </div>
-                                  );
-                                });
-                              })()}
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <div
+                              role="group"
+                              aria-label="Analytics timeframe"
+                              className="inline-flex rounded-lg border border-[#EBD8CE] bg-[#FFF9F6] p-0.5 text-xs"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setAnalyticsScope('lifetime')}
+                                className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                                  analyticsScope === 'lifetime'
+                                    ? 'bg-[#801824] text-white'
+                                    : 'text-[#5E514C] hover:text-[#1D1716]'
+                                }`}
+                              >
+                                Lifetime All-Time
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAnalyticsScope('14d')}
+                                className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                                  analyticsScope === '14d'
+                                    ? 'bg-[#801824] text-white'
+                                    : 'text-[#5E514C] hover:text-[#1D1716]'
+                                }`}
+                              >
+                                Last 14 Days
+                              </button>
                             </div>
+                            <button
+                              type="button"
+                              disabled={actionBusyId === 'send_biweekly'}
+                              onClick={() => void handleSendBiweeklyNow()}
+                              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] shrink-0"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>
+                                {actionBusyId === 'send_biweekly'
+                                  ? 'Sending Biweekly Report...'
+                                  : 'Send Biweekly Report to Rithvik & Pari'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {analyticsScope === 'lifetime' ? (
+                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">
+                                Lifetime Page Views
+                              </p>
+                              <p className="font-mono text-2xl font-semibold text-[#1D1716] mt-1 tabular-nums">
+                                {data.analytics.totalPageViews.toLocaleString()}
+                              </p>
+                              <p className="text-[11px] text-[#5E514C]">
+                                {data.analytics.last14DaysPageViews.toLocaleString()} in last 14 days
+                              </p>
+                            </div>
+                            <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">
+                                Lifetime Unique Visitors
+                              </p>
+                              <p className="font-mono text-2xl font-semibold text-[#1D1716] mt-1 tabular-nums">
+                                {data.analytics.totalUniqueVisitors.toLocaleString()}
+                              </p>
+                              <p className="text-[11px] text-[#5E514C]">
+                                {data.analytics.anonymousUniqueVisitors} guests · {data.analytics.signedInUniqueVisitors} signed-in
+                              </p>
+                            </div>
+                            <div className="p-4 bg-[#FFF5F8] border border-[#F5C6D6] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#B83260]">
+                                Lifetime Return Rate
+                              </p>
+                              <p className="font-mono text-2xl font-semibold text-[#C93262] mt-1 tabular-nums">
+                                {data.analytics.lifetimeReturnRatePercent}%
+                              </p>
+                              <p className="text-[11px] text-[#6E4452]">
+                                {data.analytics.returningVisitorsTotal} returning · {data.analytics.averageVisitsPerVisitor} avg visits
+                              </p>
+                            </div>
+                            <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">
+                                Guest vs Signed-In Retention
+                              </p>
+                              <p className="font-mono text-2xl font-semibold text-[#14532D] mt-1 tabular-nums">
+                                {data.analytics.anonymousReturnRatePercent}% / {data.analytics.signedInReturnRatePercent}%
+                              </p>
+                              <p className="text-[11px] text-[#5E514C]">
+                                Non-signed-in vs signed-in return rate
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">Total Views (14d)</p>
+                              <p className="font-mono text-2xl font-semibold text-[#1D1716] mt-1 tabular-nums">
+                                {data.analytics.last14DaysPageViews.toLocaleString()}
+                              </p>
+                              <p className="text-[11px] text-[#5E514C]">
+                                {data.analytics.totalPageViews.toLocaleString()} lifetime total
+                              </p>
+                            </div>
+                            <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">Active Visitors (14d)</p>
+                              <p className="font-mono text-2xl font-semibold text-[#1D1716] mt-1 tabular-nums">
+                                {data.analytics.activeLast14Days.toLocaleString()}
+                              </p>
+                              <p className="text-[11px] text-[#5E514C]">
+                                {data.analytics.activeLast7Days} active in last 7 days
+                              </p>
+                            </div>
+                            <div className="p-4 bg-[#FFF5F8] border border-[#F5C6D6] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#B83260]">Non-Signed-In Retention</p>
+                              <p className="font-mono text-2xl font-semibold text-[#C93262] mt-1 tabular-nums">
+                                {data.analytics.anonymousReturnRatePercent}%
+                              </p>
+                              <p className="text-[11px] text-[#6E4452]">
+                                {data.analytics.returningAnonymousVisitors} of {data.analytics.anonymousUniqueVisitors} returned
+                              </p>
+                            </div>
+                            <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
+                              <p className="text-[11px] uppercase tracking-wider text-[#5E514C]">Signed-In Retention</p>
+                              <p className="font-mono text-2xl font-semibold text-[#14532D] mt-1 tabular-nums">
+                                {data.analytics.signedInReturnRatePercent}%
+                              </p>
+                              <p className="text-[11px] text-[#5E514C]">
+                                {data.analytics.signedInUniqueVisitors} active signed-in accounts
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Frequency Breakdown + Lifetime/14d Trend Bars */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                          <div className="lg:col-span-4 space-y-3">
+                            <div className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2 text-xs">
+                              <p className="font-semibold text-[#1D1716]">Visitor Depth Breakdown (All-Time)</p>
+                              <p className="flex justify-between">
+                                <span>1 Visit (New Browsers):</span>
+                                <strong className="font-mono">{data.analytics.multiSessionBreakdown.singleVisit}</strong>
+                              </p>
+                              <p className="flex justify-between">
+                                <span>2–3 Repeat Visits:</span>
+                                <strong className="font-mono text-[#801824]">
+                                  {data.analytics.multiSessionBreakdown.twoToThreeVisits}
+                                </strong>
+                              </p>
+                              <p className="flex justify-between">
+                                <span>4+ Loyal Returning Visits:</span>
+                                <strong className="font-mono text-[#14532D]">
+                                  {data.analytics.multiSessionBreakdown.fourPlusVisits}
+                                </strong>
+                              </p>
+                            </div>
+
+                            {analyticsScope === 'lifetime' && (
+                              <div className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2 text-xs">
+                                <p className="font-semibold text-[#1D1716]">Lifetime Organization Totals</p>
+                                <p className="flex justify-between">
+                                  <span>Total Community Members:</span>
+                                  <strong className="font-mono">
+                                    {(
+                                      BASELINE_MEMBER_COUNT +
+                                      (accountsData?.summary.volunteerSignupCount || 0)
+                                    ).toLocaleString()}
+                                  </strong>
+                                </p>
+                                <p className="flex justify-between">
+                                  <span>Lifetime Hours Logged:</span>
+                                  <strong className="font-mono text-[#801824]">
+                                    {roundHours(
+                                      BASELINE_HOURS_LOGGED +
+                                        data.submissions
+                                          .filter((s) => s.status === 'verified')
+                                          .reduce((acc, s) => acc + s.hours, 0)
+                                    ).toLocaleString()}{' '}
+                                    hrs
+                                  </strong>
+                                </p>
+                                <p className="flex justify-between">
+                                  <span>Published Works / Fun Facts:</span>
+                                  <strong className="font-mono">
+                                    {data.publishedWorks.length} / {data.funFacts.length}
+                                  </strong>
+                                </p>
+                                <p className="flex justify-between">
+                                  <span>Total RSVPs (Confirmed):</span>
+                                  <strong className="font-mono text-[#14532D]">
+                                    {data.eventRsvps.length} (
+                                    {
+                                      data.eventRsvps.filter(
+                                        (r) => r.status === 'confirmed' || r.status === 'attended'
+                                      ).length
+                                    }
+                                    )
+                                  </strong>
+                                </p>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="lg:col-span-8 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2 flex flex-col justify-between">
+                            {analyticsScope === 'lifetime' ? (
+                              <>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-xs font-semibold text-[#1D1716]">
+                                    Lifetime Monthly Views &amp; Unique Visitors
+                                  </p>
+                                  <span className="text-[11px] font-mono text-[#5E514C]">
+                                    {data.analytics.monthlyTrend.length}{' '}
+                                    {data.analytics.monthlyTrend.length === 1 ? 'month' : 'months'} recorded
+                                  </span>
+                                </div>
+                                {data.analytics.monthlyTrend.length === 0 ? (
+                                  <p className="text-xs text-[#5E514C] py-8 text-center">
+                                    Monthly lifetime bars appear as visitor traffic is recorded.
+                                  </p>
+                                ) : (
+                                  <div className="flex items-end gap-2 h-36 pt-3 overflow-x-auto">
+                                    {(() => {
+                                      const maxViews = Math.max(
+                                        1,
+                                        ...data.analytics.monthlyTrend.map((m) => m.views)
+                                      );
+                                      return data.analytics.monthlyTrend.map((pt) => {
+                                        const hPct = Math.max(8, Math.round((pt.views / maxViews) * 100));
+                                        return (
+                                          <div
+                                            key={pt.month}
+                                            className="flex-1 min-w-[44px] flex flex-col items-center gap-1"
+                                          >
+                                            <span className="text-[10px] font-mono text-[#5E514C]">
+                                              {pt.views}
+                                            </span>
+                                            <div
+                                              title={`${pt.month}: ${pt.views} views (${pt.uniqueVisitors} unique · ${pt.anonymousVisitors} non-signed-in, ${pt.signedInVisitors} signed-in)`}
+                                              className="w-full max-w-[48px] bg-[#801824]/85 rounded-t"
+                                              style={{ height: `${hPct}%` }}
+                                            />
+                                            <span className="text-[10px] font-mono text-[#5E514C] truncate w-full text-center">
+                                              {pt.month}
+                                            </span>
+                                          </div>
+                                        );
+                                      });
+                                    })()}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <p className="text-xs font-semibold text-[#1D1716]">
+                                  14-Day Daily Views &amp; Anonymous Visitors Trend
+                                </p>
+                                <div className="flex items-end gap-1.5 h-36 pt-3">
+                                  {(() => {
+                                    const maxViews = Math.max(
+                                      1,
+                                      ...data.analytics.dailyTrend.map((d) => d.views)
+                                    );
+                                    return data.analytics.dailyTrend.map((pt) => {
+                                      const hPct = Math.max(6, Math.round((pt.views / maxViews) * 100));
+                                      return (
+                                        <div key={pt.date} className="flex-1 flex flex-col items-center gap-1 min-w-0">
+                                          <span className="text-[9px] font-mono text-[#5E514C]">{pt.views}</span>
+                                          <div
+                                            title={`${pt.date}: ${pt.views} views (${pt.anonymousVisitors} non-signed-in, ${pt.signedInVisitors} signed-in)`}
+                                            className="w-full bg-[#C93262]/85 rounded-t"
+                                            style={{ height: `${hPct}%` }}
+                                          />
+                                          <span className="text-[9px] font-mono text-[#5E514C] truncate w-full text-center">
+                                            {pt.date.slice(5)}
+                                          </span>
+                                        </div>
+                                      );
+                                    });
+                                  })()}
+                                </div>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
                     )}
+
+                    {/* Executive Admin: Member Accounts & Sign-In Diagnostic Checker */}
+                    <div
+                      data-testid="admin-member-accounts-checker"
+                      className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-5"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#801824]">
+                            <UserCheck className="w-4 h-4" />
+                            <span>Member Accounts &amp; Sign-In Diagnostic Checker</span>
+                          </div>
+                          <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#1D1716] mt-1">
+                            Verify Spreadsheet Tab 3 &amp; Member Login Health
+                          </h3>
+                          <p className="text-xs text-[#5E514C]">
+                            Confirm every Tab 3 email and member signup has an active record, test any email address live, or unlock password setup if a member gets stuck.
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={diagnosticBusy}
+                          onClick={() => void handleDiagnosticAction('run_self_test')}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60 shrink-0"
+                        >
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>
+                            {diagnosticBusy ? 'Running Check...' : 'Run Full Sign-In Self-Test'}
+                          </span>
+                        </button>
+                      </div>
+
+                      {accountsData && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                          <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                            <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Total Accounts</p>
+                            <p className="font-mono text-lg font-semibold text-[#1D1716] mt-0.5 tabular-nums">
+                              {accountsData.summary.totalAccounts}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                            <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Tab 3 Emails Seeded</p>
+                            <p className="font-mono text-lg font-semibold text-[#1D1716] mt-0.5 tabular-nums">
+                              {accountsData.summary.tab3SeededCount}
+                            </p>
+                          </div>
+                          <div
+                            className={`p-3 rounded-xl border ${
+                              accountsData.summary.missingTab3EmailsCount === 0
+                                ? 'bg-[#14532D]/8 border-[#14532D]/25'
+                                : 'bg-[#801824]/8 border-[#801824]/30'
+                            }`}
+                          >
+                            <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Missing Tab 3 Emails</p>
+                            <p
+                              className={`font-mono text-lg font-semibold mt-0.5 tabular-nums ${
+                                accountsData.summary.missingTab3EmailsCount === 0
+                                  ? 'text-[#14532D]'
+                                  : 'text-[#801824]'
+                              }`}
+                            >
+                              {accountsData.summary.missingTab3EmailsCount}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                            <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Password Set</p>
+                            <p className="font-mono text-lg font-semibold text-[#14532D] mt-0.5 tabular-nums">
+                              {accountsData.summary.passwordActivatedCount}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                            <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Awaiting Password</p>
+                            <p className="font-mono text-lg font-semibold text-[#801824] mt-0.5 tabular-nums">
+                              {accountsData.summary.awaitingPasswordSetupCount}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                            <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Volunteer Sign-Ups</p>
+                            <p className="font-mono text-lg font-semibold text-[#1D1716] mt-0.5 tabular-nums">
+                              {accountsData.summary.volunteerSignupCount}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Live Single-Email Diagnostic & Unlock Tool */}
+                      <div className="p-4 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-3">
+                        <div className="flex flex-col md:flex-row gap-2.5">
+                          <input
+                            type="email"
+                            value={diagnosticEmail}
+                            onChange={(e) => setDiagnosticEmail(e.target.value)}
+                            placeholder="Check or repair any member email (e.g. member@example.com)"
+                            className="flex-1 px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={diagnosticBusy}
+                              onClick={() => void handleDiagnosticAction('inspect')}
+                              className="px-3 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+                            >
+                              Check Email Status
+                            </button>
+                            <button
+                              type="button"
+                              disabled={diagnosticBusy}
+                              onClick={() => void handleDiagnosticAction('ensure_account')}
+                              className="px-3 py-2 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90"
+                            >
+                              Ensure Account Exists
+                            </button>
+                            <button
+                              type="button"
+                              disabled={diagnosticBusy}
+                              onClick={() => void handleDiagnosticAction('reset_password_access')}
+                              className="px-3 py-2 bg-white border border-[#801824] text-[#801824] text-xs font-semibold rounded-lg hover:bg-[#FFF0E7]"
+                            >
+                              Unlock Password Setup
+                            </button>
+                          </div>
+                        </div>
+
+                        {diagnosticResult && (
+                          <div className="p-3 rounded-lg bg-white border border-[#EBD8CE] space-y-2 text-xs">
+                            <p className="font-semibold text-[#1D1716]">{diagnosticResult.summary}</p>
+                            {diagnosticResult.account && (
+                              <p className="text-[#5E514C]">
+                                Account: <strong>{diagnosticResult.account.displayName}</strong> ({diagnosticResult.account.email}) · Role: <span className="font-mono">{diagnosticResult.account.role}</span> · Source: {diagnosticResult.account.signupSource} · Password:{' '}
+                                <strong>
+                                  {diagnosticResult.account.hasPasswordSet
+                                    ? 'Set & Ready'
+                                    : 'Ready for Password Setup'}
+                                </strong>
+                              </p>
+                            )}
+                            {diagnosticResult.selfTestSteps && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                                {diagnosticResult.selfTestSteps.map((step, idx) => (
+                                  <div
+                                    key={idx}
+                                    className={`p-2 rounded border flex items-start gap-2 ${
+                                      step.passed
+                                        ? 'bg-[#14532D]/8 border-[#14532D]/20 text-[#14532D]'
+                                        : 'bg-[#801824]/8 border-[#801824]/25 text-[#801824]'
+                                    }`}
+                                  >
+                                    {step.passed ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                    ) : (
+                                      <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                    )}
+                                    <div>
+                                      <p className="font-semibold">{step.label}</p>
+                                      <p className="text-[11px] text-[#5E514C]">{step.detail}</p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Searchable Accounts List */}
+                      {accountsData && (
+                        <div className="space-y-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="relative flex-1 max-w-md">
+                              <Search className="w-3.5 h-3.5 text-[#5E514C] absolute left-3 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={accountSearch}
+                                onChange={(e) => setAccountSearch(e.target.value)}
+                                placeholder="Search all accounts by name, email, or location..."
+                                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                            <span className="text-[11px] text-[#5E514C] font-mono">
+                              Showing {accountsData.accounts.length} account(s)
+                            </span>
+                          </div>
+
+                          <div className="overflow-x-auto max-h-72 border border-[#EBD8CE] rounded-xl">
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead className="sticky top-0 bg-[#FFF9F6] border-b border-[#EBD8CE] text-[11px] uppercase text-[#5E514C]">
+                                <tr>
+                                  <th className="py-2 px-3">Member / Officer</th>
+                                  <th className="py-2 px-3">Source</th>
+                                  <th className="py-2 px-3">Password Status</th>
+                                  <th className="py-2 px-3 text-right">Action</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#EBD8CE]">
+                                {accountsData.accounts.slice(0, 60).map((acc) => (
+                                  <tr key={acc.id} className="hover:bg-[#FFF9F6]/60">
+                                    <td className="py-2 px-3">
+                                      <p className="font-semibold text-[#1D1716]">{acc.displayName}</p>
+                                      <p className="text-[11px] text-[#5E514C] font-mono">{acc.email}</p>
+                                    </td>
+                                    <td className="py-2 px-3 text-[11px] text-[#5E514C]">
+                                      {acc.signupSource}
+                                      {acc.location ? ` · ${acc.location}` : ''}
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                          acc.hasPasswordSet
+                                            ? 'bg-[#14532D]/10 text-[#14532D]'
+                                            : 'bg-[#FFF0E7] text-[#801824]'
+                                        }`}
+                                      >
+                                        <KeyRound className="w-3 h-3" />
+                                        {acc.hasPasswordSet ? 'Password Active' : 'Needs Setup'}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-right whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        disabled={diagnosticBusy}
+                                        onClick={() => {
+                                          setDiagnosticEmail(acc.email);
+                                          void handleDiagnosticAction('reset_password_access', acc.email);
+                                        }}
+                                        className="px-2.5 py-1 bg-white border border-[#EBD8CE] rounded text-[11px] font-semibold text-[#801824] hover:bg-[#FFF0E7]"
+                                      >
+                                        Unlock Reset
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Executive Admin: Client-Side Google Gmail Integration (with explicit Confirmation) */}
+                    <div
+                      data-testid="admin-gmail-sender"
+                      className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-4"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#801824]">
+                            <Mail className="w-4 h-4" />
+                            <span>Connected Google Gmail Dispatcher</span>
+                          </div>
+                          <h3 className="font-serif text-xl font-semibold text-[#1D1716] mt-1">
+                            Send Executive Outreach &amp; Reports via Gmail
+                          </h3>
+                          <p className="text-xs text-[#5E514C]">
+                            Connect your Google account in memory (never stored on disk) and confirm every message before sending through Gmail. Note: while Gmail sending is in testing mode, add officer emails as Test Users in Google Cloud Console OAuth consent screen.
+                          </p>
+                        </div>
+
+                        {!gmailToken ? (
+                          <button
+                            type="button"
+                            disabled={gmailConnecting}
+                            onClick={() => void handleConnectGmail()}
+                            className="inline-flex items-center gap-2.5 px-4 py-2.5 min-h-[44px] bg-white border border-[#747775]/40 rounded-full shadow-xs text-xs font-medium text-[#1F1F1F] hover:bg-[#F8FAFD] disabled:opacity-60 transition-colors shrink-0"
+                          >
+                            <svg
+                              width="18"
+                              height="18"
+                              viewBox="0 0 48 48"
+                              aria-hidden="true"
+                            >
+                              <path
+                                fill="#EA4335"
+                                d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                              />
+                              <path
+                                fill="#4285F4"
+                                d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                              />
+                              <path
+                                fill="#FBBC05"
+                                d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                              />
+                              <path
+                                fill="#34A853"
+                                d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                              />
+                            </svg>
+                            <span>
+                              {gmailConnecting ? 'Connecting Google...' : 'Sign in with Google'}
+                            </span>
+                          </button>
+                        ) : (
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="px-3 py-1.5 rounded-lg bg-[#14532D]/10 border border-[#14532D]/25 text-[#14532D] font-semibold">
+                              Gmail Connected{gmailConnectedEmail ? ` (${gmailConnectedEmail})` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleDisconnectGmail}
+                              className="px-3 py-1.5 rounded-lg border border-[#EBD8CE] text-[#5E514C] hover:text-[#1D1716]"
+                            >
+                              Disconnect
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {gmailToken && (
+                        <div className="p-4 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-3 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label htmlFor="gmail-to" className="block font-semibold text-[#1D1716] mb-1">
+                                Recipient Email
+                              </label>
+                              <input
+                                id="gmail-to"
+                                type="email"
+                                value={gmailTo}
+                                onChange={(e) => setGmailTo(e.target.value)}
+                                className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="gmail-subject" className="block font-semibold text-[#1D1716] mb-1">
+                                Email Subject
+                              </label>
+                              <input
+                                id="gmail-subject"
+                                type="text"
+                                value={gmailSubject}
+                                onChange={(e) => setGmailSubject(e.target.value)}
+                                className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label htmlFor="gmail-body" className="block font-semibold text-[#1D1716] mb-1">
+                              Message Body
+                            </label>
+                            <textarea
+                              id="gmail-body"
+                              rows={4}
+                              value={gmailBody}
+                              onChange={(e) => setGmailBody(e.target.value)}
+                              className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!data.analytics) return;
+                                setGmailTo('rithvik.shabari09@gmail.com');
+                                setGmailSubject('All Hearts United — Live Executive Metrics Summary');
+                                setGmailBody(
+                                  [
+                                    'All Hearts United for Health — Executive Metrics Snapshot',
+                                    '',
+                                    `• Lifetime Page Views: ${data.analytics.totalPageViews} (${data.analytics.last14DaysPageViews} in last 14 days)`,
+                                    `• Lifetime Unique Visitors: ${data.analytics.totalUniqueVisitors} (${data.analytics.anonymousUniqueVisitors} without signing in)`,
+                                    `• Overall Lifetime Return Rate: ${data.analytics.lifetimeReturnRatePercent}% (${data.analytics.averageVisitsPerVisitor} avg visits/visitor)`,
+                                    `• Non-Signed-In Retention: ${data.analytics.anonymousReturnRatePercent}%`,
+                                    `• Signed-In Retention: ${data.analytics.signedInReturnRatePercent}%`,
+                                    `• Seeded Accounts: ${accountsData?.summary.totalAccounts ?? 'N/A'}`,
+                                    '',
+                                    'Sent from All Hearts United Officer Portal.',
+                                  ].join('\n')
+                                );
+                              }}
+                              className="px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg font-semibold text-[#1D1716] hover:bg-[#FDF2EC]"
+                            >
+                              Prefill Live Retention Summary
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowGmailConfirmModal(true)}
+                              className="inline-flex items-center gap-2 px-4 py-2 bg-[#801824] text-white font-semibold rounded-lg hover:bg-[#63111B]"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>Review &amp; Send via Gmail</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
 
                     {/* Officer Email Directory */}
                     <div className="bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-3">
@@ -1225,6 +1957,58 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* Explicit Confirmation Modal Before Sending Gmail Email */}
+      {showGmailConfirmModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gmail-confirm-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1D1716]/65 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-lg bg-white border border-[#EBD8CE] rounded-2xl shadow-2xl p-6 space-y-4">
+            <h3
+              id="gmail-confirm-title"
+              className="font-serif text-xl font-semibold text-[#1D1716]"
+            >
+              Confirm Sending Email via Gmail
+            </h3>
+            <p className="text-xs text-[#5E514C]">
+              Are you sure you want to send this email from your connected Google Gmail account? Please review the recipient, subject, and message body below.
+            </p>
+            <div className="p-3.5 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-2 text-xs">
+              <p>
+                <strong>To:</strong> {gmailTo}
+              </p>
+              <p>
+                <strong>Subject:</strong> {gmailSubject}
+              </p>
+              <div className="pt-2 border-t border-[#EBD8CE] whitespace-pre-line text-[#1D1716] max-h-48 overflow-y-auto">
+                {gmailBody}
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={gmailSending}
+                onClick={() => setShowGmailConfirmModal(false)}
+                className="px-4 py-2 text-xs font-semibold border border-[#EBD8CE] rounded-lg text-[#5E514C] hover:bg-[#FDF2EC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={gmailSending}
+                onClick={() => void handleConfirmedGmailSend()}
+                className="px-4 py-2 text-xs font-semibold bg-[#801824] text-white rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+              >
+                {gmailSending ? 'Sending...' : 'Confirm & Send Email'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
+

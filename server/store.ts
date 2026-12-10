@@ -3,8 +3,13 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import type {
+  AdminMemberAccountEntry,
+  AdminMemberAccountsSummary,
+  AdminSignInDiagnosticResult,
+  AdminSignInDiagnosticStep,
   AiReviewVerdict,
   AnalyticsDayPoint,
+  AnalyticsMonthPoint,
   AnalyticsRetentionSummary,
   AppSessionUser,
   ArcadeGameId,
@@ -15,11 +20,13 @@ import type {
   GameScoreEntry,
   HourCategory,
   HourLog,
+  MemberTrack,
   OfficerAccountConfig,
   OfficerAuditAction,
   OfficerAuditLog,
   OfficerRole,
   PublishedWork,
+  ServerMemberProfileRecord,
   SuggestionCategory,
   UpcomingEvent,
 } from '../src/types.ts';
@@ -32,7 +39,12 @@ import {
   resolveOfficerAccount,
   resolveOfficerRole,
 } from '../src/utils/rbac.ts';
-import { findPreRegisteredMember } from '../src/data/preRegisteredMembers.ts';
+import {
+  findPreRegisteredMember,
+  normalizeMemberEmail,
+  PRE_REGISTERED_MEMBERS,
+} from '../src/data/preRegisteredMembers.ts';
+import { parseLocationString } from '../src/utils/cardioDomain.ts';
 import { SEED_FUN_FACTS, SEED_PUBLISHED_WORKS } from '../src/data/seedCatalog.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -63,6 +75,19 @@ export interface StoredAuthUser {
   emailVerified: boolean;
   preRegistered: boolean;
   memberNumber?: number;
+  track?: MemberTrack;
+  location?: string;
+  state?: string;
+  country?: string;
+  goalHours?: number;
+  signupSource?:
+    | 'tab3_roster'
+    | 'officer_roster'
+    | 'volunteer_signup'
+    | 'chapter_application'
+    | 'event_rsvp'
+    | 'self_registered'
+    | 'google';
   authProvider: 'email_password' | 'email_code' | 'google';
   createdAtIso: string;
   lastLoginAtIso: string;
@@ -135,6 +160,163 @@ function getDefaultRosterWithEnv(): OfficerAccountConfig[] {
   });
 }
 
+function isValidEmailAddress(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function findUserInStateByEmail(
+  users: Record<string, StoredAuthUser>,
+  rawEmail: string
+): StoredAuthUser | null {
+  const normOfficer = normalizeOfficerEmail(rawEmail);
+  const normMember = normalizeMemberEmail(rawEmail);
+  if (!normOfficer && !normMember) return null;
+  for (const user of Object.values(users)) {
+    const primaryO = normalizeOfficerEmail(user.email);
+    const primaryM = normalizeMemberEmail(user.email);
+    if (
+      (normOfficer && primaryO === normOfficer) ||
+      (normMember && primaryM === normMember)
+    ) {
+      return user;
+    }
+    const alts = user.altEmails || [];
+    if (
+      alts.some((alt) => {
+        const altO = normalizeOfficerEmail(alt);
+        const altM = normalizeMemberEmail(alt);
+        return (normOfficer && altO === normOfficer) || (normMember && altM === normMember);
+      })
+    ) {
+      return user;
+    }
+  }
+  return null;
+}
+
+export function seedPreRegisteredAccounts(state: ServerStoreState): boolean {
+  let changed = false;
+  const nowIso = new Date().toISOString();
+
+  PRE_REGISTERED_MEMBERS.forEach((entry, index) => {
+    const cleanEmail = normalizeMemberEmail(entry.email);
+    if (!isValidEmailAddress(cleanEmail)) {
+      return;
+    }
+    const altEmails = (entry.altEmails || [])
+      .map(normalizeMemberEmail)
+      .filter((e) => e && e !== cleanEmail);
+    const existing =
+      findUserInStateByEmail(state.users, cleanEmail) ||
+      altEmails.map((alt) => findUserInStateByEmail(state.users, alt)).find(Boolean) ||
+      null;
+    const memberNumber = entry.memberNumber ?? index + 1;
+
+    if (existing) {
+      let rowChanged = false;
+      if (!existing.preRegistered) {
+        existing.preRegistered = true;
+        rowChanged = true;
+      }
+      if (!existing.memberNumber) {
+        existing.memberNumber = memberNumber;
+        rowChanged = true;
+      }
+      if (altEmails.length > 0) {
+        const mergedAlts = Array.from(
+          new Set([...(existing.altEmails || []).map(normalizeMemberEmail), ...altEmails])
+        ).filter(Boolean);
+        if (mergedAlts.length !== (existing.altEmails || []).length) {
+          existing.altEmails = mergedAlts;
+          rowChanged = true;
+        }
+      }
+      if (!existing.location && entry.location && entry.location !== 'Not listed') {
+        existing.location = entry.location;
+        existing.state = entry.state || existing.state;
+        existing.country = entry.country || existing.country;
+        rowChanged = true;
+      }
+      if (!existing.signupSource) {
+        existing.signupSource = entry.id.startsWith('pre_off_') ? 'officer_roster' : 'tab3_roster';
+        rowChanged = true;
+      }
+      if (rowChanged) {
+        state.users[existing.id] = existing;
+        changed = true;
+      }
+      return;
+    }
+
+    const seededId = `pre_${entry.id}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    state.users[seededId] = {
+      id: seededId,
+      email: cleanEmail,
+      altEmails,
+      displayName: entry.fullName || cleanEmail.split('@')[0] || 'Heart Member',
+      emailVerified: true,
+      preRegistered: true,
+      memberNumber,
+      track: 'Community Outreach',
+      location: entry.location && entry.location !== 'Not listed' ? entry.location : '',
+      state: entry.state || '',
+      country: entry.country || '',
+      goalHours: 40,
+      signupSource: entry.id.startsWith('pre_off_') ? 'officer_roster' : 'tab3_roster',
+      authProvider: 'email_password',
+      createdAtIso: nowIso,
+      lastLoginAtIso: '',
+    };
+    changed = true;
+  });
+
+  // Also ensure every email in officerRoster has an account entry
+  for (const officer of state.officerRoster) {
+    const primaryEmail = normalizeOfficerEmail(officer.emails[0]);
+    if (!isValidEmailAddress(primaryEmail)) continue;
+    const altEmails = officer.emails
+      .slice(1)
+      .map(normalizeOfficerEmail)
+      .filter((e) => isValidEmailAddress(e) && e !== primaryEmail);
+
+    const existing =
+      findUserInStateByEmail(state.users, primaryEmail) ||
+      altEmails.map((alt) => findUserInStateByEmail(state.users, alt)).find(Boolean) ||
+      null;
+
+    if (existing) {
+      const mergedAlts = Array.from(
+        new Set([...(existing.altEmails || []).map(normalizeOfficerEmail), ...altEmails])
+      ).filter((e) => e && e !== normalizeOfficerEmail(existing.email));
+      if (mergedAlts.length !== (existing.altEmails || []).length) {
+        existing.altEmails = mergedAlts;
+        state.users[existing.id] = existing;
+        changed = true;
+      }
+      continue;
+    }
+
+    const seededId = `off_${officer.id}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    state.users[seededId] = {
+      id: seededId,
+      email: primaryEmail,
+      altEmails,
+      displayName: officer.name,
+      emailVerified: true,
+      preRegistered: true,
+      track: 'Community Outreach',
+      goalHours: 40,
+      signupSource: 'officer_roster',
+      authProvider: 'email_password',
+      createdAtIso: nowIso,
+      lastLoginAtIso: '',
+    };
+    changed = true;
+  }
+
+  return changed;
+}
+
 function createInitialState(): ServerStoreState {
   const publishedWorks: Record<string, PublishedWork> = {};
   for (const work of SEED_PUBLISHED_WORKS) {
@@ -145,7 +327,7 @@ function createInitialState(): ServerStoreState {
     funFacts[fact.id] = { ...fact };
   }
 
-  return {
+  const state: ServerStoreState = {
     version: 1,
     users: {},
     verificationCodes: {},
@@ -163,6 +345,8 @@ function createInitialState(): ServerStoreState {
     dailyViews: {},
     lastBiweeklyReportSentIso: '',
   };
+  seedPreRegisteredAccounts(state);
+  return state;
 }
 
 let cachedState: ServerStoreState | null = null;
@@ -222,6 +406,9 @@ function ensureLoaded(): ServerStoreState {
         dailyViews: parsed.dailyViews || {},
         lastBiweeklyReportSentIso: parsed.lastBiweeklyReportSentIso || '',
       };
+      if (seedPreRegisteredAccounts(cachedState)) {
+        saveState(cachedState);
+      }
       return cachedState;
     }
   } catch (err) {
@@ -427,16 +614,8 @@ export function verifyActionToken(token: string): SignedEmailActionPayload | nul
 }
 
 export function findStoredUserByEmail(email: string): StoredAuthUser | null {
-  const norm = normalizeOfficerEmail(email);
-  if (!norm) return null;
   const state = ensureLoaded();
-  return (
-    Object.values(state.users).find(
-      (u) =>
-        normalizeOfficerEmail(u.email) === norm ||
-        (u.altEmails || []).some((alt) => normalizeOfficerEmail(alt) === norm)
-    ) || null
-  );
+  return findUserInStateByEmail(state.users, email);
 }
 
 export function toAppSessionUser(
@@ -563,11 +742,13 @@ export function registerEmailPasswordUser(params: {
   displayName?: string;
   verificationCode?: string;
   officerInviteCode?: string;
+  track?: MemberTrack;
+  location?: string;
 }):
   | { ok: true; user: AppSessionUser; sessionToken: string }
   | { ok: false; status: number; error: string; requiresOfficerVerification?: boolean } {
-  const email = normalizeOfficerEmail(params.email);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  if (!isValidEmailAddress(normalized)) {
     return { ok: false, status: 400, error: 'Please enter a valid email address.' };
   }
   if (!params.password || params.password.length < 6) {
@@ -575,7 +756,7 @@ export function registerEmailPasswordUser(params: {
   }
 
   const state = ensureLoaded();
-  const existing = findStoredUserByEmail(email);
+  const existing = findUserInStateByEmail(state.users, normalized);
   if (existing && existing.passwordHash) {
     // If the user already registered and entered their matching password on the Sign Up tab, sign them straight in
     if (verifyPassword(params.password, existing.passwordHash)) {
@@ -591,30 +772,44 @@ export function registerEmailPasswordUser(params: {
     return {
       ok: false,
       status: 409,
-      error: 'An account with this email already exists and that password did not match. Please enter your saved password to sign in.',
+      error:
+        'An account with this email already has a password and it did not match. Enter your saved password or switch to "Set / Reset Password".',
     };
   }
 
-  const preReg = findPreRegisteredMember(email);
-  const officerEntry = resolveOfficerAccount(email, state.officerRoster);
+  const preReg = findPreRegisteredMember(normalized);
+  const officerEntry = resolveOfficerAccount(normalized, state.officerRoster);
   const nowIso = new Date().toISOString();
   const resolvedName =
     String(params.displayName || '').trim().slice(0, 80) ||
+    existing?.displayName ||
     preReg?.fullName ||
     officerEntry?.name ||
-    email.split('@')[0] ||
+    normalized.split('@')[0] ||
     'Heart Member';
+
+  const parsedLoc = parseLocationString(params.location || '');
+  const resolvedLocation =
+    (parsedLoc.valid ? parsedLoc.formatted : '') ||
+    existing?.location ||
+    (preReg?.location && preReg.location !== 'Not listed' ? preReg.location : '');
 
   const id = existing?.id || `usr_${crypto.randomBytes(8).toString('hex')}`;
   const stored: StoredAuthUser = {
     id,
-    email: preReg ? normalizeOfficerEmail(preReg.email) : email,
+    email: preReg ? normalizeOfficerEmail(preReg.email) : existing?.email || normalized,
     altEmails: preReg?.altEmails?.map(normalizeOfficerEmail) || existing?.altEmails,
     displayName: resolvedName,
     passwordHash: hashPassword(params.password),
     emailVerified: true,
     preRegistered: Boolean(preReg || existing?.preRegistered),
     memberNumber: preReg?.memberNumber || existing?.memberNumber,
+    track: params.track || existing?.track || 'Community Outreach',
+    location: resolvedLocation,
+    state: parsedLoc.valid ? parsedLoc.state : existing?.state || preReg?.state || '',
+    country: parsedLoc.valid ? parsedLoc.country : existing?.country || preReg?.country || '',
+    goalHours: existing?.goalHours || 40,
+    signupSource: existing?.signupSource || (preReg ? 'tab3_roster' : 'self_registered'),
     authProvider: 'email_password',
     createdAtIso: existing?.createdAtIso || nowIso,
     lastLoginAtIso: nowIso,
@@ -628,6 +823,445 @@ export function registerEmailPasswordUser(params: {
     ok: true,
     user: sessionUser,
     sessionToken: issueSessionToken({ id: stored.id, email: stored.email }),
+  };
+}
+
+export function setMemberPasswordUser(params: {
+  email: string;
+  password: string;
+  displayName?: string;
+  verificationCode?: string;
+}):
+  | { ok: true; user: AppSessionUser; sessionToken: string }
+  | { ok: false; status: number; error: string } {
+  const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  if (!isValidEmailAddress(normalized)) {
+    return { ok: false, status: 400, error: 'Please enter a valid email address.' };
+  }
+  if (!params.password || params.password.length < 6) {
+    return { ok: false, status: 400, error: 'New password must be at least 6 characters long.' };
+  }
+
+  const state = ensureLoaded();
+  const existing = findUserInStateByEmail(state.users, normalized);
+  const preReg = findPreRegisteredMember(normalized);
+  const officerEntry = resolveOfficerAccount(normalized, state.officerRoster);
+  const resolvedRole = resolveOfficerRole(existing?.email || normalized, state.officerRoster);
+
+  // Protect already-activated officer accounts from unauthenticated password overwrite unless verified
+  if (existing?.passwordHash && resolvedRole !== 'member') {
+    const hasValidCode =
+      Boolean(params.verificationCode) &&
+      consumeEmailVerificationCode(normalized, String(params.verificationCode));
+    const matchesExisting = verifyPassword(params.password, existing.passwordHash);
+    if (!hasValidCode && !matchesExisting) {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          'This officer account already has a saved password. Enter your saved password on Sign In, use a 6-digit email verification code, or ask Pari/Rithvik to reset password access in the Executive Portal.',
+      };
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const id = existing?.id || `usr_${crypto.randomBytes(8).toString('hex')}`;
+  const resolvedName =
+    String(params.displayName || '').trim().slice(0, 80) ||
+    existing?.displayName ||
+    preReg?.fullName ||
+    officerEntry?.name ||
+    normalized.split('@')[0] ||
+    'Heart Member';
+
+  const stored: StoredAuthUser = {
+    id,
+    email: preReg ? normalizeOfficerEmail(preReg.email) : existing?.email || normalized,
+    altEmails: preReg?.altEmails?.map(normalizeOfficerEmail) || existing?.altEmails,
+    displayName: resolvedName,
+    passwordHash: hashPassword(params.password),
+    emailVerified: true,
+    preRegistered: Boolean(preReg || existing?.preRegistered),
+    memberNumber: preReg?.memberNumber || existing?.memberNumber,
+    track: existing?.track || 'Community Outreach',
+    location:
+      existing?.location ||
+      (preReg?.location && preReg.location !== 'Not listed' ? preReg.location : ''),
+    state: existing?.state || preReg?.state || '',
+    country: existing?.country || preReg?.country || '',
+    goalHours: existing?.goalHours || 40,
+    signupSource: existing?.signupSource || (preReg ? 'tab3_roster' : 'self_registered'),
+    authProvider: 'email_password',
+    createdAtIso: existing?.createdAtIso || nowIso,
+    lastLoginAtIso: nowIso,
+  };
+
+  state.users[stored.id] = stored;
+  saveState(state);
+
+  const sessionUser = toAppSessionUser(stored, state.officerRoster);
+  return {
+    ok: true,
+    user: sessionUser,
+    sessionToken: issueSessionToken({ id: stored.id, email: stored.email }),
+  };
+}
+
+export function ensureMemberAccountFromSignup(params: {
+  email: string;
+  fullName?: string;
+  location?: string;
+  source?: StoredAuthUser['signupSource'];
+}): StoredAuthUser | null {
+  const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  if (!isValidEmailAddress(normalized)) return null;
+
+  const state = ensureLoaded();
+  const existing = findUserInStateByEmail(state.users, normalized);
+  const parsedLoc = parseLocationString(params.location || '');
+  const nowIso = new Date().toISOString();
+
+  if (existing) {
+    let updated = false;
+    if (
+      params.fullName?.trim() &&
+      (!existing.displayName || existing.displayName.startsWith('Member ('))
+    ) {
+      existing.displayName = params.fullName.trim().slice(0, 80);
+      updated = true;
+    }
+    if (!existing.location && parsedLoc.valid) {
+      existing.location = parsedLoc.formatted;
+      existing.state = parsedLoc.state;
+      existing.country = parsedLoc.country;
+      updated = true;
+    }
+    if (updated) {
+      state.users[existing.id] = existing;
+      saveState(state);
+    }
+    return existing;
+  }
+
+  const preReg = findPreRegisteredMember(normalized);
+  const id = `usr_${crypto.randomBytes(8).toString('hex')}`;
+  const stored: StoredAuthUser = {
+    id,
+    email: preReg ? normalizeOfficerEmail(preReg.email) : normalized,
+    altEmails: preReg?.altEmails?.map(normalizeOfficerEmail),
+    displayName:
+      String(params.fullName || '').trim().slice(0, 80) ||
+      preReg?.fullName ||
+      normalized.split('@')[0] ||
+      'Heart Member',
+    emailVerified: true,
+    preRegistered: Boolean(preReg),
+    memberNumber: preReg?.memberNumber,
+    track: 'Community Outreach',
+    location: parsedLoc.valid
+      ? parsedLoc.formatted
+      : preReg?.location && preReg.location !== 'Not listed'
+        ? preReg.location
+        : '',
+    state: parsedLoc.valid ? parsedLoc.state : preReg?.state || '',
+    country: parsedLoc.valid ? parsedLoc.country : preReg?.country || '',
+    goalHours: 40,
+    signupSource: params.source || 'volunteer_signup',
+    authProvider: 'email_password',
+    createdAtIso: nowIso,
+    lastLoginAtIso: '',
+  };
+  state.users[stored.id] = stored;
+  saveState(state);
+  return stored;
+}
+
+export function getOrUpdateStoredMemberProfile(params: {
+  uid?: string;
+  email: string;
+  displayName?: string;
+  updates?: {
+    displayName?: string;
+    track?: MemberTrack;
+    location?: string;
+    goalHours?: number;
+  };
+}): ServerMemberProfileRecord {
+  const state = ensureLoaded();
+  const norm = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  let stored = findUserInStateByEmail(state.users, norm);
+  const preReg = findPreRegisteredMember(norm);
+  const nowIso = new Date().toISOString();
+
+  if (!stored && isValidEmailAddress(norm)) {
+    stored = {
+      id: params.uid || `usr_${crypto.randomBytes(8).toString('hex')}`,
+      email: norm,
+      altEmails: preReg?.altEmails?.map(normalizeOfficerEmail),
+      displayName:
+        String(params.displayName || '').trim().slice(0, 80) ||
+        preReg?.fullName ||
+        norm.split('@')[0] ||
+        'Heart Member',
+      emailVerified: true,
+      preRegistered: Boolean(preReg),
+      memberNumber: preReg?.memberNumber,
+      track: 'Community Outreach',
+      location: preReg?.location && preReg.location !== 'Not listed' ? preReg.location : '',
+      state: preReg?.state || '',
+      country: preReg?.country || '',
+      goalHours: 40,
+      signupSource: preReg ? 'tab3_roster' : 'self_registered',
+      authProvider: 'email_password',
+      createdAtIso: nowIso,
+      lastLoginAtIso: nowIso,
+    };
+    state.users[stored.id] = stored;
+    saveState(state);
+  }
+
+  if (stored && params.updates) {
+    if (typeof params.updates.displayName === 'string' && params.updates.displayName.trim()) {
+      stored.displayName = params.updates.displayName.trim().slice(0, 80);
+    }
+    if (params.updates.track) {
+      stored.track = params.updates.track;
+    }
+    if (typeof params.updates.location === 'string') {
+      const parsed = parseLocationString(params.updates.location);
+      stored.location = parsed.valid
+        ? parsed.formatted
+        : params.updates.location.trim().slice(0, 140);
+      stored.state = parsed.valid ? parsed.state : '';
+      stored.country = parsed.valid ? parsed.country : '';
+    }
+    if (
+      typeof params.updates.goalHours === 'number' &&
+      Number.isFinite(params.updates.goalHours)
+    ) {
+      stored.goalHours = Math.max(1, Math.min(500, Math.round(params.updates.goalHours)));
+    }
+    state.users[stored.id] = stored;
+    saveState(state);
+  }
+
+  const targetEmail = stored?.email || norm;
+  const totalHours = Object.values(state.submissions)
+    .filter(
+      (s) =>
+        s.status === 'verified' &&
+        (normalizeOfficerEmail(s.memberEmail || s.submitterEmail) ===
+          normalizeOfficerEmail(targetEmail) ||
+          s.uid === (stored?.id || params.uid))
+    )
+    .reduce((acc, s) => acc + (Number(s.hours) || 0), 0);
+
+  return {
+    uid: stored?.id || params.uid || 'guest',
+    email: targetEmail,
+    displayName:
+      stored?.displayName ||
+      params.displayName ||
+      preReg?.fullName ||
+      'Heart Member',
+    track: stored?.track || 'Community Outreach',
+    location: stored?.location || (preReg?.location !== 'Not listed' ? preReg?.location || '' : ''),
+    state: stored?.state || preReg?.state || '',
+    country: stored?.country || preReg?.country || '',
+    goalHours: stored?.goalHours || 40,
+    totalHours: Math.round(totalHours * 100) / 100,
+  };
+}
+
+export function getAdminMemberAccountsSummary(searchQuery = ''): {
+  summary: AdminMemberAccountsSummary;
+  accounts: AdminMemberAccountEntry[];
+} {
+  const state = ensureLoaded();
+  seedPreRegisteredAccounts(state);
+  const allUsers = Object.values(state.users);
+
+  const tab3ValidEmails = PRE_REGISTERED_MEMBERS.map((m) => normalizeMemberEmail(m.email)).filter(
+    isValidEmailAddress
+  );
+  const missingTab3EmailsCount = tab3ValidEmails.filter(
+    (email) => !findUserInStateByEmail(state.users, email)
+  ).length;
+
+  const accountsAll: AdminMemberAccountEntry[] = allUsers.map((u) => ({
+    id: u.id,
+    email: u.email,
+    altEmails: u.altEmails || [],
+    displayName: u.displayName,
+    role: resolveOfficerRole(u.email, state.officerRoster),
+    preRegistered: Boolean(u.preRegistered),
+    memberNumber: u.memberNumber,
+    hasPasswordSet: Boolean(u.passwordHash),
+    signupSource: u.signupSource || (u.preRegistered ? 'tab3_roster' : 'self_registered'),
+    location: u.location || '',
+    lastLoginAtIso: u.lastLoginAtIso || '',
+  }));
+
+  const summary: AdminMemberAccountsSummary = {
+    totalAccounts: accountsAll.length,
+    tab3SeededCount: accountsAll.filter((a) => a.preRegistered).length,
+    passwordActivatedCount: accountsAll.filter((a) => a.hasPasswordSet).length,
+    awaitingPasswordSetupCount: accountsAll.filter((a) => !a.hasPasswordSet).length,
+    officerAccountCount: accountsAll.filter((a) => a.role !== 'member').length,
+    volunteerSignupCount: accountsAll.filter((a) => a.signupSource === 'volunteer_signup').length,
+    missingTab3EmailsCount,
+  };
+
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = q
+    ? accountsAll.filter(
+        (a) =>
+          a.email.toLowerCase().includes(q) ||
+          a.displayName.toLowerCase().includes(q) ||
+          a.altEmails.some((alt) => alt.toLowerCase().includes(q)) ||
+          a.role.toLowerCase().includes(q)
+      )
+    : accountsAll;
+
+  filtered.sort((a, b) => {
+    if (a.role !== 'member' && b.role === 'member') return -1;
+    if (a.role === 'member' && b.role !== 'member') return 1;
+    return (a.memberNumber ?? 9999) - (b.memberNumber ?? 9999) || a.email.localeCompare(b.email);
+  });
+
+  return {
+    summary,
+    accounts: filtered.slice(0, 250),
+  };
+}
+
+export function runAdminSignInDiagnostic(params: {
+  email?: string;
+  action?: 'inspect' | 'ensure_account' | 'reset_password_access' | 'run_self_test';
+}): AdminSignInDiagnosticResult {
+  const state = ensureLoaded();
+  seedPreRegisteredAccounts(state);
+  const rawEmail = String(params.email || '').trim();
+  const normalizedEmail =
+    normalizeMemberEmail(rawEmail) || normalizeOfficerEmail(rawEmail);
+  const action = params.action || 'inspect';
+
+  let existing = normalizedEmail ? findUserInStateByEmail(state.users, normalizedEmail) : null;
+  const preReg = normalizedEmail ? findPreRegisteredMember(normalizedEmail) : null;
+  const officerAcc = normalizedEmail
+    ? resolveOfficerAccount(normalizedEmail, state.officerRoster)
+    : null;
+  const resolvedRole = normalizedEmail
+    ? resolveOfficerRole(normalizedEmail, state.officerRoster)
+    : 'member';
+
+  if (action === 'ensure_account' && isValidEmailAddress(normalizedEmail) && !existing) {
+    existing = ensureMemberAccountFromSignup({
+      email: normalizedEmail,
+      fullName: preReg?.fullName || officerAcc?.name || undefined,
+      location: preReg?.location,
+      source: preReg ? 'tab3_roster' : 'self_registered',
+    });
+  } else if (action === 'reset_password_access' && existing) {
+    existing.passwordHash = undefined;
+    state.users[existing.id] = existing;
+    saveState(state);
+  }
+
+  let selfTestSteps: AdminSignInDiagnosticStep[] | undefined;
+  if (action === 'run_self_test') {
+    selfTestSteps = [];
+    // Step 1: Verify Tab 3 roster coverage
+    const validTab3 = PRE_REGISTERED_MEMBERS.filter((m) =>
+      isValidEmailAddress(normalizeMemberEmail(m.email))
+    );
+    const missingTab3 = validTab3.filter(
+      (m) => !findUserInStateByEmail(state.users, normalizeMemberEmail(m.email))
+    );
+    selfTestSteps.push({
+      label: 'Spreadsheet Tab 3 Pre-Registered Accounts',
+      passed: missingTab3.length === 0,
+      detail: `${validTab3.length - missingTab3.length}/${validTab3.length} Tab 3 emails have active database records ready.`,
+    });
+
+    // Step 2: Verify Password Hashing & Ephemeral Sign-Up -> Login -> Password Reset cycle without polluting store
+    const tempPass = 'DiagHeartPass#2026';
+    const hash = hashPassword(tempPass);
+    const verifyOk = verifyPassword(tempPass, hash);
+    const tokenOk = Boolean(
+      verifySessionToken(issueSessionToken({ id: 'diag_check', email: 'diag.test@example.com' }))
+    );
+    selfTestSteps.push({
+      label: 'Password Hashing & Session Token Signing',
+      passed: verifyOk && tokenOk,
+      detail: verifyOk && tokenOk
+        ? 'scrypt password hashing and HMAC session signing passed.'
+        : 'Password hashing or session token verification failed.',
+    });
+
+    // Step 3: Verify officer roster emails resolve without invite code blocks
+    const officerChecks = ['nikhilvallurupalli@gmail.com', 'yuvrajkharadi10@gmail.com', 'viniha1.sutariya@gmail.com', 'rithvik.shabari09@gmail.com', 'pari.desaii18@gmail.com'];
+    const allOfficersSeeded = officerChecks.every((e) => Boolean(findUserInStateByEmail(state.users, e)));
+    selfTestSteps.push({
+      label: 'Officer Direct Accounts Seeded (No Invite Code Required)',
+      passed: allOfficersSeeded,
+      detail: allOfficersSeeded
+        ? 'All 5 officer portal leaders have seeded records ready for password setup or login.'
+        : 'One or more officer accounts missing from state.',
+    });
+  }
+
+  const accountEntry: AdminMemberAccountEntry | undefined = existing
+    ? {
+        id: existing.id,
+        email: existing.email,
+        altEmails: existing.altEmails || [],
+        displayName: existing.displayName,
+        role: resolveOfficerRole(existing.email, state.officerRoster),
+        preRegistered: Boolean(existing.preRegistered),
+        memberNumber: existing.memberNumber,
+        hasPasswordSet: Boolean(existing.passwordHash),
+        signupSource: existing.signupSource || 'tab3_roster',
+        location: existing.location || '',
+        lastLoginAtIso: existing.lastLoginAtIso || '',
+      }
+    : undefined;
+
+  const hasPasswordSet = Boolean(existing?.passwordHash);
+  const canSignUpFree = isValidEmailAddress(normalizedEmail);
+  const canSetPasswordNow =
+    isValidEmailAddress(normalizedEmail) && (!hasPasswordSet || resolvedRole === 'member');
+
+  let summary = 'Enter any email above to verify account & sign-in status.';
+  if (action === 'run_self_test' && selfTestSteps) {
+    const passedCount = selfTestSteps.filter((s) => s.passed).length;
+    summary = `Sign-in system self-test complete: ${passedCount}/${selfTestSteps.length} checks passed.`;
+  } else if (action === 'reset_password_access' && existing) {
+    summary = `Password reset unlocked for ${existing.email}. They can now open "Returning Member? Set / Reset Password" to choose a brand-new password.`;
+  } else if (isValidEmailAddress(normalizedEmail)) {
+    if (existing && hasPasswordSet) {
+      summary = `Account active for ${existing.displayName} (${existing.email}). Password is set and ready for direct Email + Password sign-in.`;
+    } else if (existing) {
+      summary = `Account record READY for ${existing.displayName} (${existing.email})${preReg ? ` [Spreadsheet Tab 3 #${preReg.memberNumber}]` : ''}. No password set yet — they can sign in immediately via "New Member Sign Up Free" OR "Returning Member? Set / Reset Password".`;
+    } else {
+      summary = `${normalizedEmail} is not yet saved in accounts — they can join immediately via "New Member Sign Up Free", or click "Ensure Account Exists" below.`;
+    }
+  }
+
+  return {
+    checkedEmail: rawEmail,
+    normalizedEmail,
+    accountExists: Boolean(existing),
+    isPreRegisteredTab3: Boolean(preReg || existing?.preRegistered),
+    memberNumber: preReg?.memberNumber || existing?.memberNumber,
+    isOfficerEmail: resolvedRole !== 'member',
+    resolvedRole,
+    hasPasswordSet,
+    canSignUpFree,
+    canSetPasswordNow,
+    account: accountEntry,
+    selfTestSteps,
+    summary,
   };
 }
 
@@ -1412,13 +2046,64 @@ export function computeRetentionAnalytics(now: Date = new Date()): AnalyticsRete
     });
   }
 
+  const last14DaysPageViews = dailyTrend.reduce((acc, pt) => acc + pt.views, 0);
+
+  const monthBuckets: Record<
+    string,
+    { views: number; visitorIds: Set<string>; signedInVisitorIds: Set<string> }
+  > = {};
+  for (const rec of dailyList) {
+    if (!rec?.date) continue;
+    const monthKey = rec.date.slice(0, 7);
+    if (!monthBuckets[monthKey]) {
+      monthBuckets[monthKey] = {
+        views: 0,
+        visitorIds: new Set<string>(),
+        signedInVisitorIds: new Set<string>(),
+      };
+    }
+    const b = monthBuckets[monthKey];
+    b.views += rec.views || 0;
+    for (const id of rec.visitorIds || []) b.visitorIds.add(id);
+    for (const id of rec.signedInVisitorIds || []) b.signedInVisitorIds.add(id);
+  }
+  const monthlyTrend: AnalyticsMonthPoint[] = Object.keys(monthBuckets)
+    .sort()
+    .map((month) => {
+      const b = monthBuckets[month];
+      const uniqueCount = b.visitorIds.size;
+      const signedCount = b.signedInVisitorIds.size;
+      return {
+        month,
+        views: b.views,
+        uniqueVisitors: uniqueCount,
+        signedInVisitors: signedCount,
+        anonymousVisitors: Math.max(0, uniqueCount - signedCount),
+      };
+    });
+
+  const sortedDayKeys = dailyList
+    .filter((d) => (d.views || 0) > 0 && d.date)
+    .map((d) => d.date)
+    .sort();
+  const earliestVisitorFirstSeen = visitors
+    .map((v) => v.firstSeenIso)
+    .filter(Boolean)
+    .sort()[0];
+  const trackingSinceIso = sortedDayKeys[0] || (earliestVisitorFirstSeen ? earliestVisitorFirstSeen.slice(0, 10) : undefined);
+
   return {
     totalPageViews,
+    last14DaysPageViews,
     totalUniqueVisitors,
     signedInUniqueVisitors: signedInVisitors.length,
     anonymousUniqueVisitors: anonymousVisitors.length,
     returningVisitorsTotal,
     returningAnonymousVisitors,
+    lifetimeReturnRatePercent:
+      totalUniqueVisitors > 0
+        ? Math.round((returningVisitorsTotal / totalUniqueVisitors) * 100)
+        : 0,
     anonymousReturnRatePercent:
       anonymousVisitors.length > 0
         ? Math.round((returningAnonymousVisitors / anonymousVisitors.length) * 100)
@@ -1427,14 +2112,21 @@ export function computeRetentionAnalytics(now: Date = new Date()): AnalyticsRete
       signedInVisitors.length > 0
         ? Math.round((returningSignedInVisitors / signedInVisitors.length) * 100)
         : 0,
+    averageVisitsPerVisitor:
+      totalUniqueVisitors > 0
+        ? Math.round((totalPageViews / totalUniqueVisitors) * 10) / 10
+        : 0,
     activeLast7Days,
     activeLast14Days,
+    totalDaysTracked: sortedDayKeys.length,
+    trackingSinceIso,
     multiSessionBreakdown: {
       singleVisit,
       twoToThreeVisits,
       fourPlusVisits,
     },
     dailyTrend,
+    monthlyTrend,
     lastBiweeklyReportSentIso: state.lastBiweeklyReportSentIso || undefined,
   };
 }

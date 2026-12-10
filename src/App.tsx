@@ -154,19 +154,11 @@ export default function App() {
     useState<HourCategory>('Digital Graphic Design');
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string>('');
   const [memberLocation, setMemberLocation] = useState('');
-  const [showWelcomeModal, setShowWelcomeModal] = useState<boolean>(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') return false;
-    try {
-      return sessionStorage.getItem('ahu_welcome_dismissed') !== '1';
-    } catch {
-      return true;
-    }
-  });
+  const [showWelcomeModal, setShowWelcomeModal] = useState<boolean>(false);
   const [showOrganizerHub, setShowOrganizerHub] = useState(false);
   const [organizerHubTab, setOrganizerHubTab] = useState<AdminTab>('reports');
   const [showEmailExplorerModal, setShowEmailExplorerModal] = useState(false);
-  const [welcomeModalMode, setWelcomeModalMode] = useState<'signup' | 'existing'>(
+  const [welcomeModalMode, setWelcomeModalMode] = useState<'signup' | 'existing' | 'setup'>(
     'signup'
   );
   const [authError, setAuthError] = useState<string | null>(null);
@@ -208,7 +200,7 @@ export default function App() {
     }
   };
 
-  const openAuthModal = (mode: 'signup' | 'existing' = 'signup') => {
+  const openAuthModal = (mode: 'signup' | 'existing' | 'setup' = 'signup') => {
     setAuthError(null);
     setWelcomeModalMode(mode);
     setShowWelcomeModal(true);
@@ -430,6 +422,12 @@ export default function App() {
                 totalHours: Math.max(memberProfile.totalHours || 0, serverVerifiedHours),
               }
         );
+        if (memberProfile.track) {
+          setSelectedTrack(memberProfile.track);
+        }
+        if (memberProfile.location) {
+          setMemberLocation(memberProfile.location);
+        }
         setHourLogs(logs);
         setSiteStats(stats);
         await refreshReachAndChapters();

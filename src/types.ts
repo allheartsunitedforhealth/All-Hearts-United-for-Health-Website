@@ -469,7 +469,7 @@ export interface EventRsvpRecord {
 
 export type ArcadeGameId =
   | 'heart_catcher'
-  | 'pink_snake'
+  | 'pink_sudoku'
   | 'block_stacker'
   | 'bubble_pop';
 
@@ -490,23 +490,37 @@ export interface AnalyticsDayPoint {
   anonymousVisitors: number;
 }
 
+export interface AnalyticsMonthPoint {
+  month: string;
+  views: number;
+  uniqueVisitors: number;
+  signedInVisitors: number;
+  anonymousVisitors: number;
+}
+
 export interface AnalyticsRetentionSummary {
   totalPageViews: number;
+  last14DaysPageViews: number;
   totalUniqueVisitors: number;
   signedInUniqueVisitors: number;
   anonymousUniqueVisitors: number;
   returningVisitorsTotal: number;
   returningAnonymousVisitors: number;
+  lifetimeReturnRatePercent: number;
   anonymousReturnRatePercent: number;
   signedInReturnRatePercent: number;
+  averageVisitsPerVisitor: number;
   activeLast7Days: number;
   activeLast14Days: number;
+  totalDaysTracked: number;
+  trackingSinceIso?: string;
   multiSessionBreakdown: {
     singleVisit: number;
     twoToThreeVisits: number;
     fourPlusVisits: number;
   };
   dailyTrend: AnalyticsDayPoint[];
+  monthlyTrend: AnalyticsMonthPoint[];
   lastBiweeklyReportSentIso?: string;
 }
 
@@ -521,5 +535,64 @@ export interface AppSessionUser {
   memberNumber?: number;
   sessionToken?: string;
 }
+
+export interface ServerMemberProfileRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  track: MemberTrack;
+  location: string;
+  state: string;
+  country: string;
+  goalHours: number;
+  totalHours: number;
+}
+
+export interface AdminMemberAccountEntry {
+  id: string;
+  email: string;
+  altEmails: string[];
+  displayName: string;
+  role: OfficerRole;
+  preRegistered: boolean;
+  memberNumber?: number;
+  hasPasswordSet: boolean;
+  signupSource: string;
+  location: string;
+  lastLoginAtIso: string;
+}
+
+export interface AdminMemberAccountsSummary {
+  totalAccounts: number;
+  tab3SeededCount: number;
+  passwordActivatedCount: number;
+  awaitingPasswordSetupCount: number;
+  officerAccountCount: number;
+  volunteerSignupCount: number;
+  missingTab3EmailsCount: number;
+}
+
+export interface AdminSignInDiagnosticStep {
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface AdminSignInDiagnosticResult {
+  checkedEmail: string;
+  normalizedEmail: string;
+  accountExists: boolean;
+  isPreRegisteredTab3: boolean;
+  memberNumber?: number;
+  isOfficerEmail: boolean;
+  resolvedRole: OfficerRole;
+  hasPasswordSet: boolean;
+  canSignUpFree: boolean;
+  canSetPasswordNow: boolean;
+  account?: AdminMemberAccountEntry;
+  selfTestSteps?: AdminSignInDiagnosticStep[];
+  summary: string;
+}
+
 
 

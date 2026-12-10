@@ -418,11 +418,24 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(score1.status, 200);
     assert.equal(score1.json?.isPersonalBest, true);
 
+    const sudokuScore = await api('/api/games/scores', {
+      method: 'POST',
+      body: { playerName: 'SudokuHeart', gameId: 'pink_sudoku', score: 340 },
+    });
+    assert.equal(sudokuScore.status, 200);
+    assert.equal(sudokuScore.json?.isPersonalBest, true);
+
     const scoreList = await api('/api/games/scores?gameId=block_stacker');
     assert.equal(scoreList.status, 200);
     const board = scoreList.json?.scores as Array<{ playerName: string; score: number }>;
     assert.equal(board[0].playerName, 'PinkGamer');
     assert.equal(board[0].score, 420);
+
+    const sudokuList = await api('/api/games/scores?gameId=pink_sudoku');
+    assert.equal(sudokuList.status, 200);
+    const sudokuBoard = sudokuList.json?.scores as Array<{ playerName: string; score: number }>;
+    assert.equal(sudokuBoard[0].playerName, 'SudokuHeart');
+    assert.equal(sudokuBoard[0].score, 340);
 
     // 8. Non-signed-in visitor retention analytics & Executive Biweekly Report (Rithvik & Pari only)
     const anonVisit1 = await api('/api/analytics/visit', {
@@ -451,14 +464,24 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(rithvikAnalytics.status, 200);
     const analytics = rithvikAnalytics.json?.analytics as {
       totalPageViews: number;
+      last14DaysPageViews: number;
       anonymousUniqueVisitors: number;
       returningAnonymousVisitors: number;
+      lifetimeReturnRatePercent: number;
       anonymousReturnRatePercent: number;
+      averageVisitsPerVisitor: number;
+      totalDaysTracked: number;
+      monthlyTrend: Array<{ month: string; views: number; uniqueVisitors: number }>;
     };
     assert.equal(analytics.totalPageViews, 3);
+    assert.equal(analytics.last14DaysPageViews, 3);
     assert.equal(analytics.anonymousUniqueVisitors, 2);
     assert.equal(analytics.returningAnonymousVisitors, 1);
+    assert.equal(analytics.lifetimeReturnRatePercent, 50);
     assert.equal(analytics.anonymousReturnRatePercent, 50);
+    assert.equal(analytics.averageVisitsPerVisitor, 1.5);
+    assert.equal(analytics.totalDaysTracked, 1);
+    assert.ok(analytics.monthlyTrend.length >= 1);
 
     const biweeklyReportRes = await api('/api/reports/biweekly', { token: rithvikToken });
     assert.equal(biweeklyReportRes.status, 200);
@@ -472,8 +495,97 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.ok(report.htmlBody.includes('Guest Retention'));
     assert.ok(report.metrics.auditActionsCount >= 4);
     assert.equal(report.metrics.confirmedAttendanceCount, 1);
+
+    // 9. Verify EVERY Spreadsheet Tab 3 email is pre-seeded + Volunteer Signup auto-creates account + set-password & profile persistence work
+    const nikhilBlockedAccounts = await api('/api/admin/member-accounts', { token: nikhilToken });
+    assert.equal(nikhilBlockedAccounts.status, 403);
+
+    const adminAccountsBefore = await api('/api/admin/member-accounts', { token: rithvikToken });
+    assert.equal(adminAccountsBefore.status, 200);
+    const summaryBefore = adminAccountsBefore.json?.summary as {
+      totalAccounts: number;
+      tab3SeededCount: number;
+      missingTab3EmailsCount: number;
+    };
+    assert.ok(summaryBefore.tab3SeededCount >= 85);
+    assert.equal(summaryBefore.missingTab3EmailsCount, 0);
+
+    // Submitting Volunteer & Research Sign-ups creates an account record automatically
+    const notifySignup = await api('/api/notify', {
+      method: 'POST',
+      body: {
+        channel: 'Volunteer & Research Sign-ups',
+        subject: 'New signup',
+        senderName: 'Jordan Taylor',
+        senderEmail: 'jordan.taylor.new@example.com',
+        summary: 'Joined Outreach track',
+        fields: { location: 'Plano, TX, United States', selectedActivities: 'Outreach' },
+      },
+    });
+    assert.equal(notifySignup.status, 200);
+
+    // Returning Tab 3 member without password can use /api/auth/set-password directly
+    const tab3SetPass = await api('/api/auth/set-password', {
+      method: 'POST',
+      body: {
+        email: 'ishaxshah10@gmail.com',
+        password: 'IshaNewPassword123',
+      },
+    });
+    assert.equal(tab3SetPass.status, 200);
+    const ishaToken = String(tab3SetPass.json?.sessionToken || '');
+    assert.ok(ishaToken.length > 10);
+
+    // Profile persistence works for Email+Password accounts
+    const saveProfileRes = await api('/api/member/profile', {
+      method: 'POST',
+      token: ishaToken,
+      body: {
+        track: 'Cardio Research',
+        goalHours: 65,
+        location: 'Frisco, TX, United States',
+      },
+    });
+    assert.equal(saveProfileRes.status, 200);
+    const getProfileRes = await api('/api/member/profile', { token: ishaToken });
+    assert.equal(getProfileRes.status, 200);
+    const loadedProfile = getProfileRes.json?.profile as {
+      track: string;
+      goalHours: number;
+      location: string;
+    };
+    assert.equal(loadedProfile.track, 'Cardio Research');
+    assert.equal(loadedProfile.goalHours, 65);
+    assert.ok(loadedProfile.location.includes('Frisco'));
+
+    // Executive Admin live Sign-In Diagnostic & Self-Test
+    const selfTestRes = await api('/api/admin/check-signin', {
+      method: 'POST',
+      token: rithvikToken,
+      body: { action: 'run_self_test' },
+    });
+    assert.equal(selfTestRes.status, 200);
+    const selfTestResult = selfTestRes.json?.result as {
+      selfTestSteps?: Array<{ passed: boolean }>;
+    };
+    assert.ok((selfTestResult.selfTestSteps || []).length >= 3);
+    assert.ok((selfTestResult.selfTestSteps || []).every((s) => s.passed));
+
+    const inspectSignupAcc = await api('/api/admin/check-signin', {
+      method: 'POST',
+      token: rithvikToken,
+      body: { action: 'inspect', email: 'jordan.taylor.new@example.com' },
+    });
+    assert.equal(inspectSignupAcc.status, 200);
+    const inspectedResult = inspectSignupAcc.json?.result as {
+      accountExists?: boolean;
+      account?: { email?: string };
+    };
+    assert.equal(inspectedResult.accountExists, true);
+    assert.equal(inspectedResult.account?.email, 'jordan.taylor.new@example.com');
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+

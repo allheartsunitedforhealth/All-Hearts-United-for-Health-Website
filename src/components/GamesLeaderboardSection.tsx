@@ -1,18 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Award,
+  Eraser,
   Heart,
   Layers,
-  Pause,
-  Play,
+  LayoutGrid,
+  Lightbulb,
+  PenLine,
   RotateCcw,
-  Sparkles,
   Trophy,
   UserCheck,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { AppSessionUser, ArcadeGameId, GameScoreEntry } from '../types';
 import {
@@ -32,9 +31,9 @@ const GAME_META: Record<
     tagline: 'Glide your ribbon basket to scoop falling pink hearts and berry slow-mo charms.',
     unit: 'hearts',
   },
-  pink_snake: {
-    label: 'Cozy Pink Snake',
-    tagline: 'Guide a pastel rose snake to strawberry hearts with forgiving wrap-around walls.',
+  pink_sudoku: {
+    label: 'Pink Heart Sudoku',
+    tagline: 'Unwind with 6×6 Cozy or 9×9 Classic Sudoku featuring pencil notes and gentle hints.',
     unit: 'pts',
   },
   block_stacker: {
@@ -50,322 +49,595 @@ const GAME_META: Record<
 };
 
 // =========================================================================
-// MINI-GAME 2: COZY PINK SNAKE
+// MINI-GAME 2: PINK HEART SUDOKU (6x6 Cozy & 9x9 Classic)
 // =========================================================================
-const SNAKE_COLS = 20;
-const SNAKE_ROWS = 14;
 
-const CozyPinkSnakeGame: React.FC<{ onRoundComplete: (score: number) => void }> = ({
+type SudokuVariant = 6 | 9;
+
+interface GeneratedSudoku {
+  size: SudokuVariant;
+  boxRows: number;
+  boxCols: number;
+  solution: number[][];
+  givens: boolean[][];
+  initialGrid: number[][];
+}
+
+function shuffleArr<T>(items: T[]): T[] {
+  const copy = items.slice();
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function generateSudokuPuzzle(size: SudokuVariant): GeneratedSudoku {
+  const boxRows = size === 6 ? 2 : 3;
+  const boxCols = 3;
+
+  const baseGrid: number[][] =
+    size === 6
+      ? [
+          [1, 2, 3, 4, 5, 6],
+          [4, 5, 6, 1, 2, 3],
+          [2, 3, 1, 5, 6, 4],
+          [5, 6, 4, 2, 3, 1],
+          [3, 1, 2, 6, 4, 5],
+          [6, 4, 5, 3, 1, 2],
+        ]
+      : Array.from({ length: 9 }, (_, r) =>
+          Array.from({ length: 9 }, (__, c) => ((r % 3) * 3 + Math.floor(r / 3) + c) % 9 + 1)
+        );
+
+  const numBands = size / boxRows;
+  const numStacks = size / boxCols;
+  const bandOrder = shuffleArr(Array.from({ length: numBands }, (_, i) => i));
+  const stackOrder = shuffleArr(Array.from({ length: numStacks }, (_, i) => i));
+
+  const rowMap: number[] = [];
+  for (const b of bandOrder) {
+    const innerRows = shuffleArr(Array.from({ length: boxRows }, (_, i) => b * boxRows + i));
+    rowMap.push(...innerRows);
+  }
+  const colMap: number[] = [];
+  for (const s of stackOrder) {
+    const innerCols = shuffleArr(Array.from({ length: boxCols }, (_, i) => s * boxCols + i));
+    colMap.push(...innerCols);
+  }
+
+  const digitPerm = shuffleArr(Array.from({ length: size }, (_, i) => i + 1));
+  const solution = rowMap.map((r) => colMap.map((c) => digitPerm[baseGrid[r][c] - 1]));
+
+  const removeCount = size === 6 ? 18 : 42;
+  const allCoords = shuffleArr(
+    Array.from({ length: size * size }, (_, idx) => [Math.floor(idx / size), idx % size] as const)
+  );
+  const givens = solution.map((row) => row.map(() => true));
+  let removed = 0;
+  for (const [r, c] of allCoords) {
+    if (removed >= removeCount) break;
+    givens[r][c] = false;
+    removed += 1;
+  }
+
+  const initialGrid = solution.map((row, r) => row.map((val, c) => (givens[r][c] ? val : 0)));
+  return { size, boxRows, boxCols, solution, givens, initialGrid };
+}
+
+function playSoftSudokuTone(freq: number, enabled: boolean, duration = 0.08): void {
+  if (!enabled || typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + duration);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, duration * 1000 + 80);
+  } catch {
+    // Audio optional
+  }
+}
+
+function formatSudokuTime(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+const PinkSudokuGame: React.FC<{ onRoundComplete: (score: number) => void }> = ({
   onRoundComplete,
 }) => {
-  const [status, setStatus] = useState<'IDLE' | 'PLAYING' | 'PAUSED' | 'OVER'>('IDLE');
-  const [score, setScore] = useState(0);
+  const [variant, setVariant] = useState<SudokuVariant>(6);
+  const [puzzle, setPuzzle] = useState<GeneratedSudoku>(() => generateSudokuPuzzle(6));
+  const [grid, setGrid] = useState<number[][]>(() => puzzle.initialGrid.map((r) => r.slice()));
+  const [notes, setNotes] = useState<Record<string, number[]>>({});
+  const [selected, setSelected] = useState<{ r: number; c: number } | null>({ r: 0, c: 0 });
+  const [notesMode, setNotesMode] = useState(false);
+  const [hintsUsed, setHintsUsed] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [status, setStatus] = useState<'IDLE' | 'PLAYING' | 'COMPLETED'>('IDLE');
+  const [lastScore, setLastScore] = useState(0);
+  const [soundOn, setSoundOn] = useState(true);
   const [best, setBest] = useState(() => {
     try {
-      return Number(localStorage.getItem('ahu_snake_best') || 0);
+      return Number(localStorage.getItem('ahu_sudoku_best') || 0);
     } catch {
       return 0;
     }
   });
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
   const onCompleteRef = useRef(onRoundComplete);
   useEffect(() => {
     onCompleteRef.current = onRoundComplete;
   }, [onRoundComplete]);
 
-  const stateRef = useRef<{
-    snake: Array<{ x: number; y: number }>;
-    dir: { x: number; y: number };
-    nextDir: { x: number; y: number };
-    berry: { x: number; y: number };
-    score: number;
-  }>({
-    snake: [
-      { x: 10, y: 7 },
-      { x: 9, y: 7 },
-      { x: 8, y: 7 },
-    ],
-    dir: { x: 1, y: 0 },
-    nextDir: { x: 1, y: 0 },
-    berry: { x: 14, y: 7 },
-    score: 0,
-  });
-
-  const spawnBerry = (snake: Array<{ x: number; y: number }>) => {
-    const occupied = new Set(snake.map((s) => `${s.x},${s.y}`));
-    const free: Array<{ x: number; y: number }> = [];
-    for (let x = 0; x < SNAKE_COLS; x++) {
-      for (let y = 0; y < SNAKE_ROWS; y++) {
-        if (!occupied.has(`${x},${y}`)) free.push({ x, y });
-      }
-    }
-    return free[Math.floor(Math.random() * Math.max(1, free.length))] || { x: 4, y: 4 };
-  };
-
-  const startGame = () => {
-    const initialSnake = [
-      { x: 10, y: 7 },
-      { x: 9, y: 7 },
-      { x: 8, y: 7 },
-    ];
-    stateRef.current = {
-      snake: initialSnake,
-      dir: { x: 1, y: 0 },
-      nextDir: { x: 1, y: 0 },
-      berry: spawnBerry(initialSnake),
-      score: 0,
-    };
-    setScore(0);
+  const startNewGame = useCallback((nextSize: SudokuVariant) => {
+    const nextPuzzle = generateSudokuPuzzle(nextSize);
+    setVariant(nextSize);
+    setPuzzle(nextPuzzle);
+    setGrid(nextPuzzle.initialGrid.map((r) => r.slice()));
+    setNotes({});
+    setSelected({ r: 0, c: 0 });
+    setHintsUsed(0);
+    setElapsedSec(0);
+    setNotesMode(false);
     setStatus('PLAYING');
-  };
-
-  const changeDirection = useCallback((nx: number, ny: number) => {
-    const cur = stateRef.current.dir;
-    if (cur.x + nx === 0 && cur.y + ny === 0) return;
-    stateRef.current.nextDir = { x: nx, y: ny };
   }, []);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (status !== 'PLAYING') return;
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-        e.preventDefault();
-        changeDirection(0, -1);
-      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-        e.preventDefault();
-        changeDirection(0, 1);
-      } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
-        e.preventDefault();
-        changeDirection(-1, 0);
-      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-        e.preventDefault();
-        changeDirection(1, 0);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [status, changeDirection]);
+    if (status !== 'PLAYING') return;
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [status]);
 
-  const drawCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    const cellW = w / SNAKE_COLS;
-    const cellH = h / SNAKE_ROWS;
-
-    ctx.fillStyle = '#FFF5F8';
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle gingham-dot grid
-    ctx.fillStyle = 'rgba(251, 149, 175, 0.22)';
-    for (let x = 0; x < SNAKE_COLS; x++) {
-      for (let y = 0; y < SNAKE_ROWS; y++) {
-        ctx.beginPath();
-        ctx.arc((x + 0.5) * cellW, (y + 0.5) * cellH, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Berry target
-    const b = stateRef.current.berry;
-    ctx.fillStyle = '#C93262';
-    ctx.beginPath();
-    ctx.arc((b.x + 0.5) * cellW, (b.y + 0.5) * cellH, Math.min(cellW, cellH) * 0.34, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFE3EC';
-    ctx.beginPath();
-    ctx.arc((b.x + 0.4) * cellW, (b.y + 0.38) * cellH, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Snake segments
-    stateRef.current.snake.forEach((seg, idx) => {
-      const isHead = idx === 0;
-      ctx.fillStyle = isHead ? '#A82450' : idx % 2 === 0 ? '#FB95AF' : '#F47EA1';
-      const pad = isHead ? 2 : 3.5;
-      ctx.beginPath();
-      ctx.roundRect(
-        seg.x * cellW + pad,
-        seg.y * cellH + pad,
-        cellW - pad * 2,
-        cellH - pad * 2,
-        7
-      );
-      ctx.fill();
-    });
-  }, []);
-
-  useEffect(() => {
-    drawCanvas();
-  }, [drawCanvas]);
-
-  useEffect(() => {
-    if (status !== 'PLAYING') {
-      drawCanvas();
-      return;
-    }
-    const interval = window.setInterval(() => {
-      const st = stateRef.current;
-      st.dir = st.nextDir;
-      const head = st.snake[0];
-      const nextX = (head.x + st.dir.x + SNAKE_COLS) % SNAKE_COLS;
-      const nextY = (head.y + st.dir.y + SNAKE_ROWS) % SNAKE_ROWS;
-
-      const ateBerry = nextX === st.berry.x && nextY === st.berry.y;
-      const bodyToCheck = ateBerry ? st.snake : st.snake.slice(0, -1);
-      if (bodyToCheck.some((s) => s.x === nextX && s.y === nextY)) {
-        setStatus('OVER');
-        if (st.score > 0) {
-          onCompleteRef.current(st.score);
+  // Compute all row/column/box duplicate conflicts
+  const conflictKeys = useMemo(() => {
+    const conflicts = new Set<string>();
+    const { size, boxRows, boxCols } = puzzle;
+    for (let r = 0; r < size; r += 1) {
+      for (let c = 0; c < size; c += 1) {
+        const val = grid[r]?.[c] || 0;
+        if (!val) continue;
+        // Row check
+        for (let cc = 0; cc < size; cc += 1) {
+          if (cc !== c && grid[r][cc] === val) {
+            conflicts.add(`${r},${c}`);
+            conflicts.add(`${r},${cc}`);
+          }
         }
-        drawCanvas();
+        // Col check
+        for (let rr = 0; rr < size; rr += 1) {
+          if (rr !== r && grid[rr][c] === val) {
+            conflicts.add(`${r},${c}`);
+            conflicts.add(`${rr},${c}`);
+          }
+        }
+        // Box check
+        const br = Math.floor(r / boxRows) * boxRows;
+        const bc = Math.floor(c / boxCols) * boxCols;
+        for (let rr = br; rr < br + boxRows; rr += 1) {
+          for (let cc = bc; cc < bc + boxCols; cc += 1) {
+            if ((rr !== r || cc !== c) && grid[rr][cc] === val) {
+              conflicts.add(`${r},${c}`);
+              conflicts.add(`${rr},${cc}`);
+            }
+          }
+        }
+      }
+    }
+    return conflicts;
+  }, [grid, puzzle]);
+
+  const filledCount = useMemo(
+    () => grid.reduce((sum, row) => sum + row.filter((v) => v > 0).length, 0),
+    [grid]
+  );
+  const totalCells = puzzle.size * puzzle.size;
+
+  const checkForVictory = useCallback(
+    (nextGrid: number[][]) => {
+      const { size, boxRows, boxCols } = puzzle;
+      for (let r = 0; r < size; r += 1) {
+        for (let c = 0; c < size; c += 1) {
+          if (!nextGrid[r]?.[c]) return;
+        }
+      }
+      // Validate zero conflicts
+      for (let r = 0; r < size; r += 1) {
+        for (let c = 0; c < size; c += 1) {
+          const val = nextGrid[r][c];
+          for (let i = 0; i < size; i += 1) {
+            if (i !== c && nextGrid[r][i] === val) return;
+            if (i !== r && nextGrid[i][c] === val) return;
+          }
+          const br = Math.floor(r / boxRows) * boxRows;
+          const bc = Math.floor(c / boxCols) * boxCols;
+          for (let rr = br; rr < br + boxRows; rr += 1) {
+            for (let cc = bc; cc < bc + boxCols; cc += 1) {
+              if ((rr !== r || cc !== c) && nextGrid[rr][cc] === val) return;
+            }
+          }
+        }
+      }
+
+      const base = size === 9 ? 500 : 280;
+      const speedBonus = Math.max(0, (size === 9 ? 360 : 180) - elapsedSec);
+      const hintPenalty = hintsUsed * 35;
+      const finalScore = Math.max(100, base + speedBonus - hintPenalty);
+
+      setLastScore(finalScore);
+      setStatus('COMPLETED');
+      playSoftSudokuTone(587, soundOn, 0.14);
+      if (finalScore > best) {
+        setBest(finalScore);
+        try {
+          localStorage.setItem('ahu_sudoku_best', String(finalScore));
+        } catch {
+          // ignore
+        }
+      }
+      onCompleteRef.current(finalScore);
+    },
+    [puzzle, elapsedSec, hintsUsed, best, soundOn]
+  );
+
+  const placeDigit = useCallback(
+    (digit: number) => {
+      if (status !== 'PLAYING' || !selected) return;
+      if (digit < 0 || digit > puzzle.size) return;
+      const { r, c } = selected;
+      if (puzzle.givens[r][c]) return;
+      const key = `${r},${c}`;
+
+      if (digit === 0) {
+        const nextGrid = grid.map((row) => row.slice());
+        nextGrid[r][c] = 0;
+        setGrid(nextGrid);
+        setNotes((prev) => {
+          const copy = { ...prev };
+          delete copy[key];
+          return copy;
+        });
+        playSoftSudokuTone(280, soundOn, 0.05);
         return;
       }
 
-      const nextSnake = [{ x: nextX, y: nextY }, ...st.snake];
-      if (!ateBerry) {
-        nextSnake.pop();
-      } else {
-        st.score += 10;
-        setScore(st.score);
-        if (st.score > best) {
-          setBest(st.score);
-          try {
-            localStorage.setItem('ahu_snake_best', String(st.score));
-          } catch {
-            // ignore
-          }
-        }
-        st.berry = spawnBerry(nextSnake);
+      if (notesMode) {
+        setNotes((prev) => {
+          const current = prev[key] || [];
+          const next = current.includes(digit)
+            ? current.filter((n) => n !== digit)
+            : [...current, digit].sort((a, b) => a - b);
+          return { ...prev, [key]: next };
+        });
+        playSoftSudokuTone(420, soundOn, 0.05);
+        return;
       }
-      st.snake = nextSnake;
-      drawCanvas();
-    }, 145);
 
-    return () => window.clearInterval(interval);
-  }, [status, best, drawCanvas]);
+      const nextGrid = grid.map((row) => row.slice());
+      nextGrid[r][c] = nextGrid[r][c] === digit ? 0 : digit;
+      setGrid(nextGrid);
+      setNotes((prev) => {
+        if (!prev[key]) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+      playSoftSudokuTone(460 + digit * 24, soundOn, 0.07);
+      checkForVictory(nextGrid);
+    },
+    [status, selected, puzzle, grid, notesMode, soundOn, checkForVictory]
+  );
+
+  const useGentleHint = () => {
+    if (status !== 'PLAYING' || hintsUsed >= 3) return;
+    const candidates: Array<{ r: number; c: number }> = [];
+    for (let r = 0; r < puzzle.size; r += 1) {
+      for (let c = 0; c < puzzle.size; c += 1) {
+        if (!puzzle.givens[r][c] && grid[r][c] !== puzzle.solution[r][c]) {
+          candidates.push({ r, c });
+        }
+      }
+    }
+    if (candidates.length === 0) return;
+    const pick =
+      selected &&
+      !puzzle.givens[selected.r][selected.c] &&
+      grid[selected.r][selected.c] !== puzzle.solution[selected.r][selected.c]
+        ? selected
+        : candidates[Math.floor(Math.random() * candidates.length)];
+
+    const nextGrid = grid.map((row) => row.slice());
+    nextGrid[pick.r][pick.c] = puzzle.solution[pick.r][pick.c];
+    setGrid(nextGrid);
+    setSelected(pick);
+    setHintsUsed((h) => h + 1);
+    playSoftSudokuTone(523, soundOn, 0.1);
+    checkForVictory(nextGrid);
+  };
+
+  useEffect(() => {
+    if (status !== 'PLAYING') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (!selected) return;
+
+      if (e.key >= '1' && e.key <= String(puzzle.size)) {
+        e.preventDefault();
+        placeDigit(Number(e.key));
+      } else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') {
+        e.preventDefault();
+        placeDigit(0);
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setNotesMode((prev) => !prev);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelected((s) => (s ? { r: (s.r - 1 + puzzle.size) % puzzle.size, c: s.c } : { r: 0, c: 0 }));
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelected((s) => (s ? { r: (s.r + 1) % puzzle.size, c: s.c } : { r: 0, c: 0 }));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setSelected((s) => (s ? { r: s.r, c: (s.c - 1 + puzzle.size) % puzzle.size } : { r: 0, c: 0 }));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setSelected((s) => (s ? { r: s.r, c: (s.c + 1) % puzzle.size } : { r: 0, c: 0 }));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [status, selected, puzzle.size, placeDigit]);
+
+  const selectedVal = selected ? grid[selected.r]?.[selected.c] || 0 : 0;
 
   return (
-    <div className="bg-white border border-[#F5C6D6] rounded-2xl overflow-hidden shadow-xs">
+    <div
+      data-testid="pink-sudoku-game"
+      className="bg-white border border-[#F5C6D6] rounded-2xl overflow-hidden shadow-xs"
+    >
+      {/* Top HUD */}
       <div className="px-4 sm:px-5 py-3 bg-[#FFF9FB] border-b border-[#F5C6D6] flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4 tabular-nums">
           <span>
-            Score <strong className="font-mono text-sm text-[#B83260]">{score}</strong>
+            Filled <strong className="font-mono text-sm text-[#B83260]">{filledCount}/{totalCells}</strong>
+          </span>
+          <span className="text-[#F5C6D6]">·</span>
+          <span>
+            Time <strong className="font-mono text-sm text-[#2D141C]">{formatSudokuTime(elapsedSec)}</strong>
           </span>
           <span className="text-[#F5C6D6]">·</span>
           <span>
             Best <strong className="font-mono text-sm text-[#2D141C]">{best}</strong>
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          {status === 'PLAYING' && (
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 6x6 Cozy vs 9x9 Classic switch */}
+          <div className="inline-flex rounded-lg border border-[#F5C6D6] bg-white p-0.5 text-[11px]">
             <button
               type="button"
-              onClick={() => setStatus('PAUSED')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-[#F5C6D6] rounded-lg font-semibold text-[#2D141C] hover:bg-[#FFEBF2]"
+              onClick={() => startNewGame(6)}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                variant === 6
+                  ? 'bg-[#C93262] text-white'
+                  : 'text-[#6E4452] hover:text-[#2D141C]'
+              }`}
             >
-              <Pause className="w-3.5 h-3.5 text-[#C93262]" />
-              <span>Pause</span>
+              6×6 Cozy
             </button>
-          )}
-          {status === 'PAUSED' && (
             <button
               type="button"
-              onClick={() => setStatus('PLAYING')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#C93262] text-white rounded-lg font-semibold"
+              onClick={() => startNewGame(9)}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                variant === 9
+                  ? 'bg-[#C93262] text-white'
+                  : 'text-[#6E4452] hover:text-[#2D141C]'
+              }`}
             >
-              <Play className="w-3.5 h-3.5" />
-              <span>Resume</span>
+              9×9 Classic
             </button>
-          )}
+          </div>
+
+          <button
+            type="button"
+            aria-label={soundOn ? 'Mute Sudoku chimes' : 'Enable Sudoku chimes'}
+            onClick={() => setSoundOn((s) => !s)}
+            className="p-2 bg-white border border-[#F5C6D6] rounded-lg text-[#C93262] hover:bg-[#FFEBF2]"
+          >
+            {soundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+          </button>
+
           {status !== 'IDLE' && (
             <button
               type="button"
-              onClick={startGame}
+              onClick={() => startNewGame(variant)}
               className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-[#F5C6D6] rounded-lg font-semibold text-[#2D141C] hover:bg-[#FFEBF2]"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#C93262]" />
-              <span>Restart</span>
+              <span>New Puzzle</span>
             </button>
           )}
         </div>
       </div>
 
-      <div className="relative bg-[#FFEBF2]">
-        <canvas
-          ref={canvasRef}
-          width={640}
-          height={448}
-          aria-label="Cozy Pink Snake board"
-          className="w-full max-h-[360px] object-contain mx-auto block"
-        />
-        {(status === 'IDLE' || status === 'OVER' || status === 'PAUSED') && (
+      {/* Board + Controls Area */}
+      <div className="relative p-4 sm:p-6 bg-[#FFF5F8] flex flex-col items-center gap-4">
+        <div
+          role="grid"
+          aria-label={`${variant} by ${variant} Pink Heart Sudoku board`}
+          className="inline-grid border-2 border-[#B83260] rounded-xl overflow-hidden bg-white shadow-xs select-none"
+          style={{
+            gridTemplateColumns: `repeat(${puzzle.size}, minmax(0, 1fr))`,
+          }}
+        >
+          {grid.map((row, r) =>
+            row.map((val, c) => {
+              const isGiven = puzzle.givens[r][c];
+              const isSelected = selected?.r === r && selected?.c === c;
+              const sameUnit =
+                selected &&
+                (selected.r === r ||
+                  selected.c === c ||
+                  (Math.floor(selected.r / puzzle.boxRows) === Math.floor(r / puzzle.boxRows) &&
+                    Math.floor(selected.c / puzzle.boxCols) === Math.floor(c / puzzle.boxCols)));
+              const sameValue = selectedVal > 0 && val === selectedVal;
+              const hasConflict = conflictKeys.has(`${r},${c}`);
+              const cellNotes = notes[`${r},${c}`] || [];
+              const thickRight = (c + 1) % puzzle.boxCols === 0 && c < puzzle.size - 1;
+              const thickBottom = (r + 1) % puzzle.boxRows === 0 && r < puzzle.size - 1;
+
+              return (
+                <button
+                  key={`${r}-${c}`}
+                  type="button"
+                  role="gridcell"
+                  aria-label={`Row ${r + 1} Column ${c + 1}${val ? `, value ${val}` : ', empty'}${hasConflict ? ', duplicate conflict' : ''}`}
+                  onClick={() => setSelected({ r, c })}
+                  className={`relative flex items-center justify-center font-mono transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#801824] ${
+                    variant === 6
+                      ? 'w-11 h-11 sm:w-13 sm:h-13 text-lg sm:text-xl'
+                      : 'w-[34px] h-[34px] sm:w-11 sm:h-11 text-sm sm:text-lg'
+                  } ${thickRight ? 'border-r-2 border-r-[#B83260]' : 'border-r border-r-[#F5C6D6]'} ${
+                    thickBottom ? 'border-b-2 border-b-[#B83260]' : 'border-b border-b-[#F5C6D6]'
+                  } ${c === puzzle.size - 1 ? 'border-r-0' : ''} ${
+                    r === puzzle.size - 1 ? 'border-b-0' : ''
+                  } ${
+                    hasConflict
+                      ? 'bg-[#801824]/15 text-[#801824] font-bold underline decoration-[#801824]'
+                      : isSelected
+                        ? 'bg-[#FFE1EC] text-[#801824] ring-2 ring-inset ring-[#C93262]'
+                        : sameValue
+                          ? 'bg-[#FFD6E5] text-[#2D141C]'
+                          : sameUnit
+                            ? 'bg-[#FFF5F8] text-[#2D141C]'
+                            : isGiven
+                              ? 'bg-[#FFF9FB] text-[#2D141C]'
+                              : 'bg-white text-[#B83260]'
+                  } ${isGiven ? 'font-bold' : 'font-semibold'}`}
+                >
+                  {hasConflict && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0.5 right-1 text-[9px] font-sans font-bold text-[#801824]"
+                    >
+                      !
+                    </span>
+                  )}
+                  {val > 0 ? (
+                    <span>{val}</span>
+                  ) : cellNotes.length > 0 ? (
+                    <div
+                      className={`grid w-full h-full p-0.5 text-[9px] leading-none text-[#6E4452] font-normal ${
+                        variant === 6 ? 'grid-cols-3' : 'grid-cols-3'
+                      }`}
+                    >
+                      {Array.from({ length: variant }, (_, idx) => idx + 1).map((n) => (
+                        <span key={n} className="flex items-center justify-center">
+                          {cellNotes.includes(n) ? n : ''}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Digit Keypad + Cozy Helpers */}
+        <div className="w-full max-w-md space-y-2.5">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {Array.from({ length: variant }, (_, idx) => idx + 1).map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => placeDigit(num)}
+                className="min-w-[40px] sm:min-w-[42px] h-11 px-2 rounded-xl bg-white border border-[#F5C6D6] font-mono text-base font-bold text-[#2D141C] hover:bg-[#FFEBF2] hover:border-[#C93262] active:scale-95 transition-all"
+              >
+                {num}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setNotesMode((n) => !n)}
+              aria-pressed={notesMode}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border font-semibold transition-colors ${
+                notesMode
+                  ? 'bg-[#C93262] text-white border-[#C93262]'
+                  : 'bg-white text-[#2D141C] border-[#F5C6D6] hover:bg-[#FFEBF2]'
+              }`}
+            >
+              <PenLine className="w-3.5 h-3.5" />
+              <span>{notesMode ? 'Notes On' : 'Pencil Notes'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => placeDigit(0)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-white border border-[#F5C6D6] text-[#2D141C] font-semibold hover:bg-[#FFEBF2]"
+            >
+              <Eraser className="w-3.5 h-3.5 text-[#C93262]" />
+              <span>Erase</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={hintsUsed >= 3 || status !== 'PLAYING'}
+              onClick={useGentleHint}
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-white border border-[#F5C6D6] text-[#2D141C] font-semibold hover:bg-[#FFEBF2] disabled:opacity-50"
+            >
+              <Lightbulb className="w-3.5 h-3.5 text-[#C93262]" />
+              <span>Hint ({Math.max(0, 3 - hintsUsed)} left)</span>
+            </button>
+          </div>
+        </div>
+
+        {(status === 'IDLE' || status === 'COMPLETED') && (
           <div className="absolute inset-0 bg-[#FFF5F8]/88 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="max-w-xs w-full bg-white border border-[#F5C6D6] rounded-2xl p-5 text-center space-y-3">
+            <div className="max-w-xs w-full bg-white border border-[#F5C6D6] rounded-2xl p-5 text-center space-y-3 shadow-sm">
               <h3 className="font-serif text-2xl font-semibold text-[#2D141C]">
-                {status === 'OVER'
-                  ? `Score: ${score} pts`
-                  : status === 'PAUSED'
-                    ? 'Snake Paused'
-                    : 'Cozy Pink Snake'}
+                {status === 'COMPLETED' ? `Solved! +${lastScore} pts` : 'Pink Heart Sudoku'}
               </h3>
               <p className="text-xs text-[#6E4452] leading-relaxed">
-                {status === 'OVER'
-                  ? 'Sweet run! Wrap-around walls keep things gentle—avoid bumping your own ribbon tail.'
-                  : 'Use Arrow Keys / WASD or the tap pad below to collect strawberry hearts (+10 each).'}
+                {status === 'COMPLETED'
+                  ? `You completed the ${variant}×${variant} board in ${formatSudokuTime(elapsedSec)} with ${hintsUsed} hint${hintsUsed === 1 ? '' : 's'}.`
+                  : 'Fill every row, column, and pink-bordered box with unique digits. Choose 6×6 Cozy for a gentle break or 9×9 Classic for a full challenge.'}
               </p>
-              <button
-                type="button"
-                onClick={status === 'PAUSED' ? () => setStatus('PLAYING') : startGame}
-                className="w-full py-2.5 px-4 bg-[#C93262] text-white text-xs font-semibold rounded-xl hover:bg-[#A82450]"
-              >
-                {status === 'PAUSED' ? 'Resume Snake' : status === 'OVER' ? 'Play Again' : 'Start Snake'}
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  onClick={() => startNewGame(variant)}
+                  className="flex-1 py-2.5 px-4 min-h-[42px] bg-[#C93262] text-white text-xs font-semibold rounded-xl hover:bg-[#A82450]"
+                >
+                  {status === 'COMPLETED' ? 'Play Again' : `Start ${variant}×${variant} Sudoku`}
+                </button>
+              </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* Tap D-Pad for Mobile & Relaxed Mouse Play */}
-      <div className="px-4 py-3 bg-[#FFF9FB] border-t border-[#F5C6D6] flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-[#6E4452]">Walls wrap around · Each berry +10 pts</p>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="Snake Left"
-            onClick={() => changeDirection(-1, 0)}
-            className="w-11 h-10 flex items-center justify-center rounded-lg bg-white border border-[#F5C6D6] hover:bg-[#FFEBF2]"
-          >
-            <ArrowLeft className="w-4 h-4 text-[#C93262]" />
-          </button>
-          <button
-            type="button"
-            aria-label="Snake Up"
-            onClick={() => changeDirection(0, -1)}
-            className="w-11 h-10 flex items-center justify-center rounded-lg bg-white border border-[#F5C6D6] hover:bg-[#FFEBF2]"
-          >
-            <ArrowUp className="w-4 h-4 text-[#C93262]" />
-          </button>
-          <button
-            type="button"
-            aria-label="Snake Down"
-            onClick={() => changeDirection(0, 1)}
-            className="w-11 h-10 flex items-center justify-center rounded-lg bg-white border border-[#F5C6D6] hover:bg-[#FFEBF2]"
-          >
-            <ArrowDown className="w-4 h-4 text-[#C93262]" />
-          </button>
-          <button
-            type="button"
-            aria-label="Snake Right"
-            onClick={() => changeDirection(1, 0)}
-            className="w-11 h-10 flex items-center justify-center rounded-lg bg-white border border-[#F5C6D6] hover:bg-[#FFEBF2]"
-          >
-            <ArrowRight className="w-4 h-4 text-[#C93262]" />
-          </button>
-        </div>
+      <div className="px-4 py-3 bg-[#FFF9FB] border-t border-[#F5C6D6] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E4452]">
+        <span>Tap a square &amp; pick a number · Press N for Pencil Notes</span>
+        <span>{conflictKeys.size > 0 ? `${conflictKeys.size} conflict cell(s) marked (!)` : 'No conflicts'}</span>
       </div>
     </div>
   );
@@ -993,7 +1265,7 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
           {(
             [
               { id: 'heart_catcher', icon: Heart },
-              { id: 'pink_snake', icon: Sparkles },
+              { id: 'pink_sudoku', icon: LayoutGrid },
               { id: 'block_stacker', icon: Layers },
               { id: 'bubble_pop', icon: Award },
             ] as const
@@ -1038,9 +1310,9 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
                 onScoreSubmitted={(score) => void handleReportScore('heart_catcher', score)}
               />
             )}
-            {activeGame === 'pink_snake' && (
-              <CozyPinkSnakeGame
-                onRoundComplete={(score) => void handleReportScore('pink_snake', score)}
+            {activeGame === 'pink_sudoku' && (
+              <PinkSudokuGame
+                onRoundComplete={(score) => void handleReportScore('pink_sudoku', score)}
               />
             )}
             {activeGame === 'block_stacker' && (

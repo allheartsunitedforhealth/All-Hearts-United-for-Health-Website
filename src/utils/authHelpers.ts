@@ -1,7 +1,38 @@
-import type { AppSessionUser } from '../types';
+import type {
+  AdminMemberAccountEntry,
+  AdminMemberAccountsSummary,
+  AppSessionUser,
+  MemberTrack,
+} from '../types';
+import {
+  findPreRegisteredMember,
+  normalizeMemberEmail,
+  PRE_REGISTERED_MEMBERS,
+} from '../data/preRegisteredMembers';
+import {
+  DEFAULT_OFFICER_ROSTER,
+  normalizeOfficerEmail,
+  resolveOfficerAccount,
+  resolveOfficerRole,
+} from './rbac';
 
 let inMemoryServerSessionToken: string | null = null;
 const VISITOR_ID_STORAGE_KEY = 'ahu_visitor_id_v1';
+const LOCAL_ACCOUNTS_STORAGE_KEY = 'ahu_static_accounts_v1';
+const LOCAL_SESSION_STORAGE_KEY = 'ahu_static_session_v1';
+
+interface LocalStaticAccount {
+  id: string;
+  email: string;
+  altEmails?: string[];
+  displayName: string;
+  passwordDigest?: string;
+  preRegistered: boolean;
+  memberNumber?: number;
+  track?: MemberTrack;
+  location?: string;
+  lastLoginAtIso?: string;
+}
 
 export function setServerSessionToken(token: string | null): void {
   inMemoryServerSessionToken = token && token.trim() ? token.trim() : null;
@@ -69,14 +100,14 @@ export function formatGoogleAuthError(
   switch (code) {
     case 'auth/popup-blocked':
       return inIframe
-        ? 'Your browser blocked the Google sign-in popup inside this preview. Use Email + Password sign-in above (no domain setup needed), or allow popups.'
-        : 'Your browser blocked the Google sign-in popup. Use Email + Password sign-in above, or click "Try Redirect Sign-In".';
+        ? 'Your browser blocked the Google sign-in popup inside this preview. Open the site in a new tab or use Email + Password sign-in right above.'
+        : 'Your browser blocked the Google sign-in popup. Use Email + Password sign-in right above, or click "Try Redirect Sign-In".';
     case 'auth/popup-closed-by-user':
       return 'The Google sign-in window was closed before finishing. Try again, or sign in instantly with Email + Password above.';
     case 'auth/cancelled-popup-request':
       return 'Another sign-in popup was already open. Please wait a moment or sign in with Email + Password above.';
     case 'auth/unauthorized-domain':
-      return `Google Sign-In is waiting on Firebase domain allowlisting for "${hostname || 'this domain'}". Use Email + Password or 6-Digit Email Code right above to sign in or activate your account immediately.`;
+      return `Google Sign-In is unavailable on "${hostname || 'this domain'}" until it is added under Firebase Authorized domains. Use Email + Password or "Returning Member? Set / Reset Password" right above to sign in or register immediately.`;
     case 'auth/operation-not-allowed':
       return 'Google Sign-In is disabled in Firebase Console. Sign in immediately using Email + Password above.';
     case 'auth/operation-not-supported-in-this-environment':
@@ -85,13 +116,187 @@ export function formatGoogleAuthError(
       return 'Network error while reaching Google Sign-In. You can use Email + Password sign-in above instead.';
     case 'auth/user-disabled':
       return 'This Google account has been disabled in Firebase Authentication.';
+    case 'auth/access-denied':
+      return 'Google Sign-In is currently restricted to approved Google Cloud OAuth test users. Sign in or register immediately using Email + Password above.';
     default: {
       if (error instanceof Error && error.message.trim()) {
+        if (/verification process|access blocked|access_denied/i.test(error.message)) {
+          return 'Google Sign-In is restricted to approved Google Cloud OAuth test users. Sign in immediately using Email + Password above.';
+        }
         return error.message;
       }
       return 'Google sign-in could not be completed. Use Email + Password sign-in above for instant access.';
     }
   }
+}
+
+export function isNonJsonBackendFallback(res: Response | null): boolean {
+  if (!res) return true;
+  if (res.status === 404 || res.status === 405) return true;
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (contentType && !contentType.includes('application/json')) return true;
+  return false;
+}
+
+async function hashLocalPassword(password: string, salt?: string): Promise<string> {
+  const useSalt =
+    salt ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : Math.random().toString(36).slice(2, 18));
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(`${useSalt}:${password}`);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `${useSalt}:${hex}`;
+  }
+  // Minimal deterministic fallback if crypto.subtle unavailable in non-HTTPS contexts
+  let hash = 0;
+  const input = `${useSalt}:${password}`;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = (hash * 31 + input.charCodeAt(i)) >>> 0;
+  }
+  return `${useSalt}:${hash.toString(16)}`;
+}
+
+async function verifyLocalPassword(password: string, storedDigest: string): Promise<boolean> {
+  const [salt] = storedDigest.split(':');
+  if (!salt) return false;
+  const computed = await hashLocalPassword(password, salt);
+  return computed === storedDigest;
+}
+
+function loadSeededLocalAccounts(): Record<string, LocalStaticAccount> {
+  let map: Record<string, LocalStaticAccount> = {};
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage?.getItem(LOCAL_ACCOUNTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, LocalStaticAccount>;
+        if (parsed && typeof parsed === 'object') map = parsed;
+      }
+    } catch {
+      map = {};
+    }
+  }
+
+  let changed = false;
+  PRE_REGISTERED_MEMBERS.forEach((entry, idx) => {
+    const email = normalizeMemberEmail(entry.email);
+    if (!email || !email.includes('@')) return;
+    if (!map[email]) {
+      map[email] = {
+        id: `pre_${entry.id}`,
+        email,
+        altEmails: entry.altEmails?.map(normalizeMemberEmail).filter(Boolean),
+        displayName: entry.fullName,
+        preRegistered: true,
+        memberNumber: entry.memberNumber ?? idx + 1,
+        location: entry.location !== 'Not listed' ? entry.location : '',
+      };
+      changed = true;
+    }
+  });
+
+  DEFAULT_OFFICER_ROSTER.forEach((off) => {
+    const primary = normalizeOfficerEmail(off.emails[0]);
+    if (!primary) return;
+    if (!map[primary]) {
+      map[primary] = {
+        id: `off_${off.id}`,
+        email: primary,
+        altEmails: off.emails.slice(1).map(normalizeOfficerEmail),
+        displayName: off.name,
+        preRegistered: true,
+      };
+      changed = true;
+    }
+  });
+
+  if (changed && typeof window !== 'undefined') {
+    try {
+      window.localStorage?.setItem(LOCAL_ACCOUNTS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return map;
+}
+
+function saveLocalAccounts(map: Record<string, LocalStaticAccount>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.setItem(LOCAL_ACCOUNTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function findLocalAccountByEmail(
+  map: Record<string, LocalStaticAccount>,
+  rawEmail: string
+): LocalStaticAccount | null {
+  const normMember = normalizeMemberEmail(rawEmail);
+  const normOfficer = normalizeOfficerEmail(rawEmail);
+  if (!normMember && !normOfficer) return null;
+  if (normMember && map[normMember]) return map[normMember];
+  if (normOfficer && map[normOfficer]) return map[normOfficer];
+  for (const acc of Object.values(map)) {
+    const alts = acc.altEmails || [];
+    if (
+      alts.some(
+        (alt) =>
+          normalizeMemberEmail(alt) === normMember ||
+          normalizeOfficerEmail(alt) === normOfficer
+      )
+    ) {
+      return acc;
+    }
+  }
+  return null;
+}
+
+function toLocalSessionUser(acc: LocalStaticAccount): AppSessionUser {
+  return {
+    uid: acc.id,
+    email: acc.email,
+    displayName: acc.displayName,
+    emailVerified: true,
+    authProvider: 'email_password',
+    role: resolveOfficerRole(acc.email, DEFAULT_OFFICER_ROSTER),
+    preRegistered: acc.preRegistered,
+    memberNumber: acc.memberNumber,
+    sessionToken: `local_${acc.id}`,
+  };
+}
+
+function saveLocalSession(user: AppSessionUser | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (user) {
+      window.localStorage?.setItem(LOCAL_SESSION_STORAGE_KEY, JSON.stringify(user));
+      setServerSessionToken(user.sessionToken || `local_${user.uid}`);
+    } else {
+      window.localStorage?.removeItem(LOCAL_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadLocalSession(): AppSessionUser | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage?.getItem(LOCAL_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AppSessionUser;
+    if (parsed && parsed.email) return parsed;
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export async function fetchCurrentServerSession(): Promise<AppSessionUser | null> {
@@ -101,7 +306,10 @@ export async function fetchCurrentServerSession(): Promise<AppSessionUser | null
       headers.Authorization = `Bearer ${inMemoryServerSessionToken}`;
     }
     const res = await fetch('/api/auth/me', { headers, credentials: 'same-origin' });
-    if (!res.ok) return null;
+    if (isNonJsonBackendFallback(res)) {
+      return loadLocalSession();
+    }
+    if (!res.ok) return loadLocalSession();
     const json = (await res.json()) as {
       ok?: boolean;
       user?: AppSessionUser | null;
@@ -112,39 +320,63 @@ export async function fetchCurrentServerSession(): Promise<AppSessionUser | null
     }
     return json.user || null;
   } catch {
-    return null;
+    return loadLocalSession();
   }
 }
 
 export async function checkEmailRosterStatus(email: string): Promise<{
   hasPasswordAccount: boolean;
+  accountExists?: boolean;
   isPreRegisteredMember: boolean;
   preRegisteredName: string | null;
   isOfficerEmail: boolean;
   firstRunAdminClaimOpen: boolean;
 } | null> {
-  try {
-    const res = await fetch(`/api/auth/check-roster?email=${encodeURIComponent(email.trim())}`);
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      ok?: boolean;
-      hasPasswordAccount?: boolean;
-      isPreRegisteredMember?: boolean;
-      preRegisteredName?: string | null;
-      isOfficerEmail?: boolean;
-      firstRunAdminClaimOpen?: boolean;
-    };
-    if (!json.ok) return null;
-    return {
-      hasPasswordAccount: Boolean(json.hasPasswordAccount),
-      isPreRegisteredMember: Boolean(json.isPreRegisteredMember),
-      preRegisteredName: json.preRegisteredName || null,
-      isOfficerEmail: Boolean(json.isOfficerEmail),
-      firstRunAdminClaimOpen: Boolean(json.firstRunAdminClaimOpen),
-    };
-  } catch {
+  const trimmed = email.trim();
+  if (!trimmed.includes('@') && normalizeMemberEmail(trimmed) !== 'arjunallu0605@gmail.com') {
     return null;
   }
+  try {
+    const res = await fetch(`/api/auth/check-roster?email=${encodeURIComponent(trimmed)}`);
+    if (!isNonJsonBackendFallback(res)) {
+      if (!res.ok) return null;
+      const json = (await res.json()) as {
+        ok?: boolean;
+        hasPasswordAccount?: boolean;
+        accountExists?: boolean;
+        isPreRegisteredMember?: boolean;
+        preRegisteredName?: string | null;
+        isOfficerEmail?: boolean;
+        firstRunAdminClaimOpen?: boolean;
+      };
+      if (!json.ok) return null;
+      return {
+        hasPasswordAccount: Boolean(json.hasPasswordAccount),
+        accountExists: Boolean(json.accountExists ?? json.isPreRegisteredMember),
+        isPreRegisteredMember: Boolean(json.isPreRegisteredMember),
+        preRegisteredName: json.preRegisteredName || null,
+        isOfficerEmail: Boolean(json.isOfficerEmail),
+        firstRunAdminClaimOpen: Boolean(json.firstRunAdminClaimOpen),
+      };
+    }
+  } catch {
+    // Fall through to local static roster lookup
+  }
+
+  const localMap = loadSeededLocalAccounts();
+  const localAcc = findLocalAccountByEmail(localMap, trimmed);
+  const preMatch = findPreRegisteredMember(trimmed);
+  const officerMatch = resolveOfficerAccount(trimmed, DEFAULT_OFFICER_ROSTER);
+  const role = resolveOfficerRole(trimmed, DEFAULT_OFFICER_ROSTER);
+  return {
+    hasPasswordAccount: Boolean(localAcc?.passwordDigest),
+    accountExists: Boolean(localAcc || preMatch || officerMatch),
+    isPreRegisteredMember: Boolean(preMatch || localAcc?.preRegistered),
+    preRegisteredName:
+      localAcc?.displayName || preMatch?.fullName || officerMatch?.name || null,
+    isOfficerEmail: role !== 'member',
+    firstRunAdminClaimOpen: false,
+  };
 }
 
 export async function registerServerEmailUser(params: {
@@ -153,50 +385,225 @@ export async function registerServerEmailUser(params: {
   displayName?: string;
   verificationCode?: string;
   officerInviteCode?: string;
+  track?: MemberTrack;
+  location?: string;
 }): Promise<AppSessionUser> {
-  const res = await fetch('/api/auth/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
-    credentials: 'same-origin',
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    user?: AppSessionUser;
-    sessionToken?: string;
-    error?: string;
-  };
-  if (!res.ok || !json.user || !json.sessionToken) {
-    throw new Error(json.error || 'Could not register account.');
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
+      credentials: 'same-origin',
+      body: JSON.stringify(params),
+    });
+  } catch {
+    res = null;
   }
-  setServerSessionToken(json.sessionToken);
-  return json.user;
+
+  if (!isNonJsonBackendFallback(res) && res) {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      user?: AppSessionUser;
+      sessionToken?: string;
+      error?: string;
+    };
+    if (!res.ok || !json.user || !json.sessionToken) {
+      throw new Error(json.error || 'Could not register account.');
+    }
+    setServerSessionToken(json.sessionToken);
+    return json.user;
+  }
+
+  // Static hosting / offline fallback
+  const norm = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  if (!norm.includes('@')) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (!params.password || params.password.length < 6) {
+    throw new Error('Password must be at least 6 characters long.');
+  }
+  const map = loadSeededLocalAccounts();
+  const existing = findLocalAccountByEmail(map, norm);
+  if (existing && existing.passwordDigest) {
+    const matched = await verifyLocalPassword(params.password, existing.passwordDigest);
+    if (!matched) {
+      throw new Error(
+        'An account with this email already has a password and it did not match. Enter your saved password or use "Returning Member? Set / Reset Password".'
+      );
+    }
+    existing.lastLoginAtIso = new Date().toISOString();
+    map[existing.email] = existing;
+    saveLocalAccounts(map);
+    const sessionUser = toLocalSessionUser(existing);
+    saveLocalSession(sessionUser);
+    return sessionUser;
+  }
+
+  const preMatch = findPreRegisteredMember(norm);
+  const officerMatch = resolveOfficerAccount(norm, DEFAULT_OFFICER_ROSTER);
+  const passwordDigest = await hashLocalPassword(params.password);
+  const acc: LocalStaticAccount = {
+    id: existing?.id || `loc_${Date.now().toString(36)}`,
+    email: preMatch ? normalizeOfficerEmail(preMatch.email) : existing?.email || norm,
+    altEmails: preMatch?.altEmails?.map(normalizeMemberEmail) || existing?.altEmails,
+    displayName:
+      params.displayName?.trim() ||
+      existing?.displayName ||
+      preMatch?.fullName ||
+      officerMatch?.name ||
+      norm.split('@')[0] ||
+      'Heart Member',
+    passwordDigest,
+    preRegistered: Boolean(preMatch || existing?.preRegistered),
+    memberNumber: preMatch?.memberNumber || existing?.memberNumber,
+    track: params.track || existing?.track || 'Community Outreach',
+    location: params.location?.trim() || existing?.location || preMatch?.location || '',
+    lastLoginAtIso: new Date().toISOString(),
+  };
+  map[acc.email] = acc;
+  saveLocalAccounts(map);
+  const sessionUser = toLocalSessionUser(acc);
+  saveLocalSession(sessionUser);
+  return sessionUser;
+}
+
+export async function setServerMemberPassword(params: {
+  email: string;
+  password: string;
+  displayName?: string;
+  verificationCode?: string;
+}): Promise<AppSessionUser> {
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/auth/set-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
+      credentials: 'same-origin',
+      body: JSON.stringify(params),
+    });
+  } catch {
+    res = null;
+  }
+
+  if (!isNonJsonBackendFallback(res) && res) {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      user?: AppSessionUser;
+      sessionToken?: string;
+      error?: string;
+    };
+    if (!res.ok || !json.user || !json.sessionToken) {
+      throw new Error(json.error || 'Could not update password.');
+    }
+    setServerSessionToken(json.sessionToken);
+    return json.user;
+  }
+
+  // Static hosting / offline fallback
+  const norm = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  if (!norm.includes('@')) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (!params.password || params.password.length < 6) {
+    throw new Error('New password must be at least 6 characters long.');
+  }
+  const map = loadSeededLocalAccounts();
+  const existing = findLocalAccountByEmail(map, norm);
+  const preMatch = findPreRegisteredMember(norm);
+  const officerMatch = resolveOfficerAccount(norm, DEFAULT_OFFICER_ROSTER);
+  const role = resolveOfficerRole(existing?.email || norm, DEFAULT_OFFICER_ROSTER);
+  if (existing?.passwordDigest && role !== 'member') {
+    const matched = await verifyLocalPassword(params.password, existing.passwordDigest);
+    if (!matched) {
+      throw new Error(
+        'This officer account already has a saved password. Sign in with that password on the Sign In tab.'
+      );
+    }
+  }
+  const passwordDigest = await hashLocalPassword(params.password);
+  const acc: LocalStaticAccount = {
+    id: existing?.id || `loc_${Date.now().toString(36)}`,
+    email: preMatch ? normalizeOfficerEmail(preMatch.email) : existing?.email || norm,
+    altEmails: preMatch?.altEmails?.map(normalizeMemberEmail) || existing?.altEmails,
+    displayName:
+      params.displayName?.trim() ||
+      existing?.displayName ||
+      preMatch?.fullName ||
+      officerMatch?.name ||
+      norm.split('@')[0] ||
+      'Heart Member',
+    passwordDigest,
+    preRegistered: Boolean(preMatch || existing?.preRegistered),
+    memberNumber: preMatch?.memberNumber || existing?.memberNumber,
+    track: existing?.track || 'Community Outreach',
+    location: existing?.location || preMatch?.location || '',
+    lastLoginAtIso: new Date().toISOString(),
+  };
+  map[acc.email] = acc;
+  saveLocalAccounts(map);
+  const sessionUser = toLocalSessionUser(acc);
+  saveLocalSession(sessionUser);
+  return sessionUser;
 }
 
 export async function loginServerEmailUser(params: {
   email: string;
   password: string;
 }): Promise<AppSessionUser> {
-  const res = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
-    credentials: 'same-origin',
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    user?: AppSessionUser;
-    sessionToken?: string;
-    error?: string;
-    needsActivation?: boolean;
-  };
-  if (!res.ok || !json.user || !json.sessionToken) {
-    const err = new Error(json.error || 'Unable to sign in.') as Error & { needsActivation?: boolean };
-    err.needsActivation = Boolean(json.needsActivation);
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
+      credentials: 'same-origin',
+      body: JSON.stringify(params),
+    });
+  } catch {
+    res = null;
+  }
+
+  if (!isNonJsonBackendFallback(res) && res) {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      user?: AppSessionUser;
+      sessionToken?: string;
+      error?: string;
+      needsActivation?: boolean;
+    };
+    if (!res.ok || !json.user || !json.sessionToken) {
+      const err = new Error(json.error || 'Unable to sign in.') as Error & {
+        needsActivation?: boolean;
+      };
+      err.needsActivation = Boolean(json.needsActivation);
+      throw err;
+    }
+    setServerSessionToken(json.sessionToken);
+    return json.user;
+  }
+
+  // Static hosting fallback
+  const norm = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  const map = loadSeededLocalAccounts();
+  const existing = findLocalAccountByEmail(map, norm);
+  if (!existing || !existing.passwordDigest) {
+    const err = new Error(
+      'No password has been set for this email yet—activating your login now.'
+    ) as Error & { needsActivation?: boolean };
+    err.needsActivation = true;
     throw err;
   }
-  setServerSessionToken(json.sessionToken);
-  return json.user;
+  const ok = await verifyLocalPassword(params.password, existing.passwordDigest);
+  if (!ok) {
+    throw new Error(
+      'Incorrect password. Double-check your password or use "Returning Member? Set / Reset Password" to set a new one.'
+    );
+  }
+  existing.lastLoginAtIso = new Date().toISOString();
+  map[existing.email] = existing;
+  saveLocalAccounts(map);
+  const sessionUser = toLocalSessionUser(existing);
+  saveLocalSession(sessionUser);
+  return sessionUser;
 }
 
 export async function requestEmailCodeLogin(email: string): Promise<string> {
@@ -242,6 +649,7 @@ export async function verifyEmailCodeLogin(params: {
 
 export async function logoutServerSession(): Promise<void> {
   setServerSessionToken(null);
+  saveLocalSession(null);
   try {
     await fetch('/api/auth/logout', {
       method: 'POST',
@@ -252,3 +660,69 @@ export async function logoutServerSession(): Promise<void> {
     // Ignore network failures on signout
   }
 }
+
+export function getStaticAdminMemberAccounts(searchQuery?: string): {
+  summary: AdminMemberAccountsSummary;
+  accounts: AdminMemberAccountEntry[];
+} {
+  const map = loadSeededLocalAccounts();
+  const q = (searchQuery || '').trim().toLowerCase();
+  const entries: AdminMemberAccountEntry[] = Object.values(map).map((acc) => ({
+    id: acc.id,
+    email: acc.email,
+    altEmails: acc.altEmails || [],
+    displayName: acc.displayName,
+    role: resolveOfficerRole(acc.email, DEFAULT_OFFICER_ROSTER),
+    preRegistered: Boolean(acc.preRegistered),
+    memberNumber: acc.memberNumber,
+    hasPasswordSet: Boolean(acc.passwordDigest),
+    signupSource: acc.preRegistered ? 'Spreadsheet Tab 3' : 'Direct Sign Up',
+    location: acc.location || '',
+    lastLoginAtIso: acc.lastLoginAtIso || '',
+  }));
+
+  const tab3Seeded = entries.filter((a) => a.preRegistered && typeof a.memberNumber === 'number');
+  const expectedTab3Emails = new Set(
+    PRE_REGISTERED_MEMBERS.map((m) => normalizeMemberEmail(m.email)).filter(Boolean)
+  );
+  const presentEmails = new Set<string>();
+  for (const acc of entries) {
+    presentEmails.add(normalizeMemberEmail(acc.email));
+    for (const alt of acc.altEmails) {
+      presentEmails.add(normalizeMemberEmail(alt));
+    }
+  }
+  let missingTab3EmailsCount = 0;
+  for (const em of expectedTab3Emails) {
+    if (!presentEmails.has(em)) missingTab3EmailsCount += 1;
+  }
+
+  const summary: AdminMemberAccountsSummary = {
+    totalAccounts: entries.length,
+    tab3SeededCount: tab3Seeded.length,
+    passwordActivatedCount: entries.filter((a) => a.hasPasswordSet).length,
+    awaitingPasswordSetupCount: entries.filter((a) => !a.hasPasswordSet).length,
+    officerAccountCount: entries.filter((a) => a.role !== 'member').length,
+    volunteerSignupCount: entries.filter((a) => !a.preRegistered).length,
+    missingTab3EmailsCount,
+  };
+
+  const filtered = q
+    ? entries.filter(
+        (a) =>
+          a.email.toLowerCase().includes(q) ||
+          a.displayName.toLowerCase().includes(q) ||
+          a.altEmails.some((alt) => alt.toLowerCase().includes(q))
+      )
+    : entries;
+
+  filtered.sort((a, b) => {
+    const numA = a.memberNumber ?? 999999;
+    const numB = b.memberNumber ?? 999999;
+    if (numA !== numB) return numA - numB;
+    return a.displayName.localeCompare(b.displayName);
+  });
+
+  return { summary, accounts: filtered.slice(0, 120) };
+}
+

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -16,20 +16,21 @@ import {
   loginServerEmailUser,
   registerServerEmailUser,
   requestEmailCodeLogin,
+  setServerMemberPassword,
   verifyEmailCodeLogin,
 } from '../utils/authHelpers';
 import { BrandLogo } from './BrandLogo';
 
 interface WelcomeMemberModalProps {
   isOpen: boolean;
-  initialMode?: 'signup' | 'existing';
+  initialMode?: 'signup' | 'existing' | 'setup';
   memberCount: number;
   selectedTrack: MemberTrack;
   onSelectTrack: (track: MemberTrack) => void;
   memberLocation: string;
   onChangeMemberLocation: (location: string) => void;
-  onSignUpGoogle: () => Promise<void>;
-  onExistingMemberGoogle: () => Promise<void>;
+  onSignUpGoogle?: () => Promise<void>;
+  onExistingMemberGoogle?: () => Promise<void>;
   onServerUserAuthenticated?: (user: AppSessionUser) => void;
   onRedirectSignIn?: () => Promise<void>;
   inIframe?: boolean;
@@ -62,7 +63,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   authError,
   isAuthenticating,
 }) => {
-  const [mode, setMode] = useState<'signup' | 'existing'>(initialMode);
+  const [mode, setMode] = useState<'signup' | 'existing' | 'setup'>(initialMode);
   const [authMethod, setAuthMethod] = useState<'password' | 'code'>('password');
   const [emailCodesEnabled, setEmailCodesEnabled] = useState(false);
 
@@ -83,6 +84,8 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
       isOfficerEmail?: boolean;
     }
   >(null);
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -91,6 +94,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
       setLocalError(null);
       setCodeSentMessage(null);
       setRosterLookupStatus(null);
+      setShowOptionalDetails(false);
       fetch('/api/health')
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { emailConfigured?: boolean } | null) => {
@@ -101,6 +105,27 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
         });
     }
   }, [isOpen, initialMode]);
+
+  useEffect(() => {
+    if (!isOpen || !authError) return;
+    if (/authorized domains|unauthorized-domain|allowlist/i.test(authError)) {
+      emailInputRef.current?.focus();
+    }
+  }, [isOpen, authError]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = email.trim();
+    const domainPart = trimmed.split('@')[1] || '';
+    if (!trimmed.includes('@') || !domainPart.includes('.') || domainPart.endsWith('.')) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void inspectEmailStatus(trimmed);
+    }, 220);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [email, isOpen]);
 
   if (!isOpen) return null;
 
@@ -116,7 +141,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
           found: true,
           hasPasswordAccount: true,
           isOfficerEmail: serverStatus.isOfficerEmail,
-          label: `Account active (${serverStatus.preRegisteredName || trimmed}). Enter your password to sign in.`,
+          label: `Account active (${serverStatus.preRegisteredName || trimmed}). Enter your password to sign in, or use Set / Reset Password.`,
         });
         return;
       }
@@ -129,11 +154,11 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
           found: true,
           hasPasswordAccount: false,
           isOfficerEmail: true,
-          label: `Officer email recognized (${officerLabel}). Choose any 6+ character password to activate and sign in — no invite code needed.`,
+          label: `Officer email recognized (${officerLabel}). Choose any 6+ character password below to activate and sign in — no invite code needed.`,
         });
         return;
       }
-      if (serverStatus.isPreRegisteredMember || preMatch) {
+      if (serverStatus.isPreRegisteredMember || serverStatus.accountExists || preMatch) {
         const memberName = serverStatus.preRegisteredName || preMatch?.fullName || trimmed;
         if (!displayName.trim() && memberName && !memberName.startsWith('Member (')) {
           setDisplayName(memberName);
@@ -142,17 +167,20 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
           found: true,
           hasPasswordAccount: false,
           isOfficerEmail: false,
-          label: `Existing member found (${memberName}). Choose any 6+ character password below to sign in right away.`,
+          label: `Returning member found (${memberName}). Set any 6+ character password below to finish activating and sign right in.`,
         });
         return;
       }
     }
 
     if (preMatch) {
+      if (!displayName.trim() && !preMatch.fullName.startsWith('Member (')) {
+        setDisplayName(preMatch.fullName);
+      }
       setRosterLookupStatus({
         found: true,
         hasPasswordAccount: false,
-        label: `Existing member found (${preMatch.fullName}). Enter a password below to activate your login.`,
+        label: `Returning member found (${preMatch.fullName}). Enter a 6+ character password below to activate your login.`,
       });
     } else {
       setRosterLookupStatus({
@@ -179,31 +207,40 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
     setLocalBusy(true);
     try {
       let signedUser: AppSessionUser;
-      const shouldRegister =
-        mode === 'signup' ||
-        (rosterLookupStatus && rosterLookupStatus.hasPasswordAccount === false);
-
-      if (shouldRegister) {
-        signedUser = await registerServerEmailUser({
+      if (mode === 'setup') {
+        signedUser = await setServerMemberPassword({
           email: trimmedEmail,
           password,
           displayName: displayName.trim() || undefined,
         });
       } else {
-        try {
-          signedUser = await loginServerEmailUser({ email: trimmedEmail, password });
-        } catch (loginErr) {
-          const needsActivation = Boolean(
-            (loginErr as Error & { needsActivation?: boolean })?.needsActivation
-          );
-          if (needsActivation) {
-            signedUser = await registerServerEmailUser({
-              email: trimmedEmail,
-              password,
-              displayName: displayName.trim() || undefined,
-            });
-          } else {
-            throw loginErr;
+        const liveStatus = rosterLookupStatus ?? (await checkEmailRosterStatus(trimmedEmail));
+        const shouldRegister = mode === 'signup' || liveStatus?.hasPasswordAccount === false;
+
+        if (shouldRegister) {
+          signedUser = await registerServerEmailUser({
+            email: trimmedEmail,
+            password,
+            displayName: displayName.trim() || undefined,
+            track: selectedTrack,
+            location: memberLocation,
+          });
+        } else {
+          try {
+            signedUser = await loginServerEmailUser({ email: trimmedEmail, password });
+          } catch (loginErr) {
+            const needsActivation = Boolean(
+              (loginErr as Error & { needsActivation?: boolean })?.needsActivation
+            );
+            if (needsActivation) {
+              signedUser = await setServerMemberPassword({
+                email: trimmedEmail,
+                password,
+                displayName: displayName.trim() || undefined,
+              });
+            } else {
+              throw loginErr;
+            }
           }
         }
       }
@@ -295,7 +332,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
             <button
               type="button"
               onClick={onSkip}
-              aria-label="Skip membership popup"
+              aria-label="Close membership popup"
               className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 -mt-2 p-2 text-[#5E514C] hover:text-[#1D1716] rounded-lg hover:bg-[#FDF2EC] transition-colors shrink-0"
             >
               <X className="w-5 h-5" />
@@ -307,14 +344,14 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
             <span className="font-mono font-semibold text-[#1D1716] tabular-nums">
               {memberCount.toLocaleString()}
             </span>{' '}
-            members advancing heart health literacy &amp; outreach. Enter your email and choose a password below to start right away—officers and existing members sign in without any invite code.
+            members advancing heart health literacy &amp; outreach. Officers and existing roster members sign in directly without any invite code.
           </p>
 
           {/* Segmented mode switch */}
           <div
             role="tablist"
             aria-label="Membership status"
-            className="grid grid-cols-2 gap-1 p-1 bg-[#FDF2EC] rounded-lg mb-4"
+            className="grid grid-cols-3 gap-1 p-1 bg-[#FDF2EC] rounded-lg mb-4"
           >
             <button
               type="button"
@@ -322,9 +359,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               aria-selected={mode === 'signup'}
               onClick={() => {
                 setMode('signup');
+                setAuthMethod('password');
                 setLocalError(null);
               }}
-              className={`py-2 px-2 sm:px-3 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors leading-tight text-center ${
+              className={`py-2 px-1.5 sm:px-2.5 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors leading-tight text-center ${
                 mode === 'signup'
                   ? 'bg-white text-[#1D1716] shadow-xs'
                   : 'text-[#5E514C] hover:text-[#1D1716]'
@@ -338,9 +376,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               aria-selected={mode === 'existing'}
               onClick={() => {
                 setMode('existing');
+                setAuthMethod('password');
                 setLocalError(null);
               }}
-              className={`py-2 px-2 sm:px-3 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors leading-tight text-center ${
+              className={`py-2 px-1.5 sm:px-2.5 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors leading-tight text-center ${
                 mode === 'existing'
                   ? 'bg-white text-[#1D1716] shadow-xs'
                   : 'text-[#5E514C] hover:text-[#1D1716]'
@@ -348,10 +387,38 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
             >
               Existing Member / Officer Sign In
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'setup'}
+              onClick={() => {
+                setMode('setup');
+                setAuthMethod('password');
+                setLocalError(null);
+              }}
+              className={`py-2 px-1.5 sm:px-2.5 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors leading-tight text-center ${
+                mode === 'setup'
+                  ? 'bg-white text-[#801824] shadow-xs'
+                  : 'text-[#5E514C] hover:text-[#1D1716]'
+              }`}
+            >
+              Returning Member? Set / Reset Password
+            </button>
           </div>
 
+          {mode === 'setup' && (
+            <div className="mb-4 p-3 rounded-xl bg-[#FFF5F8] border border-[#F5C6D6] text-xs text-[#6E4452] space-y-1">
+              <p className="font-semibold text-[#801824]">
+                Never created a password before or returning from our member spreadsheet?
+              </p>
+              <p>
+                Enter your email and choose any 6+ character password below to activate your login immediately and sign right in. No old password or invite code required.
+              </p>
+            </div>
+          )}
+
           {/* Auth Method Toggle (only show 6-digit code tab when SMTP is enabled) */}
-          {emailCodesEnabled && (
+          {emailCodesEnabled && mode !== 'setup' && (
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="inline-flex rounded-lg border border-[#EBD8CE] bg-[#FFF9F6] p-0.5 text-xs">
                 <button
@@ -383,48 +450,61 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
           )}
 
           {mode === 'signup' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-              <div>
-                <label
-                  htmlFor="welcome-track-select"
-                  className="block text-xs font-semibold text-[#1D1716] mb-1"
-                >
-                  Primary cardiovascular focus
-                </label>
-                <select
-                  id="welcome-track-select"
-                  value={selectedTrack}
-                  onChange={(e) => onSelectTrack(e.target.value as MemberTrack)}
-                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
-                >
-                  {TRACKS.map((track) => (
-                    <option key={track} value={track}>
-                      {track}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="mb-3">
+              <button
+                type="button"
+                onClick={() => setShowOptionalDetails((prev) => !prev)}
+                className="text-xs font-semibold text-[#801824] hover:underline underline-offset-2"
+              >
+                {showOptionalDetails
+                  ? '− Hide optional track & city'
+                  : '+ Add focus track & city (optional)'}
+              </button>
+              {showOptionalDetails && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2.5">
+                  <div>
+                    <label
+                      htmlFor="welcome-track-select"
+                      className="block text-xs font-semibold text-[#1D1716] mb-1"
+                    >
+                      Primary cardiovascular focus
+                    </label>
+                    <select
+                      id="welcome-track-select"
+                      value={selectedTrack}
+                      onChange={(e) => onSelectTrack(e.target.value as MemberTrack)}
+                      className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                    >
+                      {TRACKS.map((track) => (
+                        <option key={track} value={track}>
+                          {track}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div>
-                <label
-                  htmlFor="welcome-location-input"
-                  className="block text-xs font-semibold text-[#1D1716] mb-1"
-                >
-                  Location (City, State, Country)
-                </label>
-                <input
-                  id="welcome-location-input"
-                  type="text"
-                  value={memberLocation}
-                  onChange={(e) => onChangeMemberLocation(e.target.value)}
-                  placeholder="Dallas, TX, United States"
-                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
-                />
-              </div>
+                  <div>
+                    <label
+                      htmlFor="welcome-location-input"
+                      className="block text-xs font-semibold text-[#1D1716] mb-1"
+                    >
+                      Location (City, State, Country)
+                    </label>
+                    <input
+                      id="welcome-location-input"
+                      type="text"
+                      value={memberLocation}
+                      onChange={(e) => onChangeMemberLocation(e.target.value)}
+                      placeholder="Dallas, TX, United States"
+                      className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Email + Password or 6-Digit Email Code Form */}
+          {/* Email + Password / Setup / 6-Digit Code Form */}
           {authMethod === 'password' ? (
             <form
               onSubmit={handlePasswordSubmit}
@@ -437,6 +517,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   </label>
                   <div className="flex gap-1.5">
                     <input
+                      ref={emailInputRef}
                       id="auth-email-input"
                       type="email"
                       required
@@ -449,7 +530,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                       placeholder="you@example.com"
                       className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
                     />
-                    {mode === 'existing' && (
+                    {mode !== 'signup' && (
                       <button
                         type="button"
                         onClick={() => void inspectEmailStatus(email)}
@@ -461,10 +542,12 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   </div>
                 </div>
 
-                {(mode === 'signup' || rosterLookupStatus?.hasPasswordAccount === false) && (
+                {(mode === 'signup' ||
+                  mode === 'setup' ||
+                  rosterLookupStatus?.hasPasswordAccount === false) && (
                   <div className="sm:w-44">
                     <label htmlFor="auth-name-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                      Full Name
+                      Full Name {mode === 'setup' ? '(optional)' : ''}
                     </label>
                     <input
                       id="auth-name-input"
@@ -479,11 +562,27 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               </div>
 
               <div>
-                <label htmlFor="auth-password-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                  {mode === 'signup' || rosterLookupStatus?.hasPasswordAccount === false
-                    ? 'Create Password (6+ characters)'
-                    : 'Password (6+ characters)'}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label htmlFor="auth-password-input" className="block text-xs font-semibold text-[#1D1716]">
+                    {mode === 'setup'
+                      ? 'Set New Password (6+ characters)'
+                      : mode === 'signup' || rosterLookupStatus?.hasPasswordAccount === false
+                        ? 'Create Password (6+ characters)'
+                        : 'Password (6+ characters)'}
+                  </label>
+                  {mode === 'existing' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('setup');
+                        setLocalError(null);
+                      }}
+                      className="text-[11px] font-semibold text-[#801824] hover:underline underline-offset-2"
+                    >
+                      No password yet / Forgot? Set password &rarr;
+                    </button>
+                  )}
+                </div>
                 <input
                   id="auth-password-input"
                   type="password"
@@ -516,11 +615,13 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               >
                 {localBusy
                   ? 'Signing In...'
-                  : mode === 'signup'
-                    ? 'Create Free Account & Sign In'
-                    : rosterLookupStatus?.hasPasswordAccount === false
-                      ? 'Set Password & Sign In'
-                      : 'Sign In with Email & Password'}
+                  : mode === 'setup'
+                    ? 'Save Password & Sign In'
+                    : mode === 'signup'
+                      ? 'Create Free Account & Sign In'
+                      : rosterLookupStatus?.hasPasswordAccount === false
+                        ? 'Set Password & Sign In'
+                        : 'Sign In with Email & Password'}
               </button>
             </form>
           ) : (
@@ -622,16 +723,33 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               className="mb-4 p-3 rounded-lg bg-[#801824]/8 border border-[#801824]/25 text-xs text-[#801824] space-y-2"
             >
               <p className="leading-relaxed">{combinedError}</p>
-              {!inIframe && onRedirectSignIn && combinedError.toLowerCase().includes('google') && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onRedirectSignIn}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#801824]/40 text-[#801824] font-semibold hover:bg-[#FFF0E7] disabled:opacity-60 transition-colors"
-                >
-                  Try Google Redirect Sign-In Instead
-                </button>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {mode !== 'setup' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('setup');
+                      setLocalError(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#801824]/40 text-[#801824] font-semibold hover:bg-[#FFF0E7] transition-colors"
+                  >
+                    Set / Reset Password for this Email &rarr;
+                  </button>
+                )}
+                {!inIframe &&
+                  onRedirectSignIn &&
+                  /popup|window was closed|cancelled-popup/i.test(combinedError) &&
+                  !/authorized domains|unauthorized-domain|allowlist/i.test(combinedError) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={onRedirectSignIn}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#801824]/40 text-[#801824] font-semibold hover:bg-[#FFF0E7] disabled:opacity-60 transition-colors"
+                    >
+                      Try Google Redirect Sign-In Instead
+                    </button>
+                  )}
+              </div>
             </div>
           )}
 
@@ -646,15 +764,15 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
 
             <button
               type="button"
-              disabled={busy}
-              onClick={mode === 'signup' ? onSignUpGoogle : onExistingMemberGoogle}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-medium text-[#5E514C] bg-white border border-[#EBD8CE] rounded-lg hover:bg-[#FDF2EC] disabled:opacity-60 transition-colors whitespace-nowrap"
+              onClick={() => {
+                setMode(mode === 'setup' ? 'existing' : 'setup');
+                setLocalError(null);
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-[#801824] bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg hover:bg-[#FDF2EC] transition-colors whitespace-nowrap"
             >
-              <span>
-                {isAuthenticating
-                  ? 'Connecting...'
-                  : 'Alternative: Google Sign-In'}
-              </span>
+              {mode === 'setup'
+                ? 'Back to Email + Password Sign In'
+                : 'Returning Member? Set / Reset Password'}
             </button>
           </div>
         </div>
@@ -662,4 +780,3 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
     </div>
   );
 };
-

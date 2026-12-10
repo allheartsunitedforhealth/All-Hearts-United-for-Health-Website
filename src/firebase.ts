@@ -3,6 +3,7 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -21,11 +22,38 @@ import {
 } from './utils/authHelpers';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const firestoreDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-3d8624e9-40c8-4b0b-9a1b-d4447fa48cb9';
+export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
 
+export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
+
+export const memberGoogleProvider = new GoogleAuthProvider();
+memberGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope(GMAIL_SEND_SCOPE);
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Security requirement: store Google OAuth access token strictly in memory only.
+let cachedGmailAccessToken: string | null = null;
+let isConnectingGoogle = false;
+
+onAuthStateChanged(auth, (user) => {
+  if (!user && !isConnectingGoogle) {
+    cachedGmailAccessToken = null;
+  }
+});
+
+export function getCachedGmailAccessToken(): string | null {
+  return cachedGmailAccessToken;
+}
+
+export function clearCachedGmailAccessToken(): void {
+  cachedGmailAccessToken = null;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -97,11 +125,17 @@ export type GoogleSignInOutcome =
 
 export async function consumeGoogleRedirectSignIn(): Promise<User | null> {
   const result = await getRedirectResult(auth);
+  if (result) {
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedGmailAccessToken = credential.accessToken;
+    }
+  }
   return result?.user ?? null;
 }
 
 export async function signInWithGoogleRedirect(): Promise<void> {
-  await signInWithRedirect(auth, googleProvider);
+  await signInWithRedirect(auth, memberGoogleProvider);
 }
 
 export async function signInWithGoogle(): Promise<GoogleSignInOutcome> {
@@ -109,18 +143,53 @@ export async function signInWithGoogle(): Promise<GoogleSignInOutcome> {
   const hostname =
     typeof window !== 'undefined' ? window.location?.hostname || '' : '';
 
+  isConnectingGoogle = true;
   try {
-    const result = await signInWithPopup(auth, googleProvider);
+    const result = await signInWithPopup(auth, memberGoogleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedGmailAccessToken = credential.accessToken;
+    }
     return { status: 'signed_in', user: result.user };
   } catch (error) {
     if (shouldFallbackToRedirect(error, inIframe)) {
-      await signInWithRedirect(auth, googleProvider);
+      await signInWithRedirect(auth, memberGoogleProvider);
       return { status: 'redirecting' };
     }
     throw new Error(formatGoogleAuthError(error, { inIframe, hostname }));
+  } finally {
+    isConnectingGoogle = false;
+  }
+}
+
+export async function connectGoogleWithGmail(): Promise<{
+  user: User;
+  accessToken: string;
+}> {
+  const inIframe = isEmbeddedIframe();
+  const hostname =
+    typeof window !== 'undefined' ? window.location?.hostname || '' : '';
+
+  isConnectingGoogle = true;
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error(
+        'Google connected, but Gmail permission token was not granted. Please allow Gmail send access when prompted.'
+      );
+    }
+    cachedGmailAccessToken = credential.accessToken;
+    return { user: result.user, accessToken: credential.accessToken };
+  } catch (error) {
+    throw new Error(formatGoogleAuthError(error, { inIframe, hostname }));
+  } finally {
+    isConnectingGoogle = false;
   }
 }
 
 export async function signOutMember(): Promise<void> {
+  cachedGmailAccessToken = null;
   await signOut(auth);
 }
+
