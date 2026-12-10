@@ -61,6 +61,7 @@ import {
   fetchCurrentServerSession,
   getServerSessionToken,
   getStaticAdminMemberAccounts,
+  getStaticNewMembersJoined,
   isNonJsonBackendFallback,
 } from '../utils/authHelpers';
 import {
@@ -2729,6 +2730,7 @@ export interface OfficerDashboardPayload {
   auditLogs: OfficerAuditLog[];
   roster: OfficerAccountConfig[];
   analytics: AnalyticsRetentionSummary | null;
+  newMembersJoined?: AdminMemberAccountEntry[];
 }
 
 export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPayload> {
@@ -2792,6 +2794,9 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
     analytics: canAccessExecutiveAdmin(localUser.role)
       ? computeStaticRetentionAnalytics()
       : null,
+    newMembersJoined: canAccessExecutiveAdmin(localUser.role)
+      ? getStaticNewMembersJoined()
+      : [],
   };
 }
 

@@ -583,6 +583,20 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     };
     assert.equal(inspectedResult.accountExists, true);
     assert.equal(inspectedResult.account?.email, 'jordan.taylor.new@example.com');
+
+    // Executive Dashboard exposes New Members & Dates Joined
+    const rithvikDash = await api('/api/officer/dashboard-data', { token: rithvikToken });
+    assert.equal(rithvikDash.status, 200);
+    const newMembersJoined = rithvikDash.json?.newMembersJoined as Array<{
+      email: string;
+      createdAtIso?: string;
+      signupSource: string;
+    }>;
+    assert.ok(Array.isArray(newMembersJoined));
+    const jordanRow = newMembersJoined.find((m) => m.email === 'jordan.taylor.new@example.com');
+    assert.ok(jordanRow);
+    assert.ok(Boolean(jordanRow.createdAtIso));
+    assert.equal(jordanRow.signupSource, 'volunteer_signup');
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));

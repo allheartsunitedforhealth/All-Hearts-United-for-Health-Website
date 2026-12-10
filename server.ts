@@ -58,6 +58,7 @@ import {
   getAllSubmissions,
   getArcadeLeaderboard,
   getAuditLogs,
+  getNewMembersJoinedList,
   getEventRsvps,
   getFunFacts,
   getOfficerRoster,
@@ -1669,6 +1670,7 @@ export async function createAppServer(): Promise<express.Express> {
       auditLogs: getAuditLogs(150),
       roster: isExecutive ? getOfficerRoster() : [],
       analytics: isExecutive ? computeRetentionAnalytics() : null,
+      newMembersJoined: isExecutive ? getNewMembersJoinedList(200) : [],
     });
   });
 

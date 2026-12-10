@@ -559,6 +559,7 @@ export interface AdminMemberAccountEntry {
   hasPasswordSet: boolean;
   signupSource: string;
   location: string;
+  createdAtIso?: string;
   lastLoginAtIso: string;
 }
 

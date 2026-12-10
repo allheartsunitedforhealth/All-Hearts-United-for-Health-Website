@@ -1108,6 +1108,7 @@ export function getAdminMemberAccountsSummary(searchQuery = ''): {
     hasPasswordSet: Boolean(u.passwordHash),
     signupSource: u.signupSource || (u.preRegistered ? 'tab3_roster' : 'self_registered'),
     location: u.location || '',
+    createdAtIso: u.createdAtIso || '',
     lastLoginAtIso: u.lastLoginAtIso || '',
   }));
 
@@ -1140,8 +1141,33 @@ export function getAdminMemberAccountsSummary(searchQuery = ''): {
 
   return {
     summary,
-    accounts: filtered.slice(0, 250),
+    accounts: filtered.slice(0, 300),
   };
+}
+
+export function getNewMembersJoinedList(limit = 200): AdminMemberAccountEntry[] {
+  const state = ensureLoaded();
+  seedPreRegisteredAccounts(state);
+  const allUsers = Object.values(state.users);
+
+  return allUsers
+    .filter((u) => !u.preRegistered)
+    .map((u) => ({
+      id: u.id,
+      email: u.email,
+      altEmails: u.altEmails || [],
+      displayName: u.displayName,
+      role: resolveOfficerRole(u.email, state.officerRoster),
+      preRegistered: false,
+      memberNumber: u.memberNumber,
+      hasPasswordSet: Boolean(u.passwordHash),
+      signupSource: u.signupSource || 'self_registered',
+      location: u.location || '',
+      createdAtIso: u.createdAtIso || '',
+      lastLoginAtIso: u.lastLoginAtIso || '',
+    }))
+    .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''))
+    .slice(0, limit);
 }
 
 export function runAdminSignInDiagnostic(params: {

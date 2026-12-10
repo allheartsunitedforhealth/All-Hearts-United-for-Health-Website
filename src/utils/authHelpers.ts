@@ -31,6 +31,7 @@ interface LocalStaticAccount {
   memberNumber?: number;
   track?: MemberTrack;
   location?: string;
+  createdAtIso?: string;
   lastLoginAtIso?: string;
 }
 
@@ -487,6 +488,7 @@ export async function registerServerEmailUser(params: {
     memberNumber: preMatch?.memberNumber || existing?.memberNumber,
     track: params.track || existing?.track || 'Community Outreach',
     location: params.location?.trim() || existing?.location || preMatch?.location || '',
+    createdAtIso: existing?.createdAtIso || new Date().toISOString(),
     lastLoginAtIso: new Date().toISOString(),
   };
   map[acc.email] = acc;
@@ -566,6 +568,7 @@ export async function setServerMemberPassword(params: {
     memberNumber: preMatch?.memberNumber || existing?.memberNumber,
     track: existing?.track || 'Community Outreach',
     location: existing?.location || preMatch?.location || '',
+    createdAtIso: existing?.createdAtIso || new Date().toISOString(),
     lastLoginAtIso: new Date().toISOString(),
   };
   map[acc.email] = acc;
@@ -707,6 +710,7 @@ export function getStaticAdminMemberAccounts(searchQuery?: string): {
     hasPasswordSet: Boolean(acc.passwordDigest),
     signupSource: acc.preRegistered ? 'Spreadsheet Tab 3' : 'Direct Sign Up',
     location: acc.location || '',
+    createdAtIso: acc.createdAtIso || '',
     lastLoginAtIso: acc.lastLoginAtIso || '',
   }));
 
@@ -752,6 +756,14 @@ export function getStaticAdminMemberAccounts(searchQuery?: string): {
     return a.displayName.localeCompare(b.displayName);
   });
 
-  return { summary, accounts: filtered.slice(0, 120) };
+  return { summary, accounts: filtered.slice(0, 300) };
 }
+
+export function getStaticNewMembersJoined(): AdminMemberAccountEntry[] {
+  const { accounts } = getStaticAdminMemberAccounts();
+  return accounts
+    .filter((a) => !a.preRegistered)
+    .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
+}
+
 

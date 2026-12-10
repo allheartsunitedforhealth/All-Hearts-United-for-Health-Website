@@ -66,6 +66,38 @@ type OfficerPortalTab =
   | 'audit'
   | 'executive';
 
+function formatJoinDateLabel(iso?: string): string {
+  if (!iso) return 'Pre-Loaded Roster';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso.slice(0, 10);
+  return parsed.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function formatSignupSourceLabel(source?: string): string {
+  switch (source) {
+    case 'self_registered':
+      return 'Direct Sign Up';
+    case 'volunteer_signup':
+      return 'Volunteer Form Sign-Up';
+    case 'chapter_application':
+      return 'Chapter Application';
+    case 'event_rsvp':
+      return 'Event RSVP';
+    case 'google':
+      return 'Google Sign-In';
+    case 'tab3_roster':
+      return 'Spreadsheet Tab 3';
+    case 'officer_roster':
+      return 'Officer Roster';
+    default:
+      return source || 'Member Sign Up';
+  }
+}
+
 export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   currentUser,
   onOpenAuthModal,
@@ -1405,8 +1437,16 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                   <strong className="font-mono">
                                     {(
                                       BASELINE_MEMBER_COUNT +
-                                      (accountsData?.summary.volunteerSignupCount || 0)
+                                      (data.newMembersJoined?.length ||
+                                        accountsData?.summary.volunteerSignupCount ||
+                                        0)
                                     ).toLocaleString()}
+                                  </strong>
+                                </p>
+                                <p className="flex justify-between">
+                                  <span>New Members Joined (Post-Roster):</span>
+                                  <strong className="font-mono text-[#14532D]">
+                                    {(data.newMembersJoined?.length ?? 0).toLocaleString()}
                                   </strong>
                                 </p>
                                 <p className="flex justify-between">
@@ -1526,6 +1566,69 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {/* Executive Admin: New Members & Dates Joined */}
+                    <div
+                      data-testid="executive-new-members-joined"
+                      className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-4"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#801824]">
+                            <Users className="w-4 h-4" />
+                            <span>Member Growth · Join Dates</span>
+                          </div>
+                          <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#1D1716] mt-1">
+                            New Members &amp; Dates Joined
+                          </h3>
+                          <p className="text-xs text-[#5E514C]">
+                            New sign-ups beyond the pre-loaded spreadsheet roster, ordered by most recent join date.
+                          </p>
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-[#14532D] bg-[#14532D]/10 border border-[#14532D]/20 px-3 py-1.5 rounded-lg self-start sm:self-auto">
+                          {(data.newMembersJoined?.length ?? 0).toLocaleString()} new member
+                          {(data.newMembersJoined?.length ?? 0) === 1 ? '' : 's'} joined
+                        </span>
+                      </div>
+
+                      {!data.newMembersJoined || data.newMembersJoined.length === 0 ? (
+                        <p className="text-xs text-[#5E514C] bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4">
+                          No new sign-ups beyond the pre-loaded spreadsheet roster yet. Any new member who registers, submits a volunteer sign-up, or applies to start a chapter will appear here automatically with their exact join date.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto max-h-72 border border-[#EBD8CE] rounded-xl">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead className="sticky top-0 bg-[#FFF9F6] border-b border-[#EBD8CE] text-[11px] uppercase text-[#5E514C]">
+                              <tr>
+                                <th className="py-2 px-3">New Member</th>
+                                <th className="py-2 px-3">Date Joined</th>
+                                <th className="py-2 px-3">How Joined</th>
+                                <th className="py-2 px-3">Location</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#EBD8CE]">
+                              {data.newMembersJoined.map((member) => (
+                                <tr key={member.id} className="hover:bg-[#FFF9F6]/60">
+                                  <td className="py-2.5 px-3">
+                                    <p className="font-semibold text-[#1D1716]">{member.displayName}</p>
+                                    <p className="text-[11px] text-[#5E514C] font-mono">{member.email}</p>
+                                  </td>
+                                  <td className="py-2.5 px-3 font-mono text-[11px] text-[#1D1716] whitespace-nowrap">
+                                    {formatJoinDateLabel(member.createdAtIso)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-[11px] text-[#5E514C]">
+                                    {formatSignupSourceLabel(member.signupSource)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-[11px] text-[#5E514C]">
+                                    {member.location || 'Not listed'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
 
                     {/* Executive Admin: Member Accounts & Sign-In Diagnostic Checker */}
                     <div
@@ -1715,7 +1818,8 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                               <thead className="sticky top-0 bg-[#FFF9F6] border-b border-[#EBD8CE] text-[11px] uppercase text-[#5E514C]">
                                 <tr>
                                   <th className="py-2 px-3">Member / Officer</th>
-                                  <th className="py-2 px-3">Source</th>
+                                  <th className="py-2 px-3">Date Joined</th>
+                                  <th className="py-2 px-3">Source &amp; Location</th>
                                   <th className="py-2 px-3">Password Status</th>
                                   <th className="py-2 px-3 text-right">Action</th>
                                 </tr>
@@ -1727,8 +1831,11 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                       <p className="font-semibold text-[#1D1716]">{acc.displayName}</p>
                                       <p className="text-[11px] text-[#5E514C] font-mono">{acc.email}</p>
                                     </td>
+                                    <td className="py-2 px-3 font-mono text-[11px] text-[#5E514C] whitespace-nowrap">
+                                      {acc.preRegistered ? 'Roster Seeded' : formatJoinDateLabel(acc.createdAtIso)}
+                                    </td>
                                     <td className="py-2 px-3 text-[11px] text-[#5E514C]">
-                                      {acc.signupSource}
+                                      {formatSignupSourceLabel(acc.signupSource)}
                                       {acc.location ? ` · ${acc.location}` : ''}
                                     </td>
                                     <td className="py-2 px-3">
@@ -1890,6 +1997,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                     `• Overall Lifetime Return Rate: ${data.analytics.lifetimeReturnRatePercent}% (${data.analytics.averageVisitsPerVisitor} avg visits/visitor)`,
                                     `• Non-Signed-In Retention: ${data.analytics.anonymousReturnRatePercent}%`,
                                     `• Signed-In Retention: ${data.analytics.signedInReturnRatePercent}%`,
+                                    `• New Members Joined (Post-Roster): ${data.newMembersJoined?.length ?? 0}`,
                                     `• Seeded Accounts: ${accountsData?.summary.totalAccounts ?? 'N/A'}`,
                                     '',
                                     'Sent from All Hearts United Officer Portal.',
