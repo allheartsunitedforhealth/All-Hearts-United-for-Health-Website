@@ -186,32 +186,61 @@ function loadSeededLocalAccounts(): Record<string, LocalStaticAccount> {
   PRE_REGISTERED_MEMBERS.forEach((entry, idx) => {
     const email = normalizeMemberEmail(entry.email);
     if (!email || !email.includes('@')) return;
-    if (!map[email]) {
+    const alts = entry.altEmails?.map(normalizeMemberEmail).filter(Boolean) || [];
+    const cleanLocation = entry.location && entry.location !== 'Not listed' ? entry.location : '';
+    const existing = map[email];
+    if (!existing) {
       map[email] = {
         id: `pre_${entry.id}`,
         email,
-        altEmails: entry.altEmails?.map(normalizeMemberEmail).filter(Boolean),
+        altEmails: alts,
         displayName: entry.fullName,
         preRegistered: true,
         memberNumber: entry.memberNumber ?? idx + 1,
-        location: entry.location !== 'Not listed' ? entry.location : '',
+        location: cleanLocation,
       };
       changed = true;
+    } else {
+      if (!existing.location && cleanLocation) {
+        existing.location = cleanLocation;
+        changed = true;
+      }
+      if (
+        entry.fullName &&
+        (!existing.displayName || existing.displayName.startsWith('Member ('))
+      ) {
+        existing.displayName = entry.fullName;
+        changed = true;
+      }
+      if (alts.length > 0) {
+        const mergedAlts = Array.from(new Set([...(existing.altEmails || []), ...alts]));
+        if (mergedAlts.length !== (existing.altEmails || []).length) {
+          existing.altEmails = mergedAlts;
+          changed = true;
+        }
+      }
     }
   });
 
   DEFAULT_OFFICER_ROSTER.forEach((off) => {
     const primary = normalizeOfficerEmail(off.emails[0]);
     if (!primary) return;
+    const alts = off.emails.slice(1).map(normalizeOfficerEmail);
     if (!map[primary]) {
       map[primary] = {
         id: `off_${off.id}`,
         email: primary,
-        altEmails: off.emails.slice(1).map(normalizeOfficerEmail),
+        altEmails: alts,
         displayName: off.name,
         preRegistered: true,
       };
       changed = true;
+    } else {
+      const mergedAlts = Array.from(new Set([...(map[primary].altEmails || []), ...alts]));
+      if (mergedAlts.length !== (map[primary].altEmails || []).length) {
+        map[primary].altEmails = mergedAlts;
+        changed = true;
+      }
     }
   });
 

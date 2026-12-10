@@ -744,6 +744,14 @@ test('preRegisteredMembers normalizes emails, infers school-district locations, 
   assert.equal(bulk.length, 2);
   assert.equal(bulk[0].fullName, 'Jane Student');
   assert.equal(bulk[0].location, 'Allen, TX, USA');
+
+  const parisMember = findPreRegisteredMemberByEmail('khaled.zakarie05@gmail.com');
+  assert.equal(parisMember?.location, 'Paris, France');
+  assert.equal(parisMember?.country, 'France');
+  assert.equal(findPreRegisteredMemberByEmail('elizabeth.terrell@student.allenisd.org')?.location, 'Allen, TX, USA');
+  assert.equal(findPreRegisteredMemberByEmail('fynnkaufmannx@gmail.com')?.country, 'Germany');
+  assert.equal(findPreRegisteredMemberByEmail('a68008548@gmail.com')?.state, 'FL');
+  assert.equal(findPreRegisteredMemberByEmail('alexandra.dunlap@student.allenisd.org')?.fullName, 'Alexandra Dunlap');
 });
 
 test('research & writing publication requires explicit copyright Terms & Conditions acceptance and isolates author display credit', () => {

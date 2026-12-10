@@ -237,6 +237,15 @@ export function seedPreRegisteredAccounts(state: ServerStoreState): boolean {
         existing.country = entry.country || existing.country;
         rowChanged = true;
       }
+      if (
+        entry.fullName &&
+        (!existing.displayName ||
+          existing.displayName.startsWith('Member (') ||
+          existing.displayName === existing.email.split('@')[0])
+      ) {
+        existing.displayName = entry.fullName;
+        rowChanged = true;
+      }
       if (!existing.signupSource) {
         existing.signupSource = entry.id.startsWith('pre_off_') ? 'officer_roster' : 'tab3_roster';
         rowChanged = true;
