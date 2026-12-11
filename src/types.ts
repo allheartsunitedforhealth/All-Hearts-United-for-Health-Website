@@ -546,6 +546,8 @@ export interface ServerMemberProfileRecord {
   country: string;
   goalHours: number;
   totalHours: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface AdminMemberAccountEntry {

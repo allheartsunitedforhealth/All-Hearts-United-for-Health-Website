@@ -82,6 +82,7 @@ import {
   saveSuggestionRecord,
   setMemberPasswordUser,
   submitArcadeScore,
+  syncMemberJoinToServerStore,
   updateEventRsvpStatusByOfficer,
   updateOfficerRosterConfig,
   updateSuggestionDecision,
@@ -2212,6 +2213,90 @@ export async function createAppServer(): Promise<express.Express> {
       action,
     });
     res.json({ ok: true, result });
+  });
+
+  app.post('/api/admin/sync-member-join', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required to sync member join records.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      email?: unknown;
+      displayName?: unknown;
+      location?: unknown;
+      joinedDate?: unknown;
+      joinedAtIso?: unknown;
+      signupSource?: unknown;
+      explicitOverride?: unknown;
+      members?: Array<{
+        email?: unknown;
+        displayName?: unknown;
+        location?: unknown;
+        joinedDate?: unknown;
+        joinedAtIso?: unknown;
+        signupSource?: unknown;
+      }>;
+    };
+
+    const allowedSources = new Set([
+      'volunteer_signup',
+      'chapter_application',
+      'event_rsvp',
+      'self_registered',
+      'google',
+    ]);
+
+    if (Array.isArray(body.members)) {
+      const synced = [];
+      for (const item of body.members.slice(0, 200)) {
+        if (!item || typeof item.email !== 'string') continue;
+        const src =
+          typeof item.signupSource === 'string' && allowedSources.has(item.signupSource)
+            ? (item.signupSource as 'volunteer_signup' | 'chapter_application' | 'event_rsvp' | 'self_registered' | 'google')
+            : 'self_registered';
+        const outcome = syncMemberJoinToServerStore({
+          email: item.email,
+          displayName: typeof item.displayName === 'string' ? item.displayName : undefined,
+          location: typeof item.location === 'string' ? item.location : undefined,
+          joinedDate: typeof item.joinedDate === 'string' ? item.joinedDate : undefined,
+          joinedAtIso: typeof item.joinedAtIso === 'string' ? item.joinedAtIso : undefined,
+          signupSource: src,
+          explicitOverride: false,
+        });
+        if (outcome.ok && outcome.entry) {
+          synced.push(outcome.entry);
+        }
+      }
+      res.json({ ok: true, syncedCount: synced.length, members: synced });
+      return;
+    }
+
+    const email = typeof body.email === 'string' ? body.email : '';
+    const src =
+      typeof body.signupSource === 'string' && allowedSources.has(body.signupSource)
+        ? (body.signupSource as 'volunteer_signup' | 'chapter_application' | 'event_rsvp' | 'self_registered' | 'google')
+        : 'self_registered';
+    const result = syncMemberJoinToServerStore({
+      email,
+      displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+      location: typeof body.location === 'string' ? body.location : undefined,
+      joinedDate: typeof body.joinedDate === 'string' ? body.joinedDate : undefined,
+      joinedAtIso: typeof body.joinedAtIso === 'string' ? body.joinedAtIso : undefined,
+      signupSource: src,
+      explicitOverride: Boolean(body.explicitOverride ?? true),
+    });
+
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error || 'Could not sync member join.' });
+      return;
+    }
+
+    res.json({ ok: true, member: result.entry });
   });
 
   app.get('/api/reports/biweekly', async (req, res) => {

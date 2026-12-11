@@ -1079,6 +1079,135 @@ export function getOrUpdateStoredMemberProfile(params: {
     country: stored?.country || preReg?.country || '',
     goalHours: stored?.goalHours || 40,
     totalHours: Math.round(totalHours * 100) / 100,
+    createdAt: stored?.createdAtIso || nowIso,
+    updatedAt: stored?.lastLoginAtIso || stored?.createdAtIso || nowIso,
+  };
+}
+
+export function syncMemberJoinToServerStore(params: {
+  email: string;
+  displayName?: string;
+  location?: string;
+  joinedDate?: string;
+  joinedAtIso?: string;
+  signupSource?: StoredAuthUser['signupSource'];
+  explicitOverride?: boolean;
+}): { ok: boolean; error?: string; entry?: AdminMemberAccountEntry } {
+  const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  if (!isValidEmailAddress(normalized)) {
+    return { ok: false, error: 'Please enter a valid email address.' };
+  }
+  const preReg = findPreRegisteredMember(normalized);
+  if (preReg) {
+    return {
+      ok: false,
+      error: 'This email is already in the pre-loaded Tab 3 spreadsheet roster.',
+    };
+  }
+  const state = ensureLoaded();
+  const role = resolveOfficerRole(normalized, state.officerRoster);
+  if (role !== 'member') {
+    return {
+      ok: false,
+      error: 'Officer accounts are listed in the Officer Directory rather than New Members.',
+    };
+  }
+
+  const trimmedDate = String(params.joinedDate || '').trim();
+  const explicitDate = /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)
+    ? `${trimmedDate}T12:00:00.000Z`
+    : '';
+  const incomingIso =
+    explicitDate ||
+    (/^\d{4}-\d{2}-\d{2}/.test(String(params.joinedAtIso || '').trim())
+      ? String(params.joinedAtIso).trim().slice(0, 40)
+      : '') ||
+    new Date().toISOString();
+
+  const parsedLoc = parseLocationString(params.location || '');
+  const cleanLoc = parsedLoc.valid
+    ? parsedLoc.formatted
+    : String(params.location || '').trim().slice(0, 140);
+  const cleanName = String(params.displayName || '').trim().slice(0, 80);
+
+  const existing = findUserInStateByEmail(state.users, normalized);
+  let target: StoredAuthUser;
+
+  if (existing) {
+    let changed = false;
+    if (
+      cleanName &&
+      cleanName !== 'Community Member' &&
+      cleanName !== 'Heart Member' &&
+      (params.explicitOverride ||
+        !existing.displayName ||
+        existing.displayName.startsWith('Member (') ||
+        existing.displayName === existing.email.split('@')[0] ||
+        existing.displayName === 'Community Member' ||
+        existing.displayName === 'Heart Member')
+    ) {
+      existing.displayName = cleanName;
+      changed = true;
+    }
+    if (cleanLoc && (params.explicitOverride || !existing.location)) {
+      existing.location = cleanLoc;
+      existing.state = parsedLoc.valid ? parsedLoc.state : existing.state || '';
+      existing.country = parsedLoc.valid ? parsedLoc.country : existing.country || '';
+      changed = true;
+    }
+    const existingMs = existing.createdAtIso ? Date.parse(existing.createdAtIso) : NaN;
+    const incomingMs = Date.parse(incomingIso);
+    if (
+      (params.explicitOverride && explicitDate) ||
+      !existing.createdAtIso ||
+      (Number.isFinite(incomingMs) && (!Number.isFinite(existingMs) || incomingMs < existingMs))
+    ) {
+      existing.createdAtIso = incomingIso;
+      changed = true;
+    }
+    if (changed) {
+      state.users[existing.id] = existing;
+      saveState(state);
+    }
+    target = existing;
+  } else {
+    const id = `usr_${crypto.randomBytes(8).toString('hex')}`;
+    target = {
+      id,
+      email: normalized,
+      displayName: cleanName || normalized.split('@')[0] || 'Community Member',
+      emailVerified: true,
+      preRegistered: false,
+      track: 'Community Outreach',
+      location: cleanLoc,
+      state: parsedLoc.valid ? parsedLoc.state : '',
+      country: parsedLoc.valid ? parsedLoc.country : '',
+      goalHours: 40,
+      signupSource: params.signupSource || 'self_registered',
+      authProvider: 'email_password',
+      createdAtIso: incomingIso,
+      lastLoginAtIso: '',
+    };
+    state.users[target.id] = target;
+    saveState(state);
+  }
+
+  return {
+    ok: true,
+    entry: {
+      id: target.id,
+      email: target.email,
+      altEmails: target.altEmails || [],
+      displayName: target.displayName,
+      role: resolveOfficerRole(target.email, state.officerRoster),
+      preRegistered: false,
+      memberNumber: target.memberNumber,
+      hasPasswordSet: Boolean(target.passwordHash),
+      signupSource: target.signupSource || 'self_registered',
+      location: target.location || '',
+      createdAtIso: target.createdAtIso || '',
+      lastLoginAtIso: target.lastLoginAtIso || '',
+    },
   };
 }
 

@@ -15,6 +15,8 @@ import {
   getNotificationRecipientsForSuggestion,
   resolveOfficerRole,
 } from '../src/utils/rbac.ts';
+import { makeMemberJoinId } from '../src/utils/cardioDomain.ts';
+import { getVisibleTocSections } from '../src/components/PageTableOfContents.tsx';
 import { issueActionToken, resetServerStoreForTests } from '../server/store.ts';
 import { createAppServer } from '../server.ts';
 
@@ -553,10 +555,12 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
       track: string;
       goalHours: number;
       location: string;
+      createdAt?: string;
     };
     assert.equal(loadedProfile.track, 'Cardio Research');
     assert.equal(loadedProfile.goalHours, 65);
     assert.ok(loadedProfile.location.includes('Frisco'));
+    assert.ok(Boolean(loadedProfile.createdAt));
 
     // Executive Admin live Sign-In Diagnostic & Self-Test
     const selfTestRes = await api('/api/admin/check-signin', {
@@ -584,7 +588,59 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(inspectedResult.accountExists, true);
     assert.equal(inspectedResult.account?.email, 'jordan.taylor.new@example.com');
 
-    // Executive Dashboard exposes New Members & Dates Joined
+    // Non-exec officers are blocked from /api/admin/sync-member-join
+    const nikhilBlockedSync = await api('/api/admin/sync-member-join', {
+      method: 'POST',
+      token: nikhilToken,
+      body: { email: 'diakpatel@icloud.com', joinedDate: '2026-12-09' },
+    });
+    assert.equal(nikhilBlockedSync.status, 403);
+
+    // Executive Admin syncs member with explicit join date & location -> appears in New Members + Member Accounts
+    const manualSyncRes = await api('/api/admin/sync-member-join', {
+      method: 'POST',
+      token: rithvikToken,
+      body: {
+        email: 'diakpatel@icloud.com',
+        displayName: 'Dia Patel',
+        location: 'Dallas, TX, United States',
+        joinedDate: '2026-12-09',
+      },
+    });
+    assert.equal(manualSyncRes.status, 200);
+    const syncedEntry = manualSyncRes.json?.member as {
+      email: string;
+      displayName: string;
+      createdAtIso?: string;
+    };
+    assert.equal(syncedEntry.email, 'diakpatel@icloud.com');
+    assert.equal(syncedEntry.displayName, 'Dia Patel');
+    assert.ok((syncedEntry.createdAtIso || '').startsWith('2026-12-09'));
+
+    // Batch cloud-to-server backfill picks earliest join date & ignores duplicates cleanly
+    const batchSyncRes = await api('/api/admin/sync-member-join', {
+      method: 'POST',
+      token: rithvikToken,
+      body: {
+        members: [
+          {
+            email: 'diakpatel@icloud.com',
+            joinedAtIso: '2026-12-08T10:00:00.000Z',
+          },
+          {
+            email: 'cloud.synced.member@example.org',
+            displayName: 'Cloud Member',
+            location: 'Austin, TX, United States',
+            joinedAtIso: '2026-12-07T09:30:00.000Z',
+            signupSource: 'google',
+          },
+        ],
+      },
+    });
+    assert.equal(batchSyncRes.status, 200);
+    assert.equal(batchSyncRes.json?.syncedCount, 2);
+
+    // Executive Dashboard exposes New Members & Dates Joined across both direct & synced paths
     const rithvikDash = await api('/api/officer/dashboard-data', { token: rithvikToken });
     assert.equal(rithvikDash.status, 200);
     const newMembersJoined = rithvikDash.json?.newMembersJoined as Array<{
@@ -597,9 +653,34 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.ok(jordanRow);
     assert.ok(Boolean(jordanRow.createdAtIso));
     assert.equal(jordanRow.signupSource, 'volunteer_signup');
+
+    const diaRow = newMembersJoined.find((m) => m.email === 'diakpatel@icloud.com');
+    assert.ok(diaRow);
+    assert.ok((diaRow.createdAtIso || '').startsWith('2026-12-08'));
+
+    const cloudRow = newMembersJoined.find((m) => m.email === 'cloud.synced.member@example.org');
+    assert.ok(cloudRow);
+    assert.ok((cloudRow.createdAtIso || '').startsWith('2026-12-07'));
+    assert.equal(cloudRow.signupSource, 'google');
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('makeMemberJoinId produces deterministic non-PII IDs and TOC hides Officer Portal from public', () => {
+  const idA = makeMemberJoinId('Friend.Member@gmail.com');
+  const idB = makeMemberJoinId('  friend.member@gmail.com  ');
+  const idC = makeMemberJoinId('another.person@example.org');
+  assert.match(idA, /^join_[0-9a-f]{16}$/);
+  assert.equal(idA, idB);
+  assert.notEqual(idA, idC);
+  assert.equal(idA.includes('@'), false);
+
+  const publicSections = getVisibleTocSections(false);
+  assert.equal(publicSections.some((s) => s.id === 'officer-portal'), false);
+  const officerSections = getVisibleTocSections(true);
+  assert.equal(officerSections.some((s) => s.id === 'officer-portal'), true);
+});
+
 

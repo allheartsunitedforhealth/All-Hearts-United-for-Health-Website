@@ -827,6 +827,7 @@ export default function App() {
             onSubmitChapter={async (input) => {
               const res = await submitChapterApplication(input);
               setChapters((prev) => [res.directoryEntry, ...prev]);
+              void fetchSiteStats().then(setSiteStats).catch(() => {});
               return res;
             }}
           />
@@ -914,7 +915,10 @@ export default function App() {
                 uid: firebaseUser?.uid || 'guest',
                 ...input,
               });
-              await refreshReachAndChapters();
+              await Promise.all([
+                refreshReachAndChapters(),
+                fetchSiteStats().then(setSiteStats).catch(() => {}),
+              ]);
               return res;
             }}
           />
@@ -945,13 +949,15 @@ export default function App() {
           />
         </div>
 
-        {/* 06. Officer Portal */}
-        <OfficerPortalSection
-          currentUser={currentUser}
-          onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
-          onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
-          onCatalogUpdated={loadPublicCatalog}
-        />
+        {/* 06. Officer Portal (Strictly hidden from public visitors & non-officer members) */}
+        {isOfficer && (
+          <OfficerPortalSection
+            currentUser={currentUser}
+            onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
+            onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
+            onCatalogUpdated={loadPublicCatalog}
+          />
+        )}
       </main>
 
       <footer className="bg-[#FFFFFF] border-t border-[#EBD8CE] py-10">
@@ -996,9 +1002,11 @@ export default function App() {
                 <a href="#fun-facts-suggestions" className="hover:text-[#1D1716]">
                   Fun Facts &amp; Suggestions
                 </a>
-                <a href="#officer-portal" className="hover:text-[#1D1716]">
-                  Officer Portal
-                </a>
+                {isOfficer && (
+                  <a href="#officer-portal" className="hover:text-[#1D1716]">
+                    Officer Portal
+                  </a>
+                )}
               </div>
 
               <div className="w-full sm:w-auto rounded-xl bg-[#FDF9F6] border border-[#EBD8CE] px-3.5 py-2.5 space-y-2 text-left sm:text-right">
@@ -1067,6 +1075,7 @@ export default function App() {
           setServerUser(authenticatedUser);
           setAuthError(null);
           dismissWelcomeModal();
+          void fetchSiteStats().then(setSiteStats).catch(() => {});
         }}
         onRedirectSignIn={handleGoogleRedirectAuth}
         inIframe={isEmbeddedIframe()}

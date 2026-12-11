@@ -71,12 +71,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             Suggestions
           </a>
-          <a
-            href="#officer-portal"
-            className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-          >
-            {isOfficer ? 'Officer Portal ★' : 'Officer Portal'}
-          </a>
+          {isOfficer && (
+            <a
+              href="#officer-portal"
+              className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Officer Portal ★
+            </a>
+          )}
         </nav>
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -135,7 +137,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="md:hidden border-t border-[#EBD8CE] bg-[#FFFFFF] px-4 py-3 space-y-2 shadow-lg"
         >
           <div className="grid grid-cols-2 gap-2">
-            {MOBILE_NAV_LINKS.map((item) => (
+            {(isOfficer
+              ? MOBILE_NAV_LINKS
+              : MOBILE_NAV_LINKS.filter((item) => item.href !== '#officer-portal')
+            ).map((item) => (
               <a
                 key={item.href}
                 href={item.href}

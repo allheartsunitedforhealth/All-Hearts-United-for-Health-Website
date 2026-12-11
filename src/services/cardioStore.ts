@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   orderBy,
   query,
   serverTimestamp,
@@ -63,6 +64,7 @@ import {
   getStaticAdminMemberAccounts,
   getStaticNewMembersJoined,
   isNonJsonBackendFallback,
+  upsertStaticMemberAccountRecord,
 } from '../utils/authHelpers';
 import {
   canAccessExecutiveAdmin,
@@ -83,8 +85,10 @@ import {
   canPublishHourLogWork,
   computeGeographicReach,
   getMilestoneSummary,
+  hashEmailKey,
   isFounderAdminEmail,
   isWebsitePublishOptIn,
+  makeMemberJoinId,
   makeReachId,
   parseLocationString,
   resolvePublishedAuthorCredit,
@@ -113,28 +117,31 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
 }
 
 export async function fetchSiteStats(): Promise<SiteStats> {
+  let overviewMembers = 0;
+  let overviewHours = 0;
   try {
     const snap = await getDoc(doc(db, 'site_stats', 'overview'));
-    if (!snap.exists()) {
-      return {
-        memberCount: BASELINE_MEMBER_COUNT,
-        totalHoursLogged: BASELINE_HOURS_LOGGED,
-      };
+    if (snap.exists()) {
+      const data = snap.data() as Partial<SiteStats>;
+      overviewMembers = Number(data.memberCount) || 0;
+      overviewHours = Number(data.totalHoursLogged) || 0;
     }
-    const data = snap.data() as Partial<SiteStats>;
-    return {
-      memberCount: BASELINE_MEMBER_COUNT + (Number(data.memberCount) || 0),
-      totalHoursLogged: roundHours(
-        BASELINE_HOURS_LOGGED + (Number(data.totalHoursLogged) || 0)
-      ),
-    };
   } catch (error) {
     console.warn('Could not read site_stats/overview:', error);
-    return {
-      memberCount: BASELINE_MEMBER_COUNT,
-      totalHoursLogged: BASELINE_HOURS_LOGGED,
-    };
   }
+
+  let cloudJoinedCount = 0;
+  try {
+    const joinSnap = await getDocs(query(collection(db, 'member_join_events'), limit(500)));
+    cloudJoinedCount = joinSnap.size;
+  } catch (error) {
+    console.warn('Could not read member_join_events count:', error);
+  }
+
+  return {
+    memberCount: BASELINE_MEMBER_COUNT + Math.max(overviewMembers, cloudJoinedCount),
+    totalHoursLogged: roundHours(BASELINE_HOURS_LOGGED + overviewHours),
+  };
 }
 
 export async function fetchGeographicReach(): Promise<{
@@ -181,6 +188,292 @@ async function ensureGeographicReachRecorded(
   }
 }
 
+export async function syncMemberSignupToFirestore(params: {
+  email: string;
+  displayName?: string;
+  signupSource: 'self_registered' | 'volunteer_signup' | 'chapter_application' | 'google';
+  location?: string;
+  joinedAtIso?: string;
+  track?: MemberTrack;
+}): Promise<void> {
+  try {
+    const cleanEmail = (normalizeMemberEmail(params.email) || params.email || '')
+      .trim()
+      .toLowerCase();
+    if (!cleanEmail.includes('@')) return;
+
+    // Exclude pre-loaded Tab 3 spreadsheet members and officers from "New Members" growth table
+    if (findPreRegisteredMemberByEmail(cleanEmail)) return;
+    if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) return;
+
+    const emailHash = hashEmailKey(cleanEmail);
+    const joinId = makeMemberJoinId(cleanEmail);
+
+    let rawName = String(params.displayName || '').trim();
+    if (rawName.includes('@')) {
+      rawName = rawName.split('@')[0].trim();
+    }
+    const safeDisplayName = (rawName || 'Community Member').slice(0, 80);
+
+    const parsedLoc = parseLocationString(params.location || '');
+    const locationLabel = (
+      parsedLoc.valid ? parsedLoc.formatted : String(params.location || '').trim()
+    ).slice(0, 140);
+    const joinedAtIso = (
+      params.joinedAtIso && params.joinedAtIso.length >= 10
+        ? params.joinedAtIso
+        : new Date().toISOString()
+    ).slice(0, 40);
+
+    let alreadyRecorded = false;
+    try {
+      const joinRef = doc(db, 'member_join_events', joinId);
+      const existingJoin = await getDoc(joinRef);
+      if (existingJoin.exists()) {
+        alreadyRecorded = true;
+      } else {
+        await setDoc(joinRef, {
+          id: joinId,
+          displayName: safeDisplayName,
+          signupSource: params.signupSource,
+          locationLabel,
+          joinedAtIso,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      console.warn('Firestore member_join_events sync skipped:', err);
+    }
+
+    const canAdminReadVreg = Boolean(
+      auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)
+    );
+    let shouldCreateVreg =
+      !alreadyRecorded &&
+      params.signupSource !== 'volunteer_signup' &&
+      params.signupSource !== 'chapter_application';
+
+    if (
+      !shouldCreateVreg &&
+      canAdminReadVreg &&
+      params.signupSource !== 'volunteer_signup' &&
+      params.signupSource !== 'chapter_application'
+    ) {
+      try {
+        const vregSnap = await getDoc(doc(db, 'volunteer_signups', `vreg_${emailHash}`));
+        if (!vregSnap.exists()) {
+          shouldCreateVreg = true;
+        }
+      } catch {
+        // ignore read error
+      }
+    }
+
+    if (shouldCreateVreg) {
+      try {
+        const vregId = `vreg_${emailHash}`;
+        const effectiveTrack = (params.track || 'Community Outreach').slice(0, 200);
+        await setDoc(doc(db, 'volunteer_signups', vregId), {
+          id: vregId,
+          uid: auth.currentUser?.emailVerified ? auth.currentUser.uid : 'guest',
+          fullName: safeDisplayName.length >= 2 ? safeDisplayName.slice(0, 100) : 'Heart Member',
+          email: cleanEmail.slice(0, 120),
+          location: (locationLabel.length >= 3 ? locationLabel : 'Online Member').slice(0, 140),
+          state: (parsedLoc.valid ? parsedLoc.state : '').slice(0, 60),
+          country: (
+            parsedLoc.valid && parsedLoc.country.length >= 2 ? parsedLoc.country : 'USA'
+          ).slice(0, 60),
+          signupType: 'Volunteer & Research',
+          trackId: effectiveTrack,
+          trackTitle: effectiveTrack.length >= 2 ? effectiveTrack : 'Community Outreach',
+          availability: 'Remote / Member Signup',
+          experienceNotes: 'Registered via website membership sign-up',
+          agreedToRules: true,
+          emailRoutedTo: ADMIN_EMAIL,
+          notificationStatus: 'queued',
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Best-effort PII intake; non-PII member_join_events still syncs cross-device
+      }
+    }
+
+    if (parsedLoc.valid && parsedLoc.country) {
+      await ensureGeographicReachRecorded(parsedLoc.state, parsedLoc.country, 'member');
+    }
+  } catch (err) {
+    console.warn('Non-blocking member signup Firestore sync skipped:', err);
+  }
+}
+
+function ensureMemberJoinSyncedOnce(params: {
+  email: string;
+  displayName?: string;
+  signupSource: 'self_registered' | 'volunteer_signup' | 'chapter_application' | 'google';
+  location?: string;
+  joinedAtIso?: string;
+  track?: MemberTrack;
+}): void {
+  const cleanEmail = (normalizeMemberEmail(params.email) || params.email || '')
+    .trim()
+    .toLowerCase();
+  if (!cleanEmail.includes('@')) return;
+  if (findPreRegisteredMemberByEmail(cleanEmail)) return;
+  if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) return;
+
+  const cacheKey = `ahu_join_synced_${hashEmailKey(cleanEmail)}`;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage?.getItem(cacheKey) === '1') {
+      return;
+    }
+  } catch {
+    // ignore sessionStorage restrictions
+  }
+
+  void syncMemberSignupToFirestore({
+    ...params,
+    email: cleanEmail,
+  }).then(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage?.setItem(cacheKey, '1');
+      }
+    } catch {
+      // ignore sessionStorage restrictions
+    }
+  });
+}
+
+export async function recordMemberJoinManually(params: {
+  email: string;
+  displayName?: string;
+  location?: string;
+  joinedDate?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const cleanEmail = (normalizeMemberEmail(params.email) || params.email || '')
+    .trim()
+    .toLowerCase();
+  if (!cleanEmail.includes('@')) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (findPreRegisteredMemberByEmail(cleanEmail)) {
+    throw new Error('This email is already in the pre-loaded Tab 3 spreadsheet roster.');
+  }
+  if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) {
+    throw new Error('Officer accounts are listed in the Officer Directory rather than New Members.');
+  }
+
+  const trimmedDate = (params.joinedDate || '').trim();
+  const hasExplicitDate = /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate);
+  const joinedAtIso = hasExplicitDate
+    ? `${trimmedDate}T12:00:00.000Z`
+    : new Date().toISOString();
+
+  await syncMemberSignupToFirestore({
+    email: cleanEmail,
+    displayName: params.displayName?.trim() || undefined,
+    signupSource: 'self_registered',
+    location: params.location?.trim() || '',
+    joinedAtIso,
+  });
+
+  let cloudDateDiffers = false;
+  try {
+    const joinId = makeMemberJoinId(cleanEmail);
+    const joinRef = doc(db, 'member_join_events', joinId);
+    const existingJoin = await getDoc(joinRef);
+    if (existingJoin.exists()) {
+      const existingData = existingJoin.data() as Partial<FirestoreMemberJoinDoc>;
+      if (auth.currentUser && isFounderAdminEmail(auth.currentUser.email)) {
+        const patch: Record<string, string> = {};
+        if (params.displayName?.trim()) {
+          patch.displayName = params.displayName.trim().slice(0, 80);
+        }
+        if (params.location?.trim()) {
+          const parsed = parseLocationString(params.location.trim());
+          patch.locationLabel = (parsed.valid ? parsed.formatted : params.location.trim()).slice(0, 140);
+        }
+        if (hasExplicitDate) {
+          patch.joinedAtIso = joinedAtIso;
+        }
+        if (Object.keys(patch).length > 0) {
+          await updateDoc(joinRef, patch);
+        }
+      } else if (
+        hasExplicitDate &&
+        existingData.joinedAtIso &&
+        existingData.joinedAtIso.slice(0, 10) !== trimmedDate
+      ) {
+        cloudDateDiffers = true;
+      }
+    }
+  } catch {
+    // ignore if cloud check/update is restricted
+  }
+
+  // Always mirror into browser static store (Vercel side)
+  upsertStaticMemberAccountRecord({
+    email: cleanEmail,
+    displayName: params.displayName?.trim() || undefined,
+    location: params.location?.trim() || '',
+    joinedAtIso,
+    explicitOverride: true,
+  });
+
+  // Always mirror into AI Studio Express store (Server side) with exact join date
+  let serverSynced = false;
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/admin/sync-member-join', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        email: cleanEmail,
+        displayName: params.displayName?.trim() || undefined,
+        location: params.location?.trim() || '',
+        joinedDate: hasExplicitDate ? trimmedDate : undefined,
+        joinedAtIso,
+        signupSource: 'self_registered',
+        explicitOverride: true,
+      }),
+    });
+    if (!isNonJsonBackendFallback(res) && res.ok) {
+      serverSynced = true;
+    }
+  } catch {
+    // non-blocking on static hosting
+  }
+
+  if (!serverSynced) {
+    try {
+      await fetch('/api/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel: 'Volunteer & Research Sign-ups',
+          subject: `[Sign-up] ${params.displayName?.trim() || cleanEmail} synced by Executive Admin`,
+          senderName: params.displayName?.trim() || cleanEmail.split('@')[0],
+          senderEmail: cleanEmail,
+          summary: `Synced to New Members list (${joinedAtIso.slice(0, 10)}).`,
+          fields: {
+            location: params.location?.trim() || '',
+          },
+        }),
+      });
+    } catch {
+      // non-blocking on static hosting
+    }
+  }
+
+  return {
+    ok: true,
+    message: cloudDateDiffers
+      ? `Synced ${cleanEmail} (${joinedAtIso.slice(0, 10)}) to this portal & local accounts. An earlier cloud date already exists; sign in once with Google as Executive Admin if you want to overwrite the existing cloud date.`
+      : `Synced ${cleanEmail} (${joinedAtIso.slice(0, 10)}) across Member, Officer, and Cloud records.`,
+  };
+}
+
 export async function getOrCreateMemberProfile(params: {
   uid: string;
   displayName: string;
@@ -221,7 +514,7 @@ export async function getOrCreateMemberProfile(params: {
             };
           };
           if (json.ok && json.profile) {
-            return {
+            const loadedProfile: MemberProfile = {
               uid: json.profile.uid || params.uid,
               displayName: json.profile.displayName || params.displayName || preReg?.fullName || 'Heart Member',
               email: json.profile.email || cleanEmail,
@@ -234,6 +527,15 @@ export async function getOrCreateMemberProfile(params: {
               createdAt: json.profile.createdAt || new Date().toISOString(),
               updatedAt: json.profile.updatedAt || new Date().toISOString(),
             };
+            ensureMemberJoinSyncedOnce({
+              email: loadedProfile.email,
+              displayName: loadedProfile.displayName,
+              signupSource: 'self_registered',
+              location: loadedProfile.location,
+              joinedAtIso: typeof loadedProfile.createdAt === 'string' ? loadedProfile.createdAt : undefined,
+              track: loadedProfile.track,
+            });
+            return loadedProfile;
           }
         }
       }
@@ -252,6 +554,14 @@ export async function getOrCreateMemberProfile(params: {
     }
     const existingLocal = storedProfiles[cleanEmail] || storedProfiles[params.uid];
     if (existingLocal) {
+      ensureMemberJoinSyncedOnce({
+        email: existingLocal.email || cleanEmail,
+        displayName: existingLocal.displayName || params.displayName,
+        signupSource: 'self_registered',
+        location: existingLocal.location || params.location,
+        joinedAtIso: typeof existingLocal.createdAt === 'string' ? existingLocal.createdAt : undefined,
+        track: existingLocal.track || params.track,
+      });
       return existingLocal;
     }
 
@@ -276,6 +586,15 @@ export async function getOrCreateMemberProfile(params: {
         // ignore storage quota errors
       }
     }
+    if (!preReg && cleanEmail.includes('@')) {
+      void syncMemberSignupToFirestore({
+        email: cleanEmail,
+        displayName: fallbackProfile.displayName,
+        signupSource: 'self_registered',
+        location: fallbackProfile.location,
+        track: params.track,
+      });
+    }
     return fallbackProfile;
   }
   const path = `members/${params.uid}`;
@@ -283,7 +602,24 @@ export async function getOrCreateMemberProfile(params: {
     const ref = doc(db, 'members', params.uid);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as MemberProfile;
+      const existingData = snap.data() as MemberProfile & {
+        createdAt?: { toDate?: () => Date } | string;
+      };
+      const existingCreatedIso =
+        typeof existingData.createdAt === 'string'
+          ? existingData.createdAt
+          : existingData.createdAt && typeof existingData.createdAt.toDate === 'function'
+            ? existingData.createdAt.toDate().toISOString()
+            : undefined;
+      ensureMemberJoinSyncedOnce({
+        email: existingData.email || params.email,
+        displayName: existingData.displayName || params.displayName,
+        signupSource: 'google',
+        location: existingData.location || params.location,
+        joinedAtIso: existingCreatedIso,
+        track: existingData.track || params.track,
+      });
+      return existingData;
     }
 
     const preRegLookup = preReg || findPreRegisteredMemberByEmail(params.email);
@@ -350,6 +686,16 @@ export async function getOrCreateMemberProfile(params: {
 
     if (effectiveState && effectiveCountry) {
       await ensureGeographicReachRecorded(effectiveState, effectiveCountry, 'member');
+    }
+
+    if (!preReg && newProfile.email.includes('@')) {
+      void syncMemberSignupToFirestore({
+        email: newProfile.email,
+        displayName: newProfile.displayName,
+        signupSource: 'google',
+        location: effectiveLocation,
+        track: params.track,
+      });
     }
 
     // Auto-send Official Volunteer Welcome certificate to newly joined member (best effort)
@@ -1068,6 +1414,12 @@ export async function submitVolunteerSignup(params: {
     await setDoc(doc(db, 'volunteer_signups', id), payload);
 
     await ensureGeographicReachRecorded(payload.state, payload.country, 'volunteer');
+    void syncMemberSignupToFirestore({
+      email: payload.email,
+      displayName: payload.fullName,
+      signupSource: 'volunteer_signup',
+      location: payload.location,
+    });
 
     const { deliveryStatus, welcomeEmailed } = await dispatchAutomatedNotification({
       channel: 'Volunteer & Research Sign-ups',
@@ -1156,6 +1508,13 @@ export async function submitChapterApplication(params: {
     batch.set(doc(db, 'chapter_applications', id), applicationPayload);
     batch.set(doc(db, 'chapter_directory', id), directoryEntry);
     await batch.commit();
+
+    void syncMemberSignupToFirestore({
+      email: applicationPayload.applicantEmail,
+      displayName: applicationPayload.applicantName,
+      signupSource: 'chapter_application',
+      location: applicationPayload.location,
+    });
 
     const { deliveryStatus } = await dispatchAutomatedNotification({
       channel: 'Chapter Applications',
@@ -2337,23 +2696,65 @@ export async function submitSocialEventRsvp(params: {
   memberEmail: string;
   notes?: string;
 }): Promise<{ rsvp: EventRsvpRecord; confirmationEmailSent: boolean }> {
-  const res = await fetch('/api/events/rsvp', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    error?: string;
-    rsvp?: EventRsvpRecord;
-    confirmationEmailSent?: boolean;
-  };
-  if (!res.ok || !json.rsvp) {
-    throw new Error(json.error || 'Could not save event RSVP.');
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/events/rsvp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHU-Client' },
+      body: JSON.stringify(params),
+    });
+  } catch {
+    res = null;
   }
+
+  const syncRsvpSignup = () => {
+    void syncMemberSignupToFirestore({
+      email: params.memberEmail,
+      displayName: params.memberName,
+      signupSource: 'volunteer_signup',
+    });
+    upsertStaticMemberAccountRecord({
+      email: params.memberEmail,
+      displayName: params.memberName,
+    });
+  };
+
+  if (!isNonJsonBackendFallback(res) && res) {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      rsvp?: EventRsvpRecord;
+      confirmationEmailSent?: boolean;
+    };
+    if (!res.ok || !json.rsvp) {
+      throw new Error(json.error || 'Could not save event RSVP.');
+    }
+    syncRsvpSignup();
+    return {
+      rsvp: json.rsvp,
+      confirmationEmailSent: Boolean(json.confirmationEmailSent),
+    };
+  }
+
+  const cleanName = params.memberName.trim().slice(0, 80);
+  const cleanEmail = params.memberEmail.trim().toLowerCase().slice(0, 120);
+  if (cleanName.length < 2 || !cleanEmail.includes('@')) {
+    throw new Error('Valid full name and email address are required to RSVP.');
+  }
+  syncRsvpSignup();
   return {
-    rsvp: json.rsvp,
-    confirmationEmailSent: Boolean(json.confirmationEmailSent),
+    rsvp: {
+      id: sanitizeId('rsvp'),
+      eventId: params.eventId,
+      eventTitle: params.eventTitle,
+      eventType: params.eventType,
+      memberName: cleanName,
+      memberEmail: cleanEmail,
+      notes: params.notes,
+      status: 'pending_confirmation',
+      createdAtIso: new Date().toISOString(),
+    },
+    confirmationEmailSent: false,
   };
 }
 
@@ -2695,11 +3096,256 @@ function computeStaticRetentionAnalytics(now: Date = new Date()): AnalyticsReten
   };
 }
 
+interface FirestoreVisitorSessionDoc {
+  visitorId: string;
+  firstSeenIso: string;
+  lastSeenIso: string;
+  visitCount: number;
+  daysActive: string[];
+  everSignedIn: boolean;
+}
+
+interface FirestoreMemberJoinDoc {
+  id: string;
+  displayName: string;
+  signupSource: string;
+  locationLabel?: string;
+  joinedAtIso?: string;
+}
+
+export function computeRetentionAnalyticsFromVisitorDocs(
+  rawVisitors: FirestoreVisitorSessionDoc[],
+  now: Date = new Date()
+): AnalyticsRetentionSummary {
+  const visitors = (rawVisitors || []).filter(
+    (v) => v && typeof v.visitorId === 'string' && v.visitorId.length > 0
+  );
+  const totalUniqueVisitors = visitors.length;
+  const totalPageViews = visitors.reduce(
+    (sum, v) => sum + Math.max(1, Math.floor(Number(v.visitCount) || 1)),
+    0
+  );
+
+  const signedInVisitors = visitors.filter((v) => Boolean(v.everSignedIn));
+  const anonymousVisitors = visitors.filter((v) => !v.everSignedIn);
+
+  const isReturning = (v: FirestoreVisitorSessionDoc) =>
+    (Number(v.visitCount) || 1) >= 2 ||
+    (Array.isArray(v.daysActive) && v.daysActive.length >= 2);
+
+  const returningVisitorsTotal = visitors.filter(isReturning).length;
+  const returningSignedInVisitors = signedInVisitors.filter(isReturning).length;
+  const returningAnonymousVisitors = anonymousVisitors.filter(isReturning).length;
+
+  const sevenDaysAgoMs = now.getTime() - 7 * 24 * 3600 * 1000;
+  const fourteenDaysAgoMs = now.getTime() - 14 * 24 * 3600 * 1000;
+
+  const activeLast7Days = visitors.filter((v) => {
+    const ms = Date.parse(v.lastSeenIso || '');
+    return Number.isFinite(ms) && ms >= sevenDaysAgoMs;
+  }).length;
+  const activeLast14Days = visitors.filter((v) => {
+    const ms = Date.parse(v.lastSeenIso || '');
+    return Number.isFinite(ms) && ms >= fourteenDaysAgoMs;
+  }).length;
+
+  const singleVisit = visitors.filter((v) => (Number(v.visitCount) || 1) <= 1).length;
+  const twoToThreeVisits = visitors.filter((v) => {
+    const c = Number(v.visitCount) || 1;
+    return c >= 2 && c <= 3;
+  }).length;
+  const fourPlusVisits = visitors.filter((v) => (Number(v.visitCount) || 1) >= 4).length;
+
+  const dailyBuckets: Record<
+    string,
+    { views: number; visitorIds: Set<string>; signedInVisitorIds: Set<string> }
+  > = {};
+  for (const v of visitors) {
+    const fallbackDay = (v.lastSeenIso || v.firstSeenIso || '').slice(0, 10);
+    const activeDays = Array.from(
+      new Set(
+        (Array.isArray(v.daysActive) && v.daysActive.length > 0
+          ? v.daysActive
+          : fallbackDay
+            ? [fallbackDay]
+            : []
+        )
+          .map((d) => String(d).slice(0, 10))
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      )
+    );
+    const lastDay =
+      (/^\d{4}-\d{2}-\d{2}$/.test(fallbackDay) ? fallbackDay : activeDays[activeDays.length - 1]) ||
+      '';
+    const totalV = Math.max(1, Math.floor(Number(v.visitCount) || 1));
+    const extraViews = Math.max(0, totalV - Math.max(1, activeDays.length));
+
+    for (const dayKey of activeDays) {
+      if (!dailyBuckets[dayKey]) {
+        dailyBuckets[dayKey] = {
+          views: 0,
+          visitorIds: new Set<string>(),
+          signedInVisitorIds: new Set<string>(),
+        };
+      }
+      const b = dailyBuckets[dayKey];
+      b.views += 1 + (dayKey === lastDay ? extraViews : 0);
+      b.visitorIds.add(v.visitorId);
+      if (v.everSignedIn) b.signedInVisitorIds.add(v.visitorId);
+    }
+  }
+
+  const dailyTrend = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const d = new Date(now.getTime() - i * 24 * 3600 * 1000);
+    const key = d.toISOString().slice(0, 10);
+    const rec = dailyBuckets[key];
+    const uniqueCount = rec?.visitorIds.size || 0;
+    const signedCount = rec?.signedInVisitorIds.size || 0;
+    dailyTrend.push({
+      date: key,
+      views: rec?.views || 0,
+      uniqueVisitors: uniqueCount,
+      signedInVisitors: signedCount,
+      anonymousVisitors: Math.max(0, uniqueCount - signedCount),
+    });
+  }
+
+  const last14DaysPageViews = dailyTrend.reduce((acc, pt) => acc + pt.views, 0);
+
+  const monthBuckets: Record<
+    string,
+    { views: number; visitorIds: Set<string>; signedInVisitorIds: Set<string> }
+  > = {};
+  for (const [dayKey, rec] of Object.entries(dailyBuckets)) {
+    const monthKey = dayKey.slice(0, 7);
+    if (!monthBuckets[monthKey]) {
+      monthBuckets[monthKey] = {
+        views: 0,
+        visitorIds: new Set<string>(),
+        signedInVisitorIds: new Set<string>(),
+      };
+    }
+    const b = monthBuckets[monthKey];
+    b.views += rec.views;
+    for (const id of rec.visitorIds) b.visitorIds.add(id);
+    for (const id of rec.signedInVisitorIds) b.signedInVisitorIds.add(id);
+  }
+  const monthlyTrend: AnalyticsMonthPoint[] = Object.keys(monthBuckets)
+    .sort()
+    .map((month) => {
+      const b = monthBuckets[month];
+      const uniqueCount = b.visitorIds.size;
+      const signedCount = b.signedInVisitorIds.size;
+      return {
+        month,
+        views: b.views,
+        uniqueVisitors: uniqueCount,
+        signedInVisitors: signedCount,
+        anonymousVisitors: Math.max(0, uniqueCount - signedCount),
+      };
+    });
+
+  const sortedDayKeys = Object.keys(dailyBuckets).sort();
+  const earliestFirstSeen = visitors
+    .map((v) => v.firstSeenIso)
+    .filter(Boolean)
+    .sort()[0];
+  const trackingSinceIso =
+    sortedDayKeys[0] || (earliestFirstSeen ? earliestFirstSeen.slice(0, 10) : undefined);
+
+  return {
+    totalPageViews,
+    last14DaysPageViews,
+    totalUniqueVisitors,
+    signedInUniqueVisitors: signedInVisitors.length,
+    anonymousUniqueVisitors: anonymousVisitors.length,
+    returningVisitorsTotal,
+    returningAnonymousVisitors,
+    lifetimeReturnRatePercent:
+      totalUniqueVisitors > 0
+        ? Math.round((returningVisitorsTotal / totalUniqueVisitors) * 100)
+        : 0,
+    anonymousReturnRatePercent:
+      anonymousVisitors.length > 0
+        ? Math.round((returningAnonymousVisitors / anonymousVisitors.length) * 100)
+        : 0,
+    signedInReturnRatePercent:
+      signedInVisitors.length > 0
+        ? Math.round((returningSignedInVisitors / signedInVisitors.length) * 100)
+        : 0,
+    averageVisitsPerVisitor:
+      totalUniqueVisitors > 0
+        ? Math.round((totalPageViews / totalUniqueVisitors) * 10) / 10
+        : 0,
+    activeLast7Days,
+    activeLast14Days,
+    totalDaysTracked: sortedDayKeys.length,
+    trackingSinceIso,
+    multiSessionBreakdown: {
+      singleVisit,
+      twoToThreeVisits,
+      fourPlusVisits,
+    },
+    dailyTrend,
+    monthlyTrend,
+  };
+}
+
+export async function syncVisitorSessionToFirestore(
+  visitorId: string,
+  signedIn: boolean
+): Promise<void> {
+  try {
+    const safeId = String(visitorId || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64);
+    if (!safeId) return;
+
+    const nowIso = new Date().toISOString().slice(0, 30);
+    const dateKey = nowIso.slice(0, 10);
+    const ref = doc(db, 'visitor_sessions', safeId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        visitorId: safeId,
+        firstSeenIso: nowIso,
+        lastSeenIso: nowIso,
+        visitCount: 1,
+        daysActive: [dateKey],
+        everSignedIn: Boolean(signedIn),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existing = snap.data() as Partial<FirestoreVisitorSessionDoc>;
+      const prevCount = Math.max(1, Math.floor(Number(existing.visitCount) || 1));
+      const prevDays = Array.isArray(existing.daysActive)
+        ? existing.daysActive.map((d) => String(d).trim()).filter(Boolean)
+        : [];
+      const nextDays = prevDays.includes(dateKey)
+        ? prevDays.slice(-90)
+        : [...prevDays, dateKey].slice(-90);
+      await updateDoc(ref, {
+        lastSeenIso: nowIso,
+        visitCount: Math.min(100000, prevCount + 1),
+        daysActive: nextDays,
+        everSignedIn: Boolean(existing.everSignedIn || signedIn),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    console.warn('Visitor session Firestore sync skipped:', err);
+  }
+}
+
 export async function recordAnalyticsVisitToServer(
   visitorId: string,
   signedIn: boolean
 ): Promise<void> {
   recordStaticAnalyticsVisit(visitorId, signedIn);
+  void syncVisitorSessionToFirestore(visitorId, signedIn);
   try {
     await fetch('/api/analytics/visit', {
       method: 'POST',
@@ -2709,6 +3355,362 @@ export async function recordAnalyticsVisitToServer(
   } catch {
     // Non-blocking visitor analytics
   }
+}
+
+function pickEarliestJoinIso(a?: string, b?: string): string {
+  const cleanA = (a || '').trim();
+  const cleanB = (b || '').trim();
+  if (!cleanA) return cleanB;
+  if (!cleanB) return cleanA;
+  const msA = Date.parse(cleanA);
+  const msB = Date.parse(cleanB);
+  if (Number.isFinite(msA) && Number.isFinite(msB)) {
+    return msA <= msB ? cleanA : cleanB;
+  }
+  return cleanA;
+}
+
+function mergeMemberAccountLists(
+  baseList: AdminMemberAccountEntry[],
+  cloudEntries: AdminMemberAccountEntry[]
+): AdminMemberAccountEntry[] {
+  const byKey = new Map<string, AdminMemberAccountEntry>();
+  const keyFor = (entry: AdminMemberAccountEntry): string => {
+    const cleanEmail = entry.email ? normalizeMemberEmail(entry.email) || entry.email.trim().toLowerCase() : '';
+    return cleanEmail ? makeMemberJoinId(cleanEmail) : entry.id;
+  };
+
+  for (const item of [...baseList, ...cloudEntries]) {
+    const cleanEmail = item.email
+      ? normalizeMemberEmail(item.email) || item.email.trim().toLowerCase()
+      : '';
+    if (cleanEmail) {
+      if (findPreRegisteredMemberByEmail(cleanEmail)) continue;
+      if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) continue;
+    }
+    const key = keyFor(item);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, item);
+    } else {
+      const prevNameGeneric =
+        !prev.displayName ||
+        prev.displayName === 'Community Member' ||
+        prev.displayName === 'Heart Member';
+      byKey.set(key, {
+        ...prev,
+        ...item,
+        id: prev.id || item.id,
+        email: prev.email || item.email,
+        displayName: !prevNameGeneric ? prev.displayName : item.displayName || prev.displayName,
+        location: prev.location || item.location,
+        signupSource: prev.signupSource || item.signupSource,
+        createdAtIso: pickEarliestJoinIso(prev.createdAtIso, item.createdAtIso),
+        lastLoginAtIso: prev.lastLoginAtIso || item.lastLoginAtIso,
+        hasPasswordSet: Boolean(prev.hasPasswordSet || item.hasPasswordSet),
+      });
+    }
+  }
+
+  return Array.from(byKey.values()).sort((a, b) =>
+    (b.createdAtIso || '').localeCompare(a.createdAtIso || '')
+  );
+}
+
+function backfillLocalMembersToCloud(entries: AdminMemberAccountEntry[]): void {
+  for (const m of entries) {
+    const cleanEmail = m.email ? (normalizeMemberEmail(m.email) || m.email).trim().toLowerCase() : '';
+    if (!cleanEmail || !cleanEmail.includes('@')) continue;
+    if (m.preRegistered || findPreRegisteredMemberByEmail(cleanEmail)) continue;
+    if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) continue;
+    const src: 'self_registered' | 'volunteer_signup' | 'chapter_application' | 'google' =
+      m.signupSource === 'volunteer_signup'
+        ? 'volunteer_signup'
+        : m.signupSource === 'chapter_application'
+          ? 'chapter_application'
+          : m.signupSource === 'google'
+            ? 'google'
+            : 'self_registered';
+    ensureMemberJoinSyncedOnce({
+      email: cleanEmail,
+      displayName: m.displayName,
+      signupSource: src,
+      location: m.location,
+      joinedAtIso: m.createdAtIso || undefined,
+    });
+  }
+}
+
+async function backfillCloudMembersToServerAndLocal(
+  cloudEntries: AdminMemberAccountEntry[]
+): Promise<void> {
+  const toSyncToServer: Array<{
+    email: string;
+    displayName?: string;
+    location?: string;
+    joinedAtIso?: string;
+    signupSource?: string;
+  }> = [];
+
+  for (const c of cloudEntries) {
+    const cleanEmail = c.email ? (normalizeMemberEmail(c.email) || c.email).trim().toLowerCase() : '';
+    if (!cleanEmail || !cleanEmail.includes('@')) continue;
+    if (c.preRegistered || findPreRegisteredMemberByEmail(cleanEmail)) continue;
+    if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) continue;
+
+    upsertStaticMemberAccountRecord({
+      email: cleanEmail,
+      displayName: c.displayName,
+      location: c.location,
+      joinedAtIso: c.createdAtIso || undefined,
+    });
+
+    const srvKey = `ahu_cloud_srv_synced_${hashEmailKey(cleanEmail)}`;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage?.getItem(srvKey) === '1') {
+        continue;
+      }
+    } catch {
+      // ignore sessionStorage error
+    }
+    toSyncToServer.push({
+      email: cleanEmail,
+      displayName: c.displayName,
+      location: c.location,
+      joinedAtIso: c.createdAtIso || undefined,
+      signupSource: c.signupSource,
+    });
+  }
+
+  if (toSyncToServer.length === 0) return;
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/admin/sync-member-join', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify({ members: toSyncToServer }),
+    });
+    if (!isNonJsonBackendFallback(res) && res.ok) {
+      for (const item of toSyncToServer) {
+        try {
+          if (typeof window !== 'undefined') {
+            window.sessionStorage?.setItem(`ahu_cloud_srv_synced_${hashEmailKey(item.email)}`, '1');
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // non-blocking when running on static hosting
+  }
+}
+
+async function fetchCloudAnalyticsAndJoinedMembers(): Promise<{
+  cloudAnalytics: AnalyticsRetentionSummary | null;
+  cloudJoinedMembers: AdminMemberAccountEntry[];
+}> {
+  let cloudAnalytics: AnalyticsRetentionSummary | null = null;
+  const cloudJoinedMembers: AdminMemberAccountEntry[] = [];
+
+  try {
+    const vSnap = await getDocs(query(collection(db, 'visitor_sessions'), limit(500)));
+    if (!vSnap.empty) {
+      const docs = vSnap.docs.map((d) => d.data() as FirestoreVisitorSessionDoc);
+      cloudAnalytics = computeRetentionAnalyticsFromVisitorDocs(docs);
+    }
+  } catch (err) {
+    console.warn('Firestore visitor_sessions read note:', err);
+  }
+
+  try {
+    const jSnap = await getDocs(query(collection(db, 'member_join_events'), limit(500)));
+    for (const d of jSnap.docs) {
+      const row = d.data() as Partial<FirestoreMemberJoinDoc>;
+      if (!row.id) continue;
+      cloudJoinedMembers.push({
+        id: row.id,
+        email: '',
+        altEmails: [],
+        displayName: row.displayName || 'Community Member',
+        role: 'member',
+        preRegistered: false,
+        hasPasswordSet:
+          row.signupSource === 'self_registered' || row.signupSource === 'google',
+        signupSource: row.signupSource || 'self_registered',
+        location: row.locationLabel || '',
+        createdAtIso: row.joinedAtIso || '',
+        lastLoginAtIso: row.joinedAtIso || '',
+      });
+    }
+  } catch (err) {
+    console.warn('Firestore member_join_events read note:', err);
+  }
+
+  // Enrich with full PII emails & backfill historical records when Executive Admin is signed in via Firebase Auth
+  if (auth.currentUser && isFounderAdminEmail(auth.currentUser.email)) {
+    try {
+      const [vsSnap, mSnap, chapSnap, notifSnap] = await Promise.all([
+        getDocs(query(collection(db, 'volunteer_signups'), limit(500))),
+        getDocs(query(collection(db, 'members'), limit(500))),
+        getDocs(query(collection(db, 'chapter_applications'), limit(500))),
+        getDocs(query(collection(db, 'email_notifications'), limit(500))),
+      ]);
+      const toIso = (val: { toDate?: () => Date } | string | undefined): string =>
+        typeof val === 'string'
+          ? val
+          : val && typeof val.toDate === 'function'
+            ? val.toDate().toISOString()
+            : '';
+
+      for (const d of vsSnap.docs) {
+        const vs = d.data() as Partial<VolunteerSignup> & {
+          createdAt?: { toDate?: () => Date } | string;
+        };
+        const em = (vs.email || '').trim();
+        if (!em.includes('@')) continue;
+        const createdIso = toIso(vs.createdAt);
+        const source = vs.id?.startsWith('vreg_') ? 'self_registered' : 'volunteer_signup';
+        ensureMemberJoinSyncedOnce({
+          email: em,
+          displayName: vs.fullName || 'Community Member',
+          signupSource: source,
+          location: vs.location || '',
+          joinedAtIso: createdIso || undefined,
+        });
+        cloudJoinedMembers.push({
+          id: makeMemberJoinId(em),
+          email: em,
+          altEmails: [],
+          displayName: vs.fullName || 'Community Member',
+          role: 'member',
+          preRegistered: false,
+          hasPasswordSet: Boolean(vs.id?.startsWith('vreg_')),
+          signupSource: source,
+          location: vs.location || '',
+          createdAtIso: createdIso,
+          lastLoginAtIso: createdIso,
+        });
+      }
+      for (const d of mSnap.docs) {
+        const m = d.data() as Partial<MemberProfile> & {
+          createdAt?: { toDate?: () => Date } | string;
+        };
+        const em = (m.email || '').trim();
+        if (!em.includes('@')) continue;
+        const createdIso = toIso(m.createdAt);
+        ensureMemberJoinSyncedOnce({
+          email: em,
+          displayName: m.displayName || 'Community Member',
+          signupSource: 'google',
+          location: m.location || '',
+          joinedAtIso: createdIso || undefined,
+          track: m.track,
+        });
+        cloudJoinedMembers.push({
+          id: makeMemberJoinId(em),
+          email: em,
+          altEmails: [],
+          displayName: m.displayName || 'Community Member',
+          role: 'member',
+          preRegistered: false,
+          hasPasswordSet: true,
+          signupSource: 'google',
+          location: m.location || '',
+          createdAtIso: createdIso,
+          lastLoginAtIso: createdIso,
+        });
+      }
+      for (const d of chapSnap.docs) {
+        const ch = d.data() as Partial<ChapterApplication> & {
+          createdAt?: { toDate?: () => Date } | string;
+        };
+        const em = (ch.applicantEmail || '').trim();
+        if (!em.includes('@')) continue;
+        const createdIso = toIso(ch.createdAt);
+        ensureMemberJoinSyncedOnce({
+          email: em,
+          displayName: ch.applicantName || 'Chapter Founder',
+          signupSource: 'chapter_application',
+          location: ch.location || '',
+          joinedAtIso: createdIso || undefined,
+        });
+        cloudJoinedMembers.push({
+          id: makeMemberJoinId(em),
+          email: em,
+          altEmails: [],
+          displayName: ch.applicantName || 'Chapter Founder',
+          role: 'member',
+          preRegistered: false,
+          hasPasswordSet: false,
+          signupSource: 'chapter_application',
+          location: ch.location || '',
+          createdAtIso: createdIso,
+          lastLoginAtIso: createdIso,
+        });
+      }
+      for (const d of notifSnap.docs) {
+        const n = d.data() as Partial<EmailNotification> & {
+          createdAt?: { toDate?: () => Date } | string;
+        };
+        if (
+          n.channel !== 'Volunteer & Research Sign-ups' &&
+          n.channel !== 'Chapter Applications'
+        ) {
+          continue;
+        }
+        const em = (n.senderEmail || '').trim();
+        if (!em.includes('@')) continue;
+        const createdIso = toIso(n.createdAt);
+        const src =
+          n.channel === 'Chapter Applications' ? 'chapter_application' : 'volunteer_signup';
+        ensureMemberJoinSyncedOnce({
+          email: em,
+          displayName: n.senderName || 'Community Member',
+          signupSource: src,
+          joinedAtIso: createdIso || undefined,
+        });
+        cloudJoinedMembers.push({
+          id: makeMemberJoinId(em),
+          email: em,
+          altEmails: [],
+          displayName: n.senderName || 'Community Member',
+          role: 'member',
+          preRegistered: false,
+          hasPasswordSet: false,
+          signupSource: src,
+          location: '',
+          createdAtIso: createdIso,
+          lastLoginAtIso: createdIso,
+        });
+      }
+    } catch {
+      // Ignore if Firebase Auth session doesn't hold admin claim
+    }
+  }
+
+  return { cloudAnalytics, cloudJoinedMembers };
+}
+
+function mergeExecutiveAnalytics(
+  primary: AnalyticsRetentionSummary | null,
+  cloud: AnalyticsRetentionSummary | null
+): AnalyticsRetentionSummary | null {
+  if (!cloud || cloud.totalUniqueVisitors === 0) return primary;
+  if (!primary || primary.totalUniqueVisitors === 0) return cloud;
+  if (
+    cloud.totalUniqueVisitors > primary.totalUniqueVisitors ||
+    (cloud.totalUniqueVisitors === primary.totalUniqueVisitors &&
+      cloud.totalPageViews >= primary.totalPageViews)
+  ) {
+    return {
+      ...cloud,
+      lastBiweeklyReportSentIso:
+        primary.lastBiweeklyReportSentIso || cloud.lastBiweeklyReportSentIso,
+    };
+  }
+  return primary;
 }
 
 export interface OfficerDashboardPayload {
@@ -2753,6 +3755,20 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
     if (!res.ok || !json.ok) {
       throw new Error(json.error || 'Officer sign-in required.');
     }
+    if (json.capabilities?.canAccessExecutiveAdmin) {
+      backfillLocalMembersToCloud(json.newMembersJoined || []);
+      const { cloudAnalytics, cloudJoinedMembers } =
+        await fetchCloudAnalyticsAndJoinedMembers();
+      void backfillCloudMembersToServerAndLocal(cloudJoinedMembers);
+      return {
+        ...json,
+        analytics: mergeExecutiveAnalytics(json.analytics, cloudAnalytics),
+        newMembersJoined: mergeMemberAccountLists(
+          json.newMembersJoined || [],
+          cloudJoinedMembers
+        ),
+      };
+    }
     return json;
   }
 
@@ -2773,29 +3789,68 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
     throw new Error('Officer sign-in required.');
   }
 
+  const isExec = canAccessExecutiveAdmin(localUser.role);
+  const canResearch = canAccessResearchPublishingPortal(localUser.role);
+  const canFunFacts = canAccessFunFactPortal(localUser.role);
+  const canEvents = canManageEventAttendance(localUser.role);
+
+  const localAnalytics = isExec ? computeStaticRetentionAnalytics() : null;
+  const localNewMembers = isExec ? getStaticNewMembersJoined() : [];
+  if (isExec) {
+    backfillLocalMembersToCloud(localNewMembers);
+  }
+
+  const [cloudData, fsPublishedWorks, fsFunFacts, fsEvents] = await Promise.all([
+    isExec
+      ? fetchCloudAnalyticsAndJoinedMembers()
+      : Promise.resolve({ cloudAnalytics: null, cloudJoinedMembers: [] as AdminMemberAccountEntry[] }),
+    canResearch ? fetchPublishedWorks().catch(() => []) : Promise.resolve([]),
+    canFunFacts ? fetchFunFacts().catch(() => []) : Promise.resolve([]),
+    canEvents ? fetchUpcomingEvents().catch(() => []) : Promise.resolve([]),
+  ]);
+
+  if (isExec) {
+    void backfillCloudMembersToServerAndLocal(cloudData.cloudJoinedMembers);
+  }
+
+  let fsSubmissions: HourLog[] = [];
+  let fsSuggestions: CommunitySuggestion[] = [];
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
+    try {
+      const [hSnap, sSnap] = await Promise.all([
+        getDocs(query(collection(db, 'hour_logs'), limit(300))),
+        getDocs(query(collection(db, 'suggestions'), limit(300))),
+      ]);
+      fsSubmissions = hSnap.docs.map((d) => d.data() as HourLog);
+      fsSuggestions = sSnap.docs.map((d) => d.data() as CommunitySuggestion);
+    } catch {
+      // ignore if Firebase Auth user doesn't hold admin claim
+    }
+  }
+
   return {
     officer: localUser,
     capabilities: {
-      canAccessResearchPublishing: canAccessResearchPublishingPortal(localUser.role),
-      canAccessFunFactPortal: canAccessFunFactPortal(localUser.role),
+      canAccessResearchPublishing: canResearch,
+      canAccessFunFactPortal: canFunFacts,
       canReviewVolunteerHours: canReviewVolunteerHours(localUser.role),
       canReviewSuggestions: canReviewSuggestions(localUser.role),
-      canManageEventAttendance: canManageEventAttendance(localUser.role),
-      canAccessExecutiveAdmin: canAccessExecutiveAdmin(localUser.role),
+      canManageEventAttendance: canEvents,
+      canAccessExecutiveAdmin: isExec,
     },
-    submissions: [],
-    suggestions: [],
-    publishedWorks: [],
-    funFacts: [],
-    events: [],
+    submissions: fsSubmissions,
+    suggestions: fsSuggestions,
+    publishedWorks: fsPublishedWorks,
+    funFacts: fsFunFacts,
+    events: fsEvents,
     eventRsvps: [],
     auditLogs: [],
     roster: DEFAULT_OFFICER_ROSTER,
-    analytics: canAccessExecutiveAdmin(localUser.role)
-      ? computeStaticRetentionAnalytics()
+    analytics: isExec
+      ? mergeExecutiveAnalytics(localAnalytics, cloudData.cloudAnalytics)
       : null,
-    newMembersJoined: canAccessExecutiveAdmin(localUser.role)
-      ? getStaticNewMembersJoined()
+    newMembersJoined: isExec
+      ? mergeMemberAccountLists(localNewMembers, cloudData.cloudJoinedMembers)
       : [],
   };
 }
@@ -3054,22 +4109,90 @@ export async function fetchAdminMemberAccounts(
     res = null;
   }
 
+  let base: {
+    summary: AdminMemberAccountsSummary;
+    accounts: AdminMemberAccountEntry[];
+  };
+
   if (isNonJsonBackendFallback(res) || !res) {
-    return getStaticAdminMemberAccounts(searchQuery);
+    base = getStaticAdminMemberAccounts(searchQuery);
+  } else {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      summary?: AdminMemberAccountsSummary;
+      accounts?: AdminMemberAccountEntry[];
+    };
+    if (!res.ok || !json.ok || !json.summary) {
+      throw new Error(json.error || 'Could not load member accounts summary.');
+    }
+    base = {
+      summary: json.summary,
+      accounts: Array.isArray(json.accounts) ? json.accounts : [],
+    };
   }
 
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    error?: string;
-    summary?: AdminMemberAccountsSummary;
-    accounts?: AdminMemberAccountEntry[];
-  };
-  if (!res.ok || !json.ok || !json.summary) {
-    throw new Error(json.error || 'Could not load member accounts summary.');
+  backfillLocalMembersToCloud(base.accounts);
+
+  const { cloudJoinedMembers } = await fetchCloudAnalyticsAndJoinedMembers();
+  if (cloudJoinedMembers.length === 0) {
+    return base;
   }
+  void backfillCloudMembersToServerAndLocal(cloudJoinedMembers);
+
+  const existingKeys = new Set<string>();
+  const enrichedBaseAccounts = base.accounts.map((acc) => {
+    existingKeys.add(acc.id);
+    if (acc.email) {
+      existingKeys.add(makeMemberJoinId(acc.email));
+    }
+    for (const alt of acc.altEmails || []) {
+      existingKeys.add(makeMemberJoinId(alt));
+    }
+    const matchingCloud = cloudJoinedMembers.find(
+      (c) =>
+        c.id === acc.id ||
+        (acc.email && c.id === makeMemberJoinId(acc.email)) ||
+        (c.email && acc.email && makeMemberJoinId(c.email) === makeMemberJoinId(acc.email))
+    );
+    if (!matchingCloud) return acc;
+    return {
+      ...acc,
+      location: acc.location || matchingCloud.location,
+      createdAtIso: acc.preRegistered
+        ? acc.createdAtIso
+        : pickEarliestJoinIso(acc.createdAtIso, matchingCloud.createdAtIso),
+    };
+  });
+
+  const extraCloud: AdminMemberAccountEntry[] = [];
+  for (const c of cloudJoinedMembers) {
+    const cKey = c.email ? makeMemberJoinId(c.email) : c.id;
+    if (existingKeys.has(cKey) || existingKeys.has(c.id)) continue;
+    existingKeys.add(cKey);
+    extraCloud.push(c);
+  }
+
+  const q = (searchQuery || '').trim().toLowerCase();
+  const matchingExtra = q
+    ? extraCloud.filter(
+        (a) =>
+          a.displayName.toLowerCase().includes(q) ||
+          a.email.toLowerCase().includes(q) ||
+          a.location.toLowerCase().includes(q)
+      )
+    : extraCloud;
+
   return {
-    summary: json.summary,
-    accounts: Array.isArray(json.accounts) ? json.accounts : [],
+    summary: {
+      ...base.summary,
+      totalAccounts: base.summary.totalAccounts + extraCloud.length,
+      volunteerSignupCount: base.summary.volunteerSignupCount + extraCloud.length,
+      passwordActivatedCount:
+        base.summary.passwordActivatedCount +
+        extraCloud.filter((a) => a.hasPasswordSet).length,
+    },
+    accounts: [...matchingExtra, ...enrichedBaseAccounts].slice(0, 300),
   };
 }
 

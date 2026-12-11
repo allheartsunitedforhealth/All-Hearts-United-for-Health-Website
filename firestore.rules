@@ -366,6 +366,30 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidVisitorSession(data) {
+      return data.keys().hasAll(['visitorId', 'firstSeenIso', 'lastSeenIso', 'visitCount', 'daysActive', 'everSignedIn', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['visitorId', 'firstSeenIso', 'lastSeenIso', 'visitCount', 'daysActive', 'everSignedIn', 'createdAt', 'updatedAt'])
+        && isValidId(data.visitorId)
+        && data.firstSeenIso is string && data.firstSeenIso.size() >= 10 && data.firstSeenIso.size() <= 40
+        && data.lastSeenIso is string && data.lastSeenIso.size() >= 10 && data.lastSeenIso.size() <= 40
+        && data.visitCount is int && data.visitCount >= 1 && data.visitCount <= 100000
+        && isValidStringList(data.daysActive, 90)
+        && data.everSignedIn is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberJoinEvent(data) {
+      return data.keys().hasAll(['id', 'displayName', 'signupSource', 'locationLabel', 'joinedAtIso', 'createdAt'])
+        && data.keys().hasOnly(['id', 'displayName', 'signupSource', 'locationLabel', 'joinedAtIso', 'createdAt'])
+        && isValidId(data.id)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.signupSource in ['self_registered', 'volunteer_signup', 'chapter_application', 'google']
+        && data.locationLabel is string && data.locationLabel.size() <= 140
+        && data.joinedAtIso is string && data.joinedAtIso.size() >= 10 && data.joinedAtIso.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
     // 1. Public Aggregate Site Stats (Member count & total hours)
     match /site_stats/{statId} {
       allow get: if statId == 'overview';
@@ -658,6 +682,39 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(workId);
+    }
+
+    // 19. Non-PII Visitor Retention Sessions (Public telemetry; strict create/monotonic update guards)
+    match /visitor_sessions/{visitorId} {
+      allow get: if isValidId(visitorId);
+      allow list: if true;
+      allow create: if isValidId(visitorId) && isValidVisitorSession(incoming())
+        && incoming().visitorId == visitorId
+        && incoming().visitCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(visitorId) && isValidVisitorSession(incoming())
+        && incoming().visitorId == existing().visitorId
+        && incoming().firstSeenIso == existing().firstSeenIso
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenIso', 'visitCount', 'daysActive', 'everSignedIn', 'updatedAt'])
+        && incoming().visitCount >= existing().visitCount
+        && incoming().visitCount <= existing().visitCount + 5;
+      allow delete: if isAdmin() && isValidId(visitorId);
+    }
+
+    // 20. Non-PII New Member Join Events (Split collection for cross-device Member Growth analytics)
+    match /member_join_events/{joinId} {
+      allow get: if isValidId(joinId);
+      allow list: if true;
+      allow create: if isValidId(joinId) && isValidMemberJoinEvent(incoming())
+        && incoming().id == joinId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(joinId) && isValidMemberJoinEvent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(joinId);
     }
   }
 }

@@ -9,7 +9,6 @@ import {
   FileCheck2,
   KeyRound,
   Lightbulb,
-  Lock,
   Mail,
   RefreshCw,
   Search,
@@ -34,6 +33,7 @@ import {
   type OfficerDashboardPayload,
   promoteFunFactViaOfficer,
   publishWorkViaOfficer,
+  recordMemberJoinManually,
   runAdminSignInCheck,
   sendBiweeklyExecutiveReportNow,
   submitOfficerReviewDecision,
@@ -100,7 +100,6 @@ function formatSignupSourceLabel(source?: string): string {
 
 export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   currentUser,
-  onOpenAuthModal,
   onOpenAdminHub,
   onCatalogUpdated,
 }) => {
@@ -134,6 +133,15 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const [diagnosticEmail, setDiagnosticEmail] = useState('');
   const [diagnosticResult, setDiagnosticResult] = useState<AdminSignInDiagnosticResult | null>(null);
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+
+  // Executive Admin: Add / Sync Member to New Members & Cloud Join List
+  const [newMemberEmailInput, setNewMemberEmailInput] = useState('');
+  const [newMemberNameInput, setNewMemberNameInput] = useState('');
+  const [newMemberLocationInput, setNewMemberLocationInput] = useState('');
+  const [newMemberDateInput, setNewMemberDateInput] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [newMemberBusy, setNewMemberBusy] = useState(false);
 
   // Client-side Google Gmail (gmail.send) in-memory session + confirmation modal
   const [gmailToken, setGmailToken] = useState<string | null>(() => getCachedGmailAccessToken());
@@ -434,6 +442,30 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     }
   };
 
+  const handleRecordNewMemberJoin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNewMemberBusy(true);
+    setStatusMessage(null);
+    try {
+      const res = await recordMemberJoinManually({
+        email: newMemberEmailInput,
+        displayName: newMemberNameInput,
+        location: newMemberLocationInput,
+        joinedDate: newMemberDateInput,
+      });
+      setNewMemberEmailInput('');
+      setNewMemberNameInput('');
+      setNewMemberLocationInput('');
+      setStatusMessage(res.message);
+      await Promise.all([loadPortal(), loadMemberAccounts(accountSearch)]);
+      await onCatalogUpdated?.();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Could not sync member record.');
+    } finally {
+      setNewMemberBusy(false);
+    }
+  };
+
   const handleConnectGmail = async () => {
     setGmailConnecting(true);
     setStatusMessage(null);
@@ -497,6 +529,10 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const funFactSuggestions =
     data?.suggestions.filter((s) => s.category === 'Research-Backed Fun Fact') || [];
 
+  if (!isOfficer) {
+    return null;
+  }
+
   return (
     <section
       id="officer-portal"
@@ -519,85 +555,28 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!currentUser ? (
+            <button
+              type="button"
+              onClick={() => void loadPortal()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#801824]" />
+              <span>Refresh Portal</span>
+            </button>
+            {data?.capabilities.canAccessExecutiveAdmin && onOpenAdminHub && (
               <button
                 type="button"
-                onClick={() => onOpenAuthModal('existing')}
-                className="px-5 py-2.5 min-h-[44px] bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
+                onClick={() => onOpenAdminHub('reports')}
+                className="px-4 py-2 bg-[#1D1716] text-white text-xs font-semibold rounded-lg hover:bg-[#362C2A]"
               >
-                Officer Sign In
+                Open Chapters &amp; Certificates Hub
               </button>
-            ) : isOfficer ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void loadPortal()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-[#801824]" />
-                  <span>Refresh Portal</span>
-                </button>
-                {data?.capabilities.canAccessExecutiveAdmin && onOpenAdminHub && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenAdminHub('reports')}
-                    className="px-4 py-2 bg-[#1D1716] text-white text-xs font-semibold rounded-lg hover:bg-[#362C2A]"
-                  >
-                    Open Chapters &amp; Certificates Hub
-                  </button>
-                )}
-              </>
-            ) : null}
+            )}
           </div>
         </div>
 
-        {/* Visitor / Non-Officer Gate */}
-        {!isOfficer && (
-          <div className="bg-white border border-[#EBD8CE] rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-7 space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-[#FFF0E7] border border-[#F7B99B] text-xs font-semibold text-[#801824]">
-                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Authenticated Officer Sign-In Required</span>
-              </div>
-              <h3 className="font-serif text-2xl font-semibold text-[#1D1716]">
-                {currentUser
-                  ? `Signed in as ${currentUser.email} (Standard Member Account)`
-                  : 'Sign In to Access Your Officer Responsibilities'}
-              </h3>
-              <p className="text-sm text-[#5E514C] leading-relaxed">
-                Sign in with your designated officer email using <strong>Email + Password</strong> (no invite code needed) to unlock review tools, publishing workflows, Executive Analytics &amp; User Retention, and audit logs.
-              </p>
-              <button
-                type="button"
-                onClick={() => onOpenAuthModal('existing')}
-                className="px-5 py-2.5 min-h-[44px] bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
-              >
-                {currentUser ? 'Switch to an Officer Account' : 'Officer Sign In (Email & Password)'}
-              </button>
-            </div>
-
-            <div className="lg:col-span-5 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2.5 text-xs">
-              <p className="font-semibold text-[#1D1716] uppercase tracking-wider text-[11px]">
-                Officer Role Directory
-              </p>
-              <div className="space-y-2 text-[#5E514C]">
-                <p>
-                  <strong className="text-[#1D1716]">Nikhil:</strong> Publishing &amp; Research Portal + Fun Fact Suggestion Portal.
-                </p>
-                <p>
-                  <strong className="text-[#1D1716]">Yuvi &amp; Vini:</strong> General Volunteer Hour Requests, Community Suggestions &amp; Event Attendance.
-                </p>
-                <p>
-                  <strong className="text-[#1D1716]">Rithvik &amp; Pari:</strong> Executive Admin — Full Portal Access, Non-Signed-In Visitor Retention, Biweekly Reports &amp; Officer Directory.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Authenticated Officer Dashboard */}
-        {isOfficer && (
-          <div className="space-y-6">
+        <div className="space-y-6">
             {/* Officer Identity Strip */}
             <div className="bg-white border border-[#EBD8CE] rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div className="flex items-center gap-3">
@@ -1591,6 +1570,52 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                         </span>
                       </div>
 
+                      <form
+                        onSubmit={(e) => void handleRecordNewMemberJoin(e)}
+                        className="p-3.5 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-2.5"
+                      >
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#801824]">
+                          Add / Sync a Member Join Record Across Devices
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                          <input
+                            type="email"
+                            required
+                            value={newMemberEmailInput}
+                            onChange={(e) => setNewMemberEmailInput(e.target.value)}
+                            placeholder="member@icloud.com"
+                            className="px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                          />
+                          <input
+                            type="text"
+                            value={newMemberNameInput}
+                            onChange={(e) => setNewMemberNameInput(e.target.value)}
+                            placeholder="Full Name (optional)"
+                            className="px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                          />
+                          <input
+                            type="text"
+                            value={newMemberLocationInput}
+                            onChange={(e) => setNewMemberLocationInput(e.target.value)}
+                            placeholder="City, State, Country (optional)"
+                            className="px-3 py-2 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                          />
+                          <input
+                            type="date"
+                            value={newMemberDateInput}
+                            onChange={(e) => setNewMemberDateInput(e.target.value)}
+                            className="px-3 py-2 text-xs font-mono bg-white border border-[#EBD8CE] rounded-lg"
+                          />
+                          <button
+                            type="submit"
+                            disabled={newMemberBusy}
+                            className="px-3.5 py-2 text-xs font-semibold text-white bg-[#801824] rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                          >
+                            {newMemberBusy ? 'Syncing...' : 'Sync Member'}
+                          </button>
+                        </div>
+                      </form>
+
                       {!data.newMembersJoined || data.newMembersJoined.length === 0 ? (
                         <p className="text-xs text-[#5E514C] bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4">
                           No new sign-ups beyond the pre-loaded spreadsheet roster yet. Any new member who registers, submits a volunteer sign-up, or applies to start a chapter will appear here automatically with their exact join date.
@@ -1611,7 +1636,11 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                 <tr key={member.id} className="hover:bg-[#FFF9F6]/60">
                                   <td className="py-2.5 px-3">
                                     <p className="font-semibold text-[#1D1716]">{member.displayName}</p>
-                                    <p className="text-[11px] text-[#5E514C] font-mono">{member.email}</p>
+                                    {member.email ? (
+                                      <p className="text-[11px] text-[#5E514C] font-mono">{member.email}</p>
+                                    ) : (
+                                      <p className="text-[11px] text-[#5E514C]">Cloud-synced member (verified)</p>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-3 font-mono text-[11px] text-[#1D1716] whitespace-nowrap">
                                     {formatJoinDateLabel(member.createdAtIso)}
@@ -2063,7 +2092,6 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
               </>
             )}
           </div>
-        )}
       </div>
 
       {/* Explicit Confirmation Modal Before Sending Gmail Email */}

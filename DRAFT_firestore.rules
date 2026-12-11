@@ -33,7 +33,8 @@ service cloud.firestore {
         request.auth.token.email in [
           'allheartsunited.official@gmail.com',
           'allheartsunited_official@gmail.com',
-          'pari.desaii18@gmail.com'
+          'pari.desaii18@gmail.com',
+          'rithvik.shabari09@gmail.com'
         ] ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -74,7 +75,7 @@ service cloud.firestore {
 
     function isValidHourLog(data) {
       return data.keys().hasAll(['id', 'uid', 'memberName', 'opportunityTitle', 'category', 'hours', 'date', 'supervisor', 'notes', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'uid', 'memberName', 'submitterEmail', 'opportunityTitle', 'category', 'hours', 'date', 'supervisor', 'notes', 'projectUrl', 'submissionText', 'instagramOptIn', 'publicationConsent', 'copyrightTermsAccepted', 'aiVerdict', 'aiFeedback', 'violatedRules', 'attachedFileNames', 'attachmentCount', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'memberName', 'submitterEmail', 'opportunityTitle', 'category', 'hours', 'date', 'supervisor', 'notes', 'projectUrl', 'submissionText', 'instagramOptIn', 'publicationConsent', 'copyrightTermsAccepted', 'aiVerdict', 'aiFeedback', 'violatedRules', 'attachedFileNames', 'attachmentCount', 'competitionEventId', 'competitionTitle', 'aiOverview', 'automatedFlags', 'suggestedDenialReasons', 'meritsVolunteerHours', 'reviewedByOfficerName', 'reviewedByOfficerEmail', 'reviewedByOfficerRole', 'reviewedAtIso', 'status', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.uid)
         && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
@@ -107,6 +108,16 @@ service cloud.firestore {
         && (!('violatedRules' in data) || isValidStringList(data.violatedRules, 15))
         && (!('attachedFileNames' in data) || isValidStringList(data.attachedFileNames, 20))
         && (!('attachmentCount' in data) || (data.attachmentCount is int && data.attachmentCount >= 0 && data.attachmentCount <= 50))
+        && (!('competitionEventId' in data) || (data.competitionEventId is string && data.competitionEventId.size() <= 128))
+        && (!('competitionTitle' in data) || (data.competitionTitle is string && data.competitionTitle.size() <= 140))
+        && (!('aiOverview' in data) || (data.aiOverview is string && data.aiOverview.size() <= 1500))
+        && (!('automatedFlags' in data) || isValidStringList(data.automatedFlags, 15))
+        && (!('suggestedDenialReasons' in data) || isValidStringList(data.suggestedDenialReasons, 15))
+        && (!('meritsVolunteerHours' in data) || data.meritsVolunteerHours is bool)
+        && (!('reviewedByOfficerName' in data) || (data.reviewedByOfficerName is string && data.reviewedByOfficerName.size() <= 100))
+        && (!('reviewedByOfficerEmail' in data) || (data.reviewedByOfficerEmail is string && data.reviewedByOfficerEmail.size() <= 120))
+        && (!('reviewedByOfficerRole' in data) || (data.reviewedByOfficerRole is string && data.reviewedByOfficerRole.size() <= 60))
+        && (!('reviewedAtIso' in data) || (data.reviewedAtIso is string && data.reviewedAtIso.size() <= 40))
         && data.status in ['pending', 'verified', 'denied']
         && data.createdAt is timestamp;
     }
@@ -273,7 +284,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'channel', 'subject', 'recipientEmail', 'senderName', 'senderEmail', 'summary', 'deliveryStatus', 'createdAt'])
         && data.keys().hasOnly(['id', 'channel', 'subject', 'recipientEmail', 'senderName', 'senderEmail', 'summary', 'deliveryStatus', 'createdAt'])
         && isValidId(data.id)
-        && data.channel in ['Partnerships', 'Volunteer & Research Sign-ups', 'Biweekly Opportunities', 'Event Reminders (Mon/Thu)', 'Community Suggestions', 'Chapter Applications', 'Monthly Member Reports', 'Project Review Feedback', 'Certificates', 'Test Emails', 'System Test Runs']
+        && data.channel in ['Partnerships', 'Volunteer & Research Sign-ups', 'Biweekly Opportunities', 'Event Reminders (Mon/Thu)', 'Community Suggestions', 'Chapter Applications', 'Monthly Member Reports', 'Project Review Feedback', 'Certificates', 'Test Emails', 'System Test Runs', 'Biweekly Executive Reports', 'Event Attendance RSVPs']
         && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 160
         && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 120
         && data.senderName is string && data.senderName.size() <= 100
@@ -295,13 +306,14 @@ service cloud.firestore {
 
     function isValidUpcomingEvent(data) {
       return data.keys().hasAll(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'eventType', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'updatedAt'])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
         && data.description is string && data.description.size() >= 2 && data.description.size() <= 1000
         && data.location is string && data.location.size() <= 160
         && data.eventDateTime is string && data.eventDateTime.size() <= 40
         && data.status in ['coming_soon', 'scheduled']
+        && (!('eventType' in data) || data.eventType in ['Social Event', 'Competition'])
         && data.flyerUrl is string && data.flyerUrl.size() <= 500
         && data.flyerLink is string && data.flyerLink.size() <= 400
         && data.rsvpUrl is string && data.rsvpUrl.size() <= 400
@@ -351,6 +363,30 @@ service cloud.firestore {
         && data.publicationConsent in ['anonymous', 'first_name', 'full_name']
         && data.copyrightTermsAccepted == true
         && data.publishedAtIso is string && data.publishedAtIso.size() >= 10 && data.publishedAtIso.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVisitorSession(data) {
+      return data.keys().hasAll(['visitorId', 'firstSeenIso', 'lastSeenIso', 'visitCount', 'daysActive', 'everSignedIn', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['visitorId', 'firstSeenIso', 'lastSeenIso', 'visitCount', 'daysActive', 'everSignedIn', 'createdAt', 'updatedAt'])
+        && isValidId(data.visitorId)
+        && data.firstSeenIso is string && data.firstSeenIso.size() >= 10 && data.firstSeenIso.size() <= 40
+        && data.lastSeenIso is string && data.lastSeenIso.size() >= 10 && data.lastSeenIso.size() <= 40
+        && data.visitCount is int && data.visitCount >= 1 && data.visitCount <= 100000
+        && isValidStringList(data.daysActive, 90)
+        && data.everSignedIn is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberJoinEvent(data) {
+      return data.keys().hasAll(['id', 'displayName', 'signupSource', 'locationLabel', 'joinedAtIso', 'createdAt'])
+        && data.keys().hasOnly(['id', 'displayName', 'signupSource', 'locationLabel', 'joinedAtIso', 'createdAt'])
+        && isValidId(data.id)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.signupSource in ['self_registered', 'volunteer_signup', 'chapter_application', 'google']
+        && data.locationLabel is string && data.locationLabel.size() <= 140
+        && data.joinedAtIso is string && data.joinedAtIso.size() >= 10 && data.joinedAtIso.size() <= 40
         && data.createdAt is timestamp;
     }
 
@@ -424,7 +460,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'aiVerdict', 'aiFeedback', 'violatedRules']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'aiVerdict', 'aiFeedback', 'violatedRules', 'aiOverview', 'automatedFlags', 'suggestedDenialReasons', 'meritsVolunteerHours', 'reviewedByOfficerName', 'reviewedByOfficerEmail', 'reviewedByOfficerRole', 'reviewedAtIso']);
       allow delete: if isVerifiedUser() && isValidId(logId) && (resource.data.uid == request.auth.uid || isAdmin());
     }
 
@@ -646,6 +682,39 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(workId);
+    }
+
+    // 19. Non-PII Visitor Retention Sessions (Public telemetry; strict create/monotonic update guards)
+    match /visitor_sessions/{visitorId} {
+      allow get: if isValidId(visitorId);
+      allow list: if true;
+      allow create: if isValidId(visitorId) && isValidVisitorSession(incoming())
+        && incoming().visitorId == visitorId
+        && incoming().visitCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(visitorId) && isValidVisitorSession(incoming())
+        && incoming().visitorId == existing().visitorId
+        && incoming().firstSeenIso == existing().firstSeenIso
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenIso', 'visitCount', 'daysActive', 'everSignedIn', 'updatedAt'])
+        && incoming().visitCount >= existing().visitCount
+        && incoming().visitCount <= existing().visitCount + 5;
+      allow delete: if isAdmin() && isValidId(visitorId);
+    }
+
+    // 20. Non-PII New Member Join Events (Split collection for cross-device Member Growth analytics)
+    match /member_join_events/{joinId} {
+      allow get: if isValidId(joinId);
+      allow list: if true;
+      allow create: if isValidId(joinId) && isValidMemberJoinEvent(incoming())
+        && incoming().id == joinId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(joinId) && isValidMemberJoinEvent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(joinId);
     }
   }
 }

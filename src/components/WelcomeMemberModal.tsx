@@ -19,6 +19,7 @@ import {
   setServerMemberPassword,
   verifyEmailCodeLogin,
 } from '../utils/authHelpers';
+import { syncMemberSignupToFirestore } from '../services/cardioStore';
 import { BrandLogo } from './BrandLogo';
 
 interface WelcomeMemberModalProps {
@@ -245,6 +246,14 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
         }
       }
 
+      await syncMemberSignupToFirestore({
+        email: signedUser.email || trimmedEmail,
+        displayName: signedUser.displayName || displayName.trim() || undefined,
+        signupSource: 'self_registered',
+        location: memberLocation,
+        track: selectedTrack,
+      });
+
       onServerUserAuthenticated?.(signedUser);
       onSkip();
     } catch (err) {
@@ -292,6 +301,13 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
         email: trimmed,
         code: cleanCode,
         displayName: displayName.trim() || undefined,
+      });
+      await syncMemberSignupToFirestore({
+        email: signedUser.email || trimmed,
+        displayName: signedUser.displayName || displayName.trim() || undefined,
+        signupSource: 'self_registered',
+        location: memberLocation,
+        track: selectedTrack,
       });
       onServerUserAuthenticated?.(signedUser);
       onSkip();

@@ -1181,6 +1181,103 @@
         "publishedAtIso",
         "createdAt"
       ]
+    },
+    "VisitorSession": {
+      "title": "VisitorSession",
+      "description": "Non-PII browser visit and retention telemetry for lifetime & 14-day analytics across all devices.",
+      "type": "object",
+      "properties": {
+        "visitorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "firstSeenIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "lastSeenIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "visitCount": {
+          "type": "number"
+        },
+        "daysActive": {
+          "type": "array",
+          "description": "Distinct YYYY-MM-DD dates active (max 90)."
+        },
+        "everSignedIn": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "visitorId",
+        "firstSeenIso",
+        "lastSeenIso",
+        "visitCount",
+        "daysActive",
+        "everSignedIn",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberJoinEvent": {
+      "title": "MemberJoinEvent",
+      "description": "Non-PII split-collection record of post-roster member join dates and locations for cross-device growth analytics.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "signupSource": {
+          "type": "string",
+          "enum": [
+            "self_registered",
+            "volunteer_signup",
+            "chapter_application",
+            "google"
+          ]
+        },
+        "locationLabel": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "joinedAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "displayName",
+        "signupSource",
+        "locationLabel",
+        "joinedAtIso",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1255,6 +1352,14 @@
     "/published_works/{workId}": {
       "schema": { "$ref": "#/entities/PublishedWork" },
       "description": "Publicly readable Published Works slide deck containing research & writings with explicit author copyright permission."
+    },
+    "/visitor_sessions/{visitorId}": {
+      "schema": { "$ref": "#/entities/VisitorSession" },
+      "description": "Publicly listable non-PII visitor retention sessions synced across deployments."
+    },
+    "/member_join_events/{joinId}": {
+      "schema": { "$ref": "#/entities/MemberJoinEvent" },
+      "description": "Publicly listable non-PII split collection tracking new member join dates and locations across deployments."
     }
   }
 }

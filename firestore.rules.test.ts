@@ -87,6 +87,22 @@ test('firestore.rules recognizes executive admin Rithvik, Social Event/Competiti
   assert.ok(rules.includes("'competitionEventId'"));
 });
 
+test('firestore.rules enforces non-PII split-collection rules for visitor_sessions and member_join_events', () => {
+  assert.ok(rules.includes('match /visitor_sessions/{visitorId}'));
+  assert.ok(rules.includes('isValidVisitorSession(incoming())'));
+  assert.ok(rules.includes('incoming().visitCount == 1'));
+  assert.ok(rules.includes("affectedKeys().hasOnly(['lastSeenIso', 'visitCount', 'daysActive', 'everSignedIn', 'updatedAt'])"));
+  assert.ok(rules.includes('incoming().visitCount <= existing().visitCount + 5'));
+  assert.ok(rules.includes('match /member_join_events/{joinId}'));
+  assert.ok(rules.includes('isValidMemberJoinEvent(incoming())'));
+  // Ensure member_join_events never stores PII email field
+  const joinValidator = rules.slice(
+    rules.indexOf('function isValidMemberJoinEvent'),
+    rules.indexOf('// 1. Public Aggregate Site Stats')
+  );
+  assert.ok(!joinValidator.includes("'email'"));
+});
+
 
 
 

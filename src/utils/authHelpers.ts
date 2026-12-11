@@ -766,4 +766,74 @@ export function getStaticNewMembersJoined(): AdminMemberAccountEntry[] {
     .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
 }
 
+export function upsertStaticMemberAccountRecord(params: {
+  email: string;
+  displayName?: string;
+  location?: string;
+  joinedAtIso?: string;
+  explicitOverride?: boolean;
+}): void {
+  if (typeof window === 'undefined') return;
+  const norm = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
+  if (!norm || !norm.includes('@')) return;
+  if (findPreRegisteredMember(norm)) return;
+  if (resolveOfficerRole(norm, DEFAULT_OFFICER_ROSTER) !== 'member') return;
 
+  const map = loadSeededLocalAccounts();
+  const existing = findLocalAccountByEmail(map, norm);
+  const incomingIso =
+    params.joinedAtIso && /^\d{4}-\d{2}-\d{2}/.test(params.joinedAtIso)
+      ? params.joinedAtIso.slice(0, 40)
+      : new Date().toISOString();
+  const cleanName = String(params.displayName || '').trim().slice(0, 80);
+  const cleanLoc = String(params.location || '').trim().slice(0, 140);
+
+  if (existing) {
+    let changed = false;
+    if (
+      cleanName &&
+      cleanName !== 'Community Member' &&
+      cleanName !== 'Heart Member' &&
+      (params.explicitOverride ||
+        !existing.displayName ||
+        existing.displayName === existing.email.split('@')[0] ||
+        existing.displayName === 'Community Member' ||
+        existing.displayName === 'Heart Member')
+    ) {
+      existing.displayName = cleanName;
+      changed = true;
+    }
+    if (cleanLoc && (params.explicitOverride || !existing.location)) {
+      existing.location = cleanLoc;
+      changed = true;
+    }
+    const existingMs = existing.createdAtIso ? Date.parse(existing.createdAtIso) : NaN;
+    const incomingMs = Date.parse(incomingIso);
+    if (
+      params.explicitOverride ||
+      !existing.createdAtIso ||
+      (Number.isFinite(incomingMs) && (!Number.isFinite(existingMs) || incomingMs < existingMs))
+    ) {
+      existing.createdAtIso = incomingIso;
+      changed = true;
+    }
+    if (changed) {
+      map[existing.email] = existing;
+      saveLocalAccounts(map);
+    }
+    return;
+  }
+
+  const acc: LocalStaticAccount = {
+    id: `loc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    email: norm,
+    displayName: cleanName || norm.split('@')[0] || 'Community Member',
+    preRegistered: false,
+    track: 'Community Outreach',
+    location: cleanLoc,
+    createdAtIso: incomingIso,
+    lastLoginAtIso: '',
+  };
+  map[acc.email] = acc;
+  saveLocalAccounts(map);
+}

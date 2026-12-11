@@ -15,12 +15,21 @@ export const ORDERED_TOC_SECTIONS: TocSection[] = [
   { id: 'officer-portal', number: '06', label: 'Officer Portal' },
 ];
 
+export function getVisibleTocSections(isOfficer: boolean): TocSection[] {
+  return isOfficer
+    ? ORDERED_TOC_SECTIONS
+    : ORDERED_TOC_SECTIONS.filter((sec) => sec.id !== 'officer-portal');
+}
+
 interface PageTableOfContentsProps {
   isOfficer?: boolean;
 }
 
-export const PageTableOfContents: React.FC<PageTableOfContentsProps> = () => {
+export const PageTableOfContents: React.FC<PageTableOfContentsProps> = ({
+  isOfficer = false,
+}) => {
   const [activeId, setActiveId] = useState<string>('home');
+  const visibleSections = getVisibleTocSections(isOfficer);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -34,13 +43,13 @@ export const PageTableOfContents: React.FC<PageTableOfContentsProps> = () => {
       { rootMargin: '-25% 0px -60% 0px', threshold: 0.05 }
     );
 
-    for (const section of ORDERED_TOC_SECTIONS) {
+    for (const section of visibleSections) {
       const el = document.getElementById(section.id);
       if (el) observer.observe(el);
     }
 
     return () => observer.disconnect();
-  }, []);
+  }, [isOfficer, visibleSections]);
 
   return (
     <nav
@@ -51,7 +60,7 @@ export const PageTableOfContents: React.FC<PageTableOfContentsProps> = () => {
         <span className="text-[11px] font-semibold uppercase tracking-widest text-[#5E514C] whitespace-nowrap shrink-0 mr-1.5">
           Contents
         </span>
-        {ORDERED_TOC_SECTIONS.map((sec) => {
+        {visibleSections.map((sec) => {
           const isActive = activeId === sec.id;
           return (
             <a
