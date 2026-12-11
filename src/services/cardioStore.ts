@@ -15,9 +15,11 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AdminJoinOverride,
   AdminMemberAccountEntry,
   AdminMemberAccountsSummary,
   AdminSignInDiagnosticResult,
+  AdminUpdateUserInput,
   AiReviewVerdict,
   AnalyticsMonthPoint,
   AnalyticsRetentionSummary,
@@ -62,8 +64,10 @@ import {
   fetchCurrentServerSession,
   getServerSessionToken,
   getStaticAdminMemberAccounts,
+  getStaticJoinOverrides,
   getStaticNewMembersJoined,
   isNonJsonBackendFallback,
+  updateStaticUserAccountRecord,
   upsertStaticMemberAccountRecord,
 } from '../utils/authHelpers';
 import {
@@ -3469,7 +3473,8 @@ function pickEarliestJoinIso(a?: string, b?: string): string {
 
 function mergeMemberAccountLists(
   baseList: AdminMemberAccountEntry[],
-  cloudEntries: AdminMemberAccountEntry[]
+  cloudEntries: AdminMemberAccountEntry[],
+  joinOverrides?: Record<string, AdminJoinOverride>
 ): AdminMemberAccountEntry[] {
   const byKey = new Map<string, AdminMemberAccountEntry>();
   const keyFor = (entry: AdminMemberAccountEntry): string => {
@@ -3490,6 +3495,7 @@ function mergeMemberAccountLists(
     if (!prev) {
       byKey.set(key, item);
     } else {
+      const prevEdited = Boolean(prev.adminEditedAtIso);
       const prevNameGeneric =
         !prev.displayName ||
         prev.displayName === 'Community Member' ||
@@ -3499,12 +3505,35 @@ function mergeMemberAccountLists(
         ...item,
         id: prev.id || item.id,
         email: prev.email || item.email,
-        displayName: !prevNameGeneric ? prev.displayName : item.displayName || prev.displayName,
-        location: prev.location || item.location,
+        displayName:
+          prevEdited || !prevNameGeneric ? prev.displayName : item.displayName || prev.displayName,
+        location: prevEdited ? prev.location : prev.location || item.location,
+        track: prevEdited ? prev.track || item.track : prev.track || item.track,
+        goalHours: prevEdited ? prev.goalHours || item.goalHours : prev.goalHours || item.goalHours,
         signupSource: prev.signupSource || item.signupSource,
-        createdAtIso: pickEarliestJoinIso(prev.createdAtIso, item.createdAtIso),
+        createdAtIso: prevEdited
+          ? prev.createdAtIso || item.createdAtIso
+          : pickEarliestJoinIso(prev.createdAtIso, item.createdAtIso),
         lastLoginAtIso: prev.lastLoginAtIso || item.lastLoginAtIso,
         hasPasswordSet: Boolean(prev.hasPasswordSet || item.hasPasswordSet),
+        adminEditedAtIso: prev.adminEditedAtIso || item.adminEditedAtIso,
+      });
+    }
+  }
+
+  const mergedOverrides = {
+    ...getStaticJoinOverrides(),
+    ...(joinOverrides || {}),
+  };
+  for (const [key, entry] of byKey.entries()) {
+    const ov = mergedOverrides[key] || mergedOverrides[entry.id];
+    if (ov && (!entry.adminEditedAtIso || ov.adminEditedAtIso > entry.adminEditedAtIso)) {
+      byKey.set(key, {
+        ...entry,
+        displayName: ov.displayName || entry.displayName,
+        location: ov.location !== undefined ? ov.location : entry.location,
+        createdAtIso: ov.createdAtIso || entry.createdAtIso,
+        adminEditedAtIso: ov.adminEditedAtIso,
       });
     }
   }
@@ -3830,6 +3859,7 @@ export interface OfficerDashboardPayload {
   roster: OfficerAccountConfig[];
   analytics: AnalyticsRetentionSummary | null;
   newMembersJoined?: AdminMemberAccountEntry[];
+  joinOverrides?: Record<string, AdminJoinOverride>;
 }
 
 export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPayload> {
@@ -3862,7 +3892,8 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
         analytics: mergeExecutiveAnalytics(json.analytics, cloudAnalytics),
         newMembersJoined: mergeMemberAccountLists(
           json.newMembersJoined || [],
-          cloudJoinedMembers
+          cloudJoinedMembers,
+          json.joinOverrides
         ),
       };
     }
@@ -4253,6 +4284,9 @@ export async function fetchAdminMemberAccounts(
         (c.email && acc.email && makeMemberJoinId(c.email) === makeMemberJoinId(acc.email))
     );
     if (!matchingCloud) return acc;
+    if (acc.adminEditedAtIso) {
+      return acc;
+    }
     return {
       ...acc,
       location: acc.location || matchingCloud.location,
@@ -4313,6 +4347,145 @@ export async function runAdminSignInCheck(params: {
     throw new Error(json.error || 'Sign-in diagnostic check failed.');
   }
   return json.result;
+}
+
+export async function adminUpdateUserProfile(params: AdminUpdateUserInput): Promise<{
+  ok: boolean;
+  member?: AdminMemberAccountEntry;
+  message: string;
+}> {
+  const cleanName = String(params.displayName || '').trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Please enter a name for this user.');
+  }
+
+  const headers = await getAuthHeaders();
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/admin/update-user', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(params),
+    });
+  } catch {
+    res = null;
+  }
+
+  let updatedEntry: AdminMemberAccountEntry | undefined;
+  if (!isNonJsonBackendFallback(res) && res) {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      member?: AdminMemberAccountEntry;
+    };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error || 'Could not update user record.');
+    }
+    updatedEntry = json.member;
+  }
+
+  const staticEntry = updateStaticUserAccountRecord({
+    ...params,
+    displayName: cleanName,
+  });
+  const finalEntry = updatedEntry || staticEntry || undefined;
+
+  // When Executive Admin is signed in via Google Auth, mirror edits to Firestore collections too
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
+    const cleanOrigEmail = (
+      normalizeMemberEmail(params.originalEmail || '') ||
+      params.originalEmail ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const cleanNewEmail = (
+      normalizeMemberEmail(params.email || '') ||
+      params.email ||
+      cleanOrigEmail
+    )
+      .trim()
+      .toLowerCase();
+    const parsedLoc = parseLocationString(params.location || '');
+    const cleanLocation = params.location?.trim()
+      ? (parsedLoc.valid ? parsedLoc.formatted : params.location.trim()).slice(0, 140)
+      : '';
+    const trimmedDate = String(params.joinedDate || '').trim();
+    const joinedAtIso = /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)
+      ? `${trimmedDate}T12:00:00.000Z`
+      : '';
+
+    try {
+      const targetJoinId =
+        params.id && params.id.startsWith('join_')
+          ? params.id
+          : cleanOrigEmail
+            ? makeMemberJoinId(cleanOrigEmail)
+            : cleanNewEmail
+              ? makeMemberJoinId(cleanNewEmail)
+              : '';
+      if (targetJoinId) {
+        const joinSnap = await getDoc(doc(db, 'member_join_events', targetJoinId));
+        if (joinSnap.exists()) {
+          const patch: Record<string, string> = {
+            displayName: cleanName,
+          };
+          if (typeof params.location === 'string') {
+            patch.locationLabel = cleanLocation;
+          }
+          if (joinedAtIso) {
+            patch.joinedAtIso = joinedAtIso;
+          }
+          await updateDoc(doc(db, 'member_join_events', targetJoinId), patch);
+        }
+      }
+    } catch (err) {
+      console.warn('Firestore member_join_events update skipped:', err);
+    }
+
+    try {
+      const lookupEmail = cleanOrigEmail || cleanNewEmail;
+      if (lookupEmail.includes('@')) {
+        const mSnap = await getDocs(
+          query(collection(db, 'members'), where('email', '==', lookupEmail), limit(5))
+        );
+        for (const d of mSnap.docs) {
+          const patch: Record<string, unknown> = {
+            displayName: cleanName,
+            updatedAt: serverTimestamp(),
+          };
+          if (cleanNewEmail && cleanNewEmail !== lookupEmail) {
+            patch.email = cleanNewEmail;
+          }
+          if (typeof params.location === 'string') {
+            patch.location = cleanLocation;
+            patch.state = parsedLoc.valid ? parsedLoc.state : '';
+            patch.country = parsedLoc.valid ? parsedLoc.country : '';
+          }
+          if (params.track) {
+            patch.track = params.track;
+          }
+          if (
+            typeof params.goalHours === 'number' &&
+            Number.isFinite(params.goalHours) &&
+            params.goalHours > 0
+          ) {
+            patch.goalHours = Math.max(1, Math.min(500, Math.round(params.goalHours)));
+          }
+          await updateDoc(doc(db, 'members', d.id), patch);
+        }
+      }
+    } catch (err) {
+      console.warn('Firestore member profile update skipped:', err);
+    }
+  }
+
+  return {
+    ok: true,
+    member: finalEntry,
+    message: `Updated ${cleanName}${finalEntry?.email ? ` (${finalEntry.email})` : ''} across saved records.`,
+  };
 }
 
 

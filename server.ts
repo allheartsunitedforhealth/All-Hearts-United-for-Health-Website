@@ -41,6 +41,7 @@ import {
   resolveOfficerRole,
 } from './src/utils/rbac.ts';
 import {
+  adminUpdateUserRecord,
   appendAuditLog,
   applySubmissionOfficerDecision,
   buildBiweeklyExecutiveReport,
@@ -58,6 +59,7 @@ import {
   getAllSubmissions,
   getArcadeLeaderboard,
   getAuditLogs,
+  getJoinOverridesMap,
   getNewMembersJoinedList,
   getEventRsvps,
   getFunFacts,
@@ -1672,6 +1674,7 @@ export async function createAppServer(): Promise<express.Express> {
       roster: isExecutive ? getOfficerRoster() : [],
       analytics: isExecutive ? computeRetentionAnalytics() : null,
       newMembersJoined: isExecutive ? getNewMembersJoinedList(200) : [],
+      joinOverrides: isExecutive ? getJoinOverridesMap() : {},
     });
   });
 
@@ -2295,6 +2298,71 @@ export async function createAppServer(): Promise<express.Express> {
       res.status(400).json({ ok: false, error: result.error || 'Could not sync member join.' });
       return;
     }
+
+    res.json({ ok: true, member: result.entry });
+  });
+
+  app.post('/api/admin/update-user', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required to edit user records.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      id?: unknown;
+      originalEmail?: unknown;
+      email?: unknown;
+      displayName?: unknown;
+      location?: unknown;
+      joinedDate?: unknown;
+      track?: unknown;
+      goalHours?: unknown;
+    };
+
+    const result = adminUpdateUserRecord({
+      id: typeof body.id === 'string' ? body.id : undefined,
+      originalEmail: typeof body.originalEmail === 'string' ? body.originalEmail : undefined,
+      email: typeof body.email === 'string' ? body.email : undefined,
+      displayName: typeof body.displayName === 'string' ? body.displayName : '',
+      location: typeof body.location === 'string' ? body.location : undefined,
+      joinedDate: typeof body.joinedDate === 'string' ? body.joinedDate : undefined,
+      track: typeof body.track === 'string' ? (body.track as MemberTrack) : undefined,
+      goalHours:
+        typeof body.goalHours === 'number'
+          ? body.goalHours
+          : typeof body.goalHours === 'string' && body.goalHours.trim()
+            ? Number(body.goalHours)
+            : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+
+    appendAuditLog({
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+      action: 'updated_user_record',
+      targetType: 'member_account',
+      targetId: result.entry.id,
+      targetTitle: `Updated user: ${result.entry.displayName}`,
+      memberName: result.entry.displayName,
+      memberEmail: result.entry.email,
+      reason: [
+        result.entry.email || 'no email',
+        result.entry.location || 'no location',
+        result.entry.createdAtIso ? `joined ${result.entry.createdAtIso.slice(0, 10)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      source: 'officer_portal',
+    });
 
     res.json({ ok: true, member: result.entry });
   });

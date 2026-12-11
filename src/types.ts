@@ -422,6 +422,7 @@ export type OfficerAuditAction =
   | 'updated_event'
   | 'updated_officer_config'
   | 'updated_roster_config'
+  | 'updated_user_record'
   | 'sent_biweekly_report'
   | 'dispatched_biweekly_report';
 
@@ -440,6 +441,7 @@ export interface OfficerAuditLog {
     | 'event'
     | 'report'
     | 'roster_config'
+    | 'member_account'
     | 'system';
   targetId: string;
   targetTitle: string;
@@ -561,8 +563,30 @@ export interface AdminMemberAccountEntry {
   hasPasswordSet: boolean;
   signupSource: string;
   location: string;
+  track?: MemberTrack;
+  goalHours?: number;
   createdAtIso?: string;
   lastLoginAtIso: string;
+  adminEditedAtIso?: string;
+}
+
+export interface AdminJoinOverride {
+  id: string;
+  displayName?: string;
+  location?: string;
+  createdAtIso?: string;
+  adminEditedAtIso: string;
+}
+
+export interface AdminUpdateUserInput {
+  id?: string;
+  originalEmail?: string;
+  email?: string;
+  displayName: string;
+  location?: string;
+  joinedDate?: string;
+  track?: MemberTrack;
+  goalHours?: number;
 }
 
 export interface AdminMemberAccountsSummary {

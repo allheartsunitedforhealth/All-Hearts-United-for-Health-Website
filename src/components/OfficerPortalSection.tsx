@@ -10,6 +10,7 @@ import {
   KeyRound,
   Lightbulb,
   Mail,
+  Pencil,
   RefreshCw,
   Search,
   Send,
@@ -24,8 +25,10 @@ import type {
   AdminSignInDiagnosticResult,
   AppSessionUser,
   HourLog,
+  MemberTrack,
 } from '../types';
 import type { AdminTab } from './OrganizerHubModal';
+import { EditUserModal, type EditableUserDraft } from './EditUserModal';
 import {
   decideSuggestionViaOfficer,
   fetchAdminMemberAccounts,
@@ -133,6 +136,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const [diagnosticEmail, setDiagnosticEmail] = useState('');
   const [diagnosticResult, setDiagnosticResult] = useState<AdminSignInDiagnosticResult | null>(null);
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [editingUser, setEditingUser] = useState<EditableUserDraft | null>(null);
 
   // Executive Admin: Add / Sync Member to New Members & Cloud Join List
   const [newMemberEmailInput, setNewMemberEmailInput] = useState('');
@@ -1629,6 +1633,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                 <th className="py-2 px-3">Date Joined</th>
                                 <th className="py-2 px-3">How Joined</th>
                                 <th className="py-2 px-3">Location</th>
+                                <th className="py-2 px-3 text-right">Action</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-[#EBD8CE]">
@@ -1650,6 +1655,30 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                   </td>
                                   <td className="py-2.5 px-3 text-[11px] text-[#5E514C]">
                                     {member.location || 'Not listed'}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingUser({
+                                          id: member.id,
+                                          originalEmail: member.email || undefined,
+                                          email: member.email || '',
+                                          displayName: member.displayName,
+                                          location: member.location || '',
+                                          joinedDate: member.createdAtIso
+                                            ? member.createdAtIso.slice(0, 10)
+                                            : '',
+                                          track: member.track,
+                                          goalHours: member.goalHours,
+                                          roleLabel: formatSignupSourceLabel(member.signupSource),
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#EBD8CE] rounded text-[11px] font-semibold text-[#1D1716] hover:bg-[#FFF0E7]"
+                                    >
+                                      <Pencil className="w-3 h-3 text-[#801824]" />
+                                      Edit
+                                    </button>
                                   </td>
                                 </tr>
                               ))}
@@ -1880,17 +1909,41 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                       </span>
                                     </td>
                                     <td className="py-2 px-3 text-right whitespace-nowrap">
-                                      <button
-                                        type="button"
-                                        disabled={diagnosticBusy}
-                                        onClick={() => {
-                                          setDiagnosticEmail(acc.email);
-                                          void handleDiagnosticAction('reset_password_access', acc.email);
-                                        }}
-                                        className="px-2.5 py-1 bg-white border border-[#EBD8CE] rounded text-[11px] font-semibold text-[#801824] hover:bg-[#FFF0E7]"
-                                      >
-                                        Unlock Reset
-                                      </button>
+                                      <div className="inline-flex items-center justify-end gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEditingUser({
+                                              id: acc.id,
+                                              originalEmail: acc.email,
+                                              email: acc.email,
+                                              displayName: acc.displayName,
+                                              location: acc.location || '',
+                                              joinedDate: acc.createdAtIso
+                                                ? acc.createdAtIso.slice(0, 10)
+                                                : '',
+                                              track: acc.track as MemberTrack | undefined,
+                                              goalHours: acc.goalHours,
+                                              roleLabel: getOfficerRoleDisplayLabel(acc.role),
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#EBD8CE] rounded text-[11px] font-semibold text-[#1D1716] hover:bg-[#FFF0E7]"
+                                        >
+                                          <Pencil className="w-3 h-3 text-[#801824]" />
+                                          Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={diagnosticBusy}
+                                          onClick={() => {
+                                            setDiagnosticEmail(acc.email);
+                                            void handleDiagnosticAction('reset_password_access', acc.email);
+                                          }}
+                                          className="px-2.5 py-1 bg-white border border-[#EBD8CE] rounded text-[11px] font-semibold text-[#801824] hover:bg-[#FFF0E7]"
+                                        >
+                                          Unlock Reset
+                                        </button>
+                                      </div>
                                     </td>
                                   </tr>
                                 ))}
@@ -2144,6 +2197,16 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
           </div>
         </div>
       )}
+      <EditUserModal
+        isOpen={Boolean(editingUser)}
+        initialUser={editingUser}
+        onClose={() => setEditingUser(null)}
+        onSaved={async (msg) => {
+          setStatusMessage(msg);
+          await Promise.all([loadPortal(), loadMemberAccounts(accountSearch)]);
+          await onCatalogUpdated?.();
+        }}
+      />
     </section>
   );
 };

@@ -1,6 +1,8 @@
 import type {
+  AdminJoinOverride,
   AdminMemberAccountEntry,
   AdminMemberAccountsSummary,
+  AdminUpdateUserInput,
   AppSessionUser,
   MemberTrack,
 } from '../types';
@@ -20,6 +22,7 @@ let inMemoryServerSessionToken: string | null = null;
 const VISITOR_ID_STORAGE_KEY = 'ahu_visitor_id_v1';
 const LOCAL_ACCOUNTS_STORAGE_KEY = 'ahu_static_accounts_v1';
 const LOCAL_SESSION_STORAGE_KEY = 'ahu_static_session_v1';
+const LOCAL_JOIN_OVERRIDES_KEY = 'ahu_static_join_overrides_v1';
 
 interface LocalStaticAccount {
   id: string;
@@ -30,9 +33,11 @@ interface LocalStaticAccount {
   preRegistered: boolean;
   memberNumber?: number;
   track?: MemberTrack;
+  goalHours?: number;
   location?: string;
   createdAtIso?: string;
   lastLoginAtIso?: string;
+  adminEditedAtIso?: string;
 }
 
 export function setServerSessionToken(token: string | null): void {
@@ -710,8 +715,11 @@ export function getStaticAdminMemberAccounts(searchQuery?: string): {
     hasPasswordSet: Boolean(acc.passwordDigest),
     signupSource: acc.preRegistered ? 'Spreadsheet Tab 3' : 'Direct Sign Up',
     location: acc.location || '',
+    track: acc.track || 'Community Outreach',
+    goalHours: acc.goalHours || 40,
     createdAtIso: acc.createdAtIso || '',
     lastLoginAtIso: acc.lastLoginAtIso || '',
+    adminEditedAtIso: acc.adminEditedAtIso || '',
   }));
 
   const tab3Seeded = entries.filter((a) => a.preRegistered && typeof a.memberNumber === 'number');
@@ -836,4 +844,168 @@ export function upsertStaticMemberAccountRecord(params: {
   };
   map[acc.email] = acc;
   saveLocalAccounts(map);
+}
+
+export function getStaticJoinOverrides(): Record<string, AdminJoinOverride> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage?.getItem(LOCAL_JOIN_OVERRIDES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, AdminJoinOverride>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function updateStaticUserAccountRecord(
+  params: AdminUpdateUserInput
+): AdminMemberAccountEntry | null {
+  if (typeof window === 'undefined') return null;
+  const cleanName = String(params.displayName || '').trim().slice(0, 80);
+  if (!cleanName) return null;
+
+  const rawOrig = String(params.originalEmail || '').trim();
+  const normOrig = normalizeMemberEmail(rawOrig) || normalizeOfficerEmail(rawOrig);
+  const rawNew = String(params.email || '').trim();
+  const normNew = normalizeMemberEmail(rawNew) || normalizeOfficerEmail(rawNew);
+
+  const trimmedDate = String(params.joinedDate || '').trim();
+  const explicitDateIso = /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)
+    ? `${trimmedDate}T12:00:00.000Z`
+    : '';
+  const nowIso = new Date().toISOString();
+
+  const map = loadSeededLocalAccounts();
+  let existing: LocalStaticAccount | null = null;
+  if (params.id) {
+    existing = Object.values(map).find((a) => a.id === params.id) || null;
+  }
+  if (!existing && normOrig) {
+    existing = findLocalAccountByEmail(map, normOrig);
+  }
+  if (!existing && normNew) {
+    existing = findLocalAccountByEmail(map, normNew);
+  }
+
+  if (existing) {
+    const prevKey = existing.email;
+    if (normNew && normNew.includes('@') && normNew !== prevKey) {
+      const nextAlts = Array.from(
+        new Set([...(existing.altEmails || []), prevKey].filter((e) => e && e !== normNew))
+      );
+      existing.altEmails = nextAlts;
+      existing.email = normNew;
+      if (map[prevKey] && map[prevKey].id === existing.id) {
+        delete map[prevKey];
+      }
+    }
+    existing.displayName = cleanName;
+    if (typeof params.location === 'string') {
+      existing.location = params.location.trim().slice(0, 140);
+    }
+    if (params.track) {
+      existing.track = params.track;
+    }
+    if (typeof params.goalHours === 'number' && Number.isFinite(params.goalHours) && params.goalHours > 0) {
+      existing.goalHours = Math.max(1, Math.min(500, Math.round(params.goalHours)));
+    }
+    if (explicitDateIso) {
+      existing.createdAtIso = explicitDateIso;
+    }
+    existing.adminEditedAtIso = nowIso;
+    map[existing.email] = existing;
+    saveLocalAccounts(map);
+    return {
+      id: existing.id,
+      email: existing.email,
+      altEmails: existing.altEmails || [],
+      displayName: existing.displayName,
+      role: resolveOfficerRole(existing.email, DEFAULT_OFFICER_ROSTER),
+      preRegistered: existing.preRegistered,
+      memberNumber: existing.memberNumber,
+      hasPasswordSet: Boolean(existing.passwordDigest),
+      signupSource: existing.preRegistered ? 'Spreadsheet Tab 3' : 'Direct Sign Up',
+      location: existing.location || '',
+      track: existing.track || 'Community Outreach',
+      goalHours: existing.goalHours || 40,
+      createdAtIso: existing.createdAtIso || '',
+      lastLoginAtIso: existing.lastLoginAtIso || '',
+      adminEditedAtIso: existing.adminEditedAtIso,
+    };
+  }
+
+  if (normNew && normNew.includes('@')) {
+    const preMatch = findPreRegisteredMember(normNew);
+    const created: LocalStaticAccount = {
+      id: params.id || `loc_${Date.now().toString(36)}`,
+      email: normNew,
+      displayName: cleanName,
+      preRegistered: Boolean(preMatch),
+      memberNumber: preMatch?.memberNumber,
+      track: params.track || 'Community Outreach',
+      goalHours: params.goalHours || 40,
+      location: typeof params.location === 'string' ? params.location.trim().slice(0, 140) : '',
+      createdAtIso: explicitDateIso || nowIso,
+      lastLoginAtIso: '',
+      adminEditedAtIso: nowIso,
+    };
+    map[created.email] = created;
+    saveLocalAccounts(map);
+    return {
+      id: created.id,
+      email: created.email,
+      altEmails: [],
+      displayName: created.displayName,
+      role: resolveOfficerRole(created.email, DEFAULT_OFFICER_ROSTER),
+      preRegistered: created.preRegistered,
+      memberNumber: created.memberNumber,
+      hasPasswordSet: false,
+      signupSource: created.preRegistered ? 'Spreadsheet Tab 3' : 'Direct Sign Up',
+      location: created.location || '',
+      track: created.track,
+      goalHours: created.goalHours,
+      createdAtIso: created.createdAtIso,
+      lastLoginAtIso: '',
+      adminEditedAtIso: created.adminEditedAtIso,
+    };
+  }
+
+  if (params.id && params.id.startsWith('join_')) {
+    const overrides = getStaticJoinOverrides();
+    const prevOv = overrides[params.id];
+    overrides[params.id] = {
+      id: params.id,
+      displayName: cleanName,
+      location:
+        typeof params.location === 'string'
+          ? params.location.trim().slice(0, 140)
+          : prevOv?.location || '',
+      createdAtIso: explicitDateIso || prevOv?.createdAtIso || '',
+      adminEditedAtIso: nowIso,
+    };
+    try {
+      window.localStorage?.setItem(LOCAL_JOIN_OVERRIDES_KEY, JSON.stringify(overrides));
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      id: params.id,
+      email: '',
+      altEmails: [],
+      displayName: cleanName,
+      role: 'member',
+      preRegistered: false,
+      hasPasswordSet: false,
+      signupSource: 'self_registered',
+      location: overrides[params.id].location || '',
+      track: params.track || 'Community Outreach',
+      goalHours: params.goalHours || 40,
+      createdAtIso: overrides[params.id].createdAtIso || '',
+      lastLoginAtIso: '',
+      adminEditedAtIso: nowIso,
+    };
+  }
+
+  return null;
 }

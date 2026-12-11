@@ -10,6 +10,7 @@ import {
   FlaskConical,
   Image as ImageIcon,
   Mail,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -30,6 +31,7 @@ import type {
   HourCategory,
   HourLog,
   MemberProfile,
+  MemberTrack,
   PartnershipRequest,
   PreRegisteredMember,
   PublishedWork,
@@ -87,6 +89,7 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { EmailTemplatesExplorer } from './EmailTemplatesExplorer';
 import { CertificateStudio } from './CertificateStudio';
+import { EditUserModal, type EditableUserDraft } from './EditUserModal';
 import type { CertificateTemplateId } from '../utils/certificates';
 
 interface OrganizerHubModalProps {
@@ -181,6 +184,7 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
   const [showBulkImporter, setShowBulkImporter] = useState(false);
   const [bulkRosterDraft, setBulkRosterDraft] = useState('');
   const [importingRoster, setImportingRoster] = useState(false);
+  const [editingUser, setEditingUser] = useState<EditableUserDraft | null>(null);
 
   // Events quick editor inside Hub
   const [evtTitle, setEvtTitle] = useState('');
@@ -968,32 +972,70 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                           <th className="py-2.5 px-4 font-medium text-right">Verified Hrs</th>
                           <th className="py-2.5 px-4 font-medium text-right">Pending</th>
                           <th className="py-2.5 px-4 font-medium">Latest Submission</th>
+                          <th className="py-2.5 px-4 font-medium text-right">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EBD8CE]">
-                        {filteredLocationRows.map((row) => (
-                          <tr key={row.key} className="hover:bg-[#FFF9F6]">
-                            <td className="py-2.5 px-4">
-                              <p className="font-semibold text-[#1D1716]">{row.fullName}</p>
-                              <p className="text-[11px] text-[#5E514C]">{row.email}</p>
-                            </td>
-                            <td className="py-2.5 px-4 text-[#1D1716]">{row.location}</td>
-                            <td className="py-2.5 px-4 text-[#5E514C]">
-                              <p className="font-medium text-[#1D1716]">{row.source}</p>
-                              <p className="text-[11px]">{row.trackOrRole}</p>
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono font-semibold text-[#14532D] tabular-nums">
-                              {row.verifiedHours.toFixed(1)}
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono text-[#5E514C] tabular-nums">
-                              {row.pendingHours.toFixed(1)}
-                            </td>
-                            <td className="py-2.5 px-4 text-[#5E514C]">
-                              {row.latestActivity}
-                              {row.deniedEntries > 0 ? ` · ${row.deniedEntries} denied` : ''}
-                            </td>
-                          </tr>
-                        ))}
+                        {filteredLocationRows.map((row) => {
+                          const rowEmailLower = row.email.trim().toLowerCase();
+                          const matchedMember = members.find(
+                            (m) => (m.email || '').trim().toLowerCase() === rowEmailLower
+                          );
+                          const validTracks: MemberTrack[] = [
+                            'Community Outreach',
+                            'Cardio Research',
+                            'CPR & Education',
+                            'General Member',
+                          ];
+                          const matchedTrack = validTracks.includes(row.trackOrRole as MemberTrack)
+                            ? (row.trackOrRole as MemberTrack)
+                            : matchedMember?.track;
+                          return (
+                            <tr key={row.key} className="hover:bg-[#FFF9F6]">
+                              <td className="py-2.5 px-4">
+                                <p className="font-semibold text-[#1D1716]">{row.fullName}</p>
+                                <p className="text-[11px] text-[#5E514C]">{row.email}</p>
+                              </td>
+                              <td className="py-2.5 px-4 text-[#1D1716]">{row.location}</td>
+                              <td className="py-2.5 px-4 text-[#5E514C]">
+                                <p className="font-medium text-[#1D1716]">{row.source}</p>
+                                <p className="text-[11px]">{row.trackOrRole}</p>
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono font-semibold text-[#14532D] tabular-nums">
+                                {row.verifiedHours.toFixed(1)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono text-[#5E514C] tabular-nums">
+                                {row.pendingHours.toFixed(1)}
+                              </td>
+                              <td className="py-2.5 px-4 text-[#5E514C]">
+                                {row.latestActivity}
+                                {row.deniedEntries > 0 ? ` · ${row.deniedEntries} denied` : ''}
+                              </td>
+                              <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingUser({
+                                      id: matchedMember?.uid,
+                                      originalEmail: row.email.includes('@') ? row.email : undefined,
+                                      email: row.email.includes('@') ? row.email : '',
+                                      displayName: row.fullName,
+                                      location:
+                                        row.location === 'Location not listed' ? '' : row.location,
+                                      track: matchedTrack,
+                                      goalHours: matchedMember?.goalHours,
+                                      roleLabel: row.source,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#EBD8CE] rounded text-[11px] font-semibold text-[#1D1716] hover:bg-[#FFF0E7]"
+                                >
+                                  <Pencil className="w-3 h-3 text-[#801824]" />
+                                  Edit
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -2418,6 +2460,16 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
           )}
         </div>
       </div>
+
+      <EditUserModal
+        isOpen={Boolean(editingUser)}
+        initialUser={editingUser}
+        onClose={() => setEditingUser(null)}
+        onSaved={async (msg) => {
+          setStatusBanner(msg);
+          await Promise.all([loadData(), onRefreshPublicData()]);
+        }}
+      />
     </div>
   );
 };

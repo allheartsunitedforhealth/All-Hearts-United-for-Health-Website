@@ -694,6 +694,128 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     });
     assert.equal(monthlyReportRes.status, 200);
     assert.equal(monthlyReportRes.json?.ok, true);
+
+    // Non-Executive officer cannot edit user records via /api/admin/update-user
+    const nikhilEditBlocked = await api('/api/admin/update-user', {
+      method: 'POST',
+      token: nikhilToken,
+      body: {
+        originalEmail: 'diakpatel@icloud.com',
+        displayName: 'Unauthorized Edit',
+      },
+    });
+    assert.equal(nikhilEditBlocked.status, 403);
+
+    // Executive Admin edits member name, location, join date, track, goalHours, and email
+    const execEditRes = await api('/api/admin/update-user', {
+      method: 'POST',
+      token: rithvikToken,
+      body: {
+        originalEmail: 'diakpatel@icloud.com',
+        email: 'dia.patel.updated@icloud.com',
+        displayName: 'Dia K. Patel',
+        location: 'Frisco, TX, United States',
+        joinedDate: '2026-12-06',
+        track: 'Cardio Research',
+        goalHours: 65,
+      },
+    });
+    assert.equal(execEditRes.status, 200);
+    assert.equal(execEditRes.json?.ok, true);
+    const editedMember = execEditRes.json?.member as {
+      displayName: string;
+      email: string;
+      location: string;
+      createdAtIso?: string;
+      track?: string;
+      goalHours?: number;
+      adminEditedAtIso?: string;
+    };
+    assert.equal(editedMember.displayName, 'Dia K. Patel');
+    assert.equal(editedMember.email, 'dia.patel.updated@icloud.com');
+    assert.equal(editedMember.location, 'Frisco, TX, USA');
+    assert.ok((editedMember.createdAtIso || '').startsWith('2026-12-06'));
+    assert.equal(editedMember.track, 'Cardio Research');
+    assert.equal(editedMember.goalHours, 65);
+    assert.ok(Boolean(editedMember.adminEditedAtIso));
+
+    // Reject duplicate email conflict when editing another user to an existing email
+    const conflictEditRes = await api('/api/admin/update-user', {
+      method: 'POST',
+      token: rithvikToken,
+      body: {
+        originalEmail: 'cloud.synced.member@example.org',
+        email: 'dia.patel.updated@icloud.com',
+        displayName: 'Cloud Member',
+      },
+    });
+    assert.equal(conflictEditRes.status, 409);
+
+    // Edited details propagate to New Members list, Member Accounts list, and Audit Logs
+    const dashAfterEdit = await api('/api/officer/dashboard-data', { token: rithvikToken });
+    assert.equal(dashAfterEdit.status, 200);
+    const editedNewMember = (
+      (dashAfterEdit.json?.newMembersJoined as Array<{
+        displayName: string;
+        email: string;
+        location: string;
+        createdAtIso?: string;
+        track?: string;
+        goalHours?: number;
+      }>) || []
+    ).find((m) => m.email === 'dia.patel.updated@icloud.com');
+    assert.ok(editedNewMember);
+    assert.equal(editedNewMember.displayName, 'Dia K. Patel');
+    assert.equal(editedNewMember.location, 'Frisco, TX, USA');
+    assert.ok((editedNewMember.createdAtIso || '').startsWith('2026-12-06'));
+    assert.equal(editedNewMember.track, 'Cardio Research');
+    assert.equal(editedNewMember.goalHours, 65);
+
+    const auditLogs = (dashAfterEdit.json?.auditLogs as Array<{ action: string; targetTitle: string }>) || [];
+    assert.ok(
+      auditLogs.some(
+        (log) => log.action === 'updated_user_record' && log.targetTitle.includes('Dia K. Patel')
+      )
+    );
+
+    const accountsAfterEdit = await api('/api/admin/member-accounts?q=dia.patel.updated', {
+      token: rithvikToken,
+    });
+    assert.equal(accountsAfterEdit.status, 200);
+    const matchedAccounts = (accountsAfterEdit.json?.accounts as Array<{
+      displayName: string;
+      email: string;
+      altEmails?: string[];
+      location: string;
+      goalHours?: number;
+    }>) || [];
+    assert.equal(matchedAccounts.length, 1);
+    assert.equal(matchedAccounts[0].displayName, 'Dia K. Patel');
+    assert.ok((matchedAccounts[0].altEmails || []).includes('diakpatel@icloud.com'));
+
+    // Executive Admin can also edit a pre-registered Tab 3 member's display name and location
+    const tab3Inspect = await api('/api/admin/member-accounts', { token: rithvikToken });
+    const preRegAcc = ((tab3Inspect.json?.accounts as Array<{ email: string; preRegistered: boolean }>) || []).find(
+      (a) => a.preRegistered && a.email.includes('@')
+    );
+    if (preRegAcc) {
+      const tab3EditRes = await api('/api/admin/update-user', {
+        method: 'POST',
+        token: rithvikToken,
+        body: {
+          originalEmail: preRegAcc.email,
+          email: preRegAcc.email,
+          displayName: 'Tab Three Edited Name',
+          location: 'Austin, TX, United States',
+        },
+      });
+      assert.equal(tab3EditRes.status, 200);
+      assert.equal((tab3EditRes.json?.member as { displayName: string }).displayName, 'Tab Three Edited Name');
+      assert.equal(
+        (tab3EditRes.json?.member as { location: string }).location,
+        'Austin, TX, USA'
+      );
+    }
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
