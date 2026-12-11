@@ -1296,6 +1296,15 @@ export async function fetchChapterDirectory(): Promise<ChapterDirectoryEntry[]> 
   }
 }
 
+const ADMIN_ONLY_NOTIFICATION_CHANNELS = new Set<NotificationChannel>([
+  'Monthly Member Reports',
+  'System Test Runs',
+  'Test Emails',
+  'Biweekly Opportunities',
+  'Event Reminders (Mon/Thu)',
+  'Certificates',
+]);
+
 async function dispatchAutomatedNotification(params: {
   channel: NotificationChannel;
   senderName: string;
@@ -1322,10 +1331,21 @@ async function dispatchAutomatedNotification(params: {
     createdAt: serverTimestamp(),
   };
 
-  try {
-    await setDoc(doc(db, 'email_notifications', notifId), notifDoc);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `email_notifications/${notifId}`);
+  const isAdminOnlyChannel = ADMIN_ONLY_NOTIFICATION_CHANNELS.has(params.channel);
+  const isFirebaseFounderAdmin = Boolean(
+    auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)
+  );
+
+  if (!isAdminOnlyChannel || isFirebaseFounderAdmin) {
+    try {
+      await setDoc(doc(db, 'email_notifications', notifId), notifDoc);
+    } catch (error) {
+      if (isAdminOnlyChannel) {
+        console.warn('Could not write admin notification audit record:', error);
+      } else {
+        handleFirestoreError(error, OperationType.CREATE, `email_notifications/${notifId}`);
+      }
+    }
   }
 
   try {
@@ -1809,36 +1829,83 @@ export async function fetchAdminHubData(): Promise<{
   reachEntries: GeographicReachEntry[];
   publishedWorks: PublishedWork[];
 }> {
-  try {
-    const [mSnap, pSnap, vSnap, sSnap, nSnap, hSnap, cSnap, cdSnap, rSnap, pwSnap] =
-      await Promise.all([
-        getDocs(collection(db, 'members')),
-        getDocs(collection(db, 'partnership_requests')),
-        getDocs(collection(db, 'volunteer_signups')),
-        getDocs(collection(db, 'suggestions')),
-        getDocs(collection(db, 'email_notifications')),
-        getDocs(collection(db, 'hour_logs')),
-        getDocs(collection(db, 'chapter_applications')),
-        getDocs(collection(db, 'chapter_directory')),
-        getDocs(collection(db, 'geographic_reach')),
-        getDocs(collection(db, 'published_works')),
-      ]);
+  const isFirebaseFounderAdmin = Boolean(
+    auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)
+  );
 
-    return {
-      members: mSnap.docs.map((d) => d.data() as MemberProfile),
-      partnerships: pSnap.docs.map((d) => d.data() as PartnershipRequest),
-      signups: vSnap.docs.map((d) => d.data() as VolunteerSignup),
-      suggestions: sSnap.docs.map((d) => d.data() as CommunitySuggestion),
-      notifications: nSnap.docs.map((d) => d.data() as EmailNotification),
-      hourLogs: hSnap.docs.map((d) => d.data() as HourLog),
-      chapters: cSnap.docs.map((d) => d.data() as ChapterApplication),
-      chapterDirectory: cdSnap.docs.map((d) => d.data() as ChapterDirectoryEntry),
-      reachEntries: rSnap.docs.map((d) => d.data() as GeographicReachEntry),
-      publishedWorks: pwSnap.docs.map((d) => d.data() as PublishedWork),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'admin_hub');
+  if (isFirebaseFounderAdmin) {
+    try {
+      const [mSnap, pSnap, vSnap, sSnap, nSnap, hSnap, cSnap, cdSnap, rSnap, pwSnap] =
+        await Promise.all([
+          getDocs(collection(db, 'members')),
+          getDocs(collection(db, 'partnership_requests')),
+          getDocs(collection(db, 'volunteer_signups')),
+          getDocs(collection(db, 'suggestions')),
+          getDocs(collection(db, 'email_notifications')),
+          getDocs(collection(db, 'hour_logs')),
+          getDocs(collection(db, 'chapter_applications')),
+          getDocs(collection(db, 'chapter_directory')),
+          getDocs(collection(db, 'geographic_reach')),
+          getDocs(collection(db, 'published_works')),
+        ]);
+
+      return {
+        members: mSnap.docs.map((d) => d.data() as MemberProfile),
+        partnerships: pSnap.docs.map((d) => d.data() as PartnershipRequest),
+        signups: vSnap.docs.map((d) => d.data() as VolunteerSignup),
+        suggestions: sSnap.docs.map((d) => d.data() as CommunitySuggestion),
+        notifications: nSnap.docs.map((d) => d.data() as EmailNotification),
+        hourLogs: hSnap.docs.map((d) => d.data() as HourLog),
+        chapters: cSnap.docs.map((d) => d.data() as ChapterApplication),
+        chapterDirectory: cdSnap.docs.map((d) => d.data() as ChapterDirectoryEntry),
+        reachEntries: rSnap.docs.map((d) => d.data() as GeographicReachEntry),
+        publishedWorks: pwSnap.docs.map((d) => d.data() as PublishedWork),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'admin_hub');
+    }
   }
+
+  // Email + Password Executive Admin path: load public Firestore collections + officer API data cleanly
+  const [cdSnap, rSnap, pwSnap, officerPayload] = await Promise.all([
+    getDocs(collection(db, 'chapter_directory')).catch(() => null),
+    getDocs(collection(db, 'geographic_reach')).catch(() => null),
+    getDocs(collection(db, 'published_works')).catch(() => null),
+    fetchOfficerDashboardData().catch(() => null),
+  ]);
+
+  const joinedMembers = officerPayload?.newMembersJoined || getStaticNewMembersJoined();
+  const mappedMembers: MemberProfile[] = joinedMembers.map((entry) => {
+    const parsed = parseLocationString(entry.location || '');
+    return {
+      uid: entry.id,
+      displayName: entry.displayName || 'Community Member',
+      email: entry.email || '',
+      track: 'Community Outreach',
+      location: parsed.valid ? parsed.formatted : entry.location || '',
+      state: parsed.valid ? parsed.state : '',
+      country: parsed.valid && parsed.country ? parsed.country : 'USA',
+      goalHours: 40,
+      totalHours: 0,
+      createdAt: entry.createdAtIso,
+      updatedAt: entry.lastLoginAtIso || entry.createdAtIso,
+    };
+  });
+
+  return {
+    members: mappedMembers,
+    partnerships: [],
+    signups: [],
+    suggestions: officerPayload?.suggestions || [],
+    notifications: [],
+    hourLogs: officerPayload?.submissions || [],
+    chapters: [],
+    chapterDirectory: cdSnap ? cdSnap.docs.map((d) => d.data() as ChapterDirectoryEntry) : [],
+    reachEntries: rSnap ? rSnap.docs.map((d) => d.data() as GeographicReachEntry) : [],
+    publishedWorks: pwSnap
+      ? pwSnap.docs.map((d) => d.data() as PublishedWork)
+      : officerPayload?.publishedWorks || [],
+  };
 }
 
 export async function updateAdminRecordStatus(
@@ -2129,53 +2196,83 @@ export async function sendMonthlyMemberReportEmail(
     report.monthLabel
   );
 
-  const notifId = sanitizeId('mrep');
-  try {
-    await setDoc(doc(db, 'email_notifications', notifId), {
-      id: notifId,
-      channel: 'Monthly Member Reports',
-      subject,
-      recipientEmail: ADMIN_EMAIL,
-      senderName: 'Website Monthly Report',
-      senderEmail: ADMIN_EMAIL,
-      summary: `${report.monthLabel}: ${report.totalMembers} members, ${report.countriesReached.length} countries, ${report.statesReached.length} states, ${report.monthVerifiedHours.toFixed(1)} verified hrs.`,
-      deliveryStatus: 'queued',
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `email_notifications/${notifId}`);
-  }
-
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/monthly-report', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      monthKey: report.monthKey,
-      monthLabel: report.monthLabel,
-      subject,
-      htmlBody: report.htmlBody,
-      plainTextBody: report.plainTextBody,
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error('Could not reach the website email report endpoint.');
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/monthly-report', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        monthKey: report.monthKey,
+        monthLabel: report.monthLabel,
+        subject,
+        htmlBody: report.htmlBody,
+        plainTextBody: report.plainTextBody,
+      }),
+    });
+  } catch {
+    res = null;
   }
 
-  const json = (await res.json()) as {
-    emailed: boolean;
+  let json: {
+    ok?: boolean;
+    error?: string;
+    emailed?: boolean;
     reason?: string;
-    recipientEmail: string;
+    recipientEmail?: string;
   };
 
-  if (json.emailed) {
-    await updateDoc(doc(db, 'email_notifications', notifId), {
-      deliveryStatus: 'emailed',
-    });
+  if (isNonJsonBackendFallback(res) || !res) {
+    json = {
+      emailed: false,
+      reason:
+        'Direct SMTP relay is unavailable on static hosting — click "Open in Email App" or "Download CSV" below.',
+      recipientEmail: ADMIN_EMAIL,
+    };
+  } else {
+    const parsed = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      emailed?: boolean;
+      reason?: string;
+      recipientEmail?: string;
+    };
+    if (!res.ok) {
+      throw new Error(parsed.error || 'Could not reach the website email report endpoint.');
+    }
+    json = parsed;
   }
 
-  return json;
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
+    const notifId = sanitizeId('mrep');
+    try {
+      await setDoc(doc(db, 'email_notifications', notifId), {
+        id: notifId,
+        channel: 'Monthly Member Reports',
+        subject,
+        recipientEmail: ADMIN_EMAIL,
+        senderName: 'Website Monthly Report',
+        senderEmail: ADMIN_EMAIL,
+        summary: `${report.monthLabel}: ${report.totalMembers} members, ${report.countriesReached.length} countries, ${report.statesReached.length} states, ${report.monthVerifiedHours.toFixed(1)} verified hrs.`,
+        deliveryStatus: 'queued',
+        createdAt: serverTimestamp(),
+      });
+      if (json.emailed) {
+        await updateDoc(doc(db, 'email_notifications', notifId), {
+          deliveryStatus: 'emailed',
+        });
+      }
+    } catch (err) {
+      console.warn('Could not log monthly member report notification:', err);
+    }
+  }
+
+  return {
+    emailed: Boolean(json.emailed),
+    reason: json.reason,
+    recipientEmail: json.recipientEmail || ADMIN_EMAIL,
+  };
 }
 
 export async function sendCadenceBatchEmail(params: {

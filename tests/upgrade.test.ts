@@ -662,6 +662,38 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.ok(cloudRow);
     assert.ok((cloudRow.createdAtIso || '').startsWith('2026-12-07'));
     assert.equal(cloudRow.signupSource, 'google');
+
+    // Synced member re-signing up activates password cleanly without duplicate or losing join date
+    const diaReSignup = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'diakpatel@icloud.com',
+        password: 'DiaHeartPassword123',
+        displayName: 'Dia Patel',
+      },
+    });
+    assert.equal(diaReSignup.status, 200);
+    assert.equal((diaReSignup.json?.user as { email: string }).email, 'diakpatel@icloud.com');
+    const rithvikDashAfter = await api('/api/officer/dashboard-data', { token: rithvikToken });
+    const diaMatches = ((rithvikDashAfter.json?.newMembersJoined as Array<{ email: string; createdAtIso?: string }>) || [])
+      .filter((m) => m.email === 'diakpatel@icloud.com');
+    assert.equal(diaMatches.length, 1);
+    assert.ok((diaMatches[0]?.createdAtIso || '').startsWith('2026-12-08'));
+
+    // Executive Admin signed in via Email + Password can dispatch Monthly Member Report cleanly
+    const monthlyReportRes = await api('/api/monthly-report', {
+      method: 'POST',
+      token: rithvikToken,
+      body: {
+        monthKey: '2026-12',
+        monthLabel: 'December 2026',
+        subject: '[Monthly Report] December 2026',
+        htmlBody: '<p>Monthly summary</p>',
+        plainTextBody: 'Monthly summary',
+      },
+    });
+    assert.equal(monthlyReportRes.status, 200);
+    assert.equal(monthlyReportRes.json?.ok, true);
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));

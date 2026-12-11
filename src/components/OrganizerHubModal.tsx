@@ -283,6 +283,12 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
         setEmailConfigured(Boolean(health.emailConfigured));
         setGeminiConfigured(Boolean(health.geminiConfigured));
       }
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error
+          ? err.message
+          : 'Could not refresh organizer hub records.'
+      );
     } finally {
       setLoading(false);
     }
@@ -600,7 +606,8 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
         );
       } else {
         setStatusBanner(
-          `Monthly Member Report (${report.monthLabel}) compiled and logged. Add SMTP_USER + SMTP_PASS (Gmail App Password) in Secrets for 1-click direct sending, or click "Open in Email App" / "Download CSV" below.`
+          result.reason ||
+            `Monthly Member Report (${report.monthLabel}) compiled and logged. Add SMTP_USER + SMTP_PASS (Gmail App Password) in Secrets for 1-click direct sending, or click "Open in Email App" / "Download CSV" below.`
         );
       }
     } catch (err) {
