@@ -208,8 +208,29 @@ export const PinkHeartGameSection: React.FC<PinkHeartGameSectionProps> = ({
     }
   };
 
+  const lastSubmittedCozyScoreRef = useRef<number>(0);
+
+  const onScoreSubmittedRef = useRef(onScoreSubmitted);
+  useEffect(() => {
+    onScoreSubmittedRef.current = onScoreSubmitted;
+  }, [onScoreSubmitted]);
+
+  const submitCozyProgressIfNeeded = useCallback(() => {
+    if (modeRef.current !== 'cozy_endless') return;
+    const currentScore = simRef.current.score;
+    if (currentScore > lastSubmittedCozyScoreRef.current) {
+      const updatedBest = writePinkGameBestScore('cozy_endless', currentScore);
+      setBestScore(updatedBest);
+      lastSubmittedCozyScoreRef.current = currentScore;
+      onScoreSubmittedRef.current?.(currentScore);
+    }
+  }, []);
+
   const resetAndStartGame = useCallback(
     (chosenMode: PinkGameMode = modeRef.current) => {
+      submitCozyProgressIfNeeded();
+      lastSubmittedCozyScoreRef.current = 0;
+
       const s = simRef.current;
       s.basketX = LOGICAL_WIDTH / 2;
       s.targetBasketX = null;
@@ -235,13 +256,8 @@ export const PinkHeartGameSection: React.FC<PinkHeartGameSectionProps> = ({
       setGameState('PLAYING');
       gameStateRef.current = 'PLAYING';
     },
-    []
+    [submitCozyProgressIfNeeded]
   );
-
-  const onScoreSubmittedRef = useRef(onScoreSubmitted);
-  useEffect(() => {
-    onScoreSubmittedRef.current = onScoreSubmitted;
-  }, [onScoreSubmitted]);
 
   const finishRound = useCallback(() => {
     const finalScore = simRef.current.score;
@@ -703,10 +719,24 @@ export const PinkHeartGameSection: React.FC<PinkHeartGameSectionProps> = ({
               <span>{soundEnabled ? 'Chimes On' : 'Muted'}</span>
             </button>
 
+            {gameState !== 'TITLE_MENU' && mode === 'cozy_endless' && score > 0 && (
+              <button
+                type="button"
+                onClick={submitCozyProgressIfNeeded}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#FFF0E7] border border-[#F7B99B] rounded-lg text-xs font-semibold text-[#C93262] hover:bg-[#FFE6EF] transition-colors whitespace-nowrap"
+              >
+                <Heart className="w-3.5 h-3.5 fill-[#FB95AF]" aria-hidden="true" />
+                <span>Save Score</span>
+              </button>
+            )}
+
             {gameState === 'PLAYING' && (
               <button
                 type="button"
-                onClick={() => setGameState('PAUSED')}
+                onClick={() => {
+                  submitCozyProgressIfNeeded();
+                  setGameState('PAUSED');
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#F5C6D6] rounded-lg text-xs font-semibold text-[#2D141C] hover:bg-[#FFEBF2] transition-colors whitespace-nowrap"
               >
                 <Pause className="w-3.5 h-3.5 text-[#C93262]" aria-hidden="true" />
@@ -886,7 +916,10 @@ export const PinkHeartGameSection: React.FC<PinkHeartGameSectionProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setGameState('TITLE_MENU')}
+                      onClick={() => {
+                        submitCozyProgressIfNeeded();
+                        setGameState('TITLE_MENU');
+                      }}
                       className="w-full py-2 px-4 bg-[#FFF5F8] border border-[#F5C6D6] text-[#2D141C] text-xs font-semibold rounded-lg hover:bg-[#FFEBF2]"
                     >
                       Back to Menu

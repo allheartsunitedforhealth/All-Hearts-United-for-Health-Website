@@ -8,6 +8,7 @@ interface CoursesSectionProps {
   isAdmin: boolean;
   onSaveCourse: (course: Omit<CourseItem, 'updatedAt'>) => Promise<void>;
   onDeleteCourse: (courseId: string) => Promise<void>;
+  sectionNumber?: string;
 }
 
 export const CoursesSection: React.FC<CoursesSectionProps> = ({
@@ -15,6 +16,7 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
   isAdmin,
   onSaveCourse,
   onDeleteCourse,
+  sectionNumber = '09',
 }) => {
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -72,19 +74,19 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
   return (
     <section
       id="courses"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              05. Cardiovascular Curriculum &amp; Textbook
+            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+              {sectionNumber}. Courses &amp; Student Textbook
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
-              Heart Health Courses, Modules &amp; Textbook
+              Heart Health Courses &amp; Textbook
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Structured learning pathways, our upcoming student-friendly textbook, and external course links for members. Modules currently in review will unlock as links are published.
+              Learning guides, our upcoming student textbook, and outside course links curated for members.
             </p>
           </div>
 
@@ -100,32 +102,30 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
           )}
         </div>
 
-        {/* Textbook Coming Soon Callout (Digestible for High School Students) */}
+        {/* Textbook Coming Soon Callout */}
         <div
           data-testid="textbook-coming-soon"
-          className="mb-8 bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-5 sm:gap-6"
+          className="mb-8 bg-white border border-[#EBD8CE] rounded-xl p-5 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-5 sm:gap-6"
         >
           <div className="space-y-2 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E514C]">
-              <span className="font-semibold uppercase tracking-widest text-[#801824]">
+              <span className="font-semibold text-[#801824]">
                 Student Textbook
               </span>
               <span aria-hidden="true">·</span>
-              <span>High School Digestible Edition</span>
+              <span>Written for high school &amp; community readers</span>
             </div>
             <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#1D1716]">
-              All Hearts United Cardiovascular Textbook — Coming Soon
+              All Hearts United Cardiovascular Textbook
             </h3>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              We are authoring a clear, approachable cardiovascular health textbook crafted specifically so high school students can easily digest and interpret core cardiology concepts—covering heart anatomy, blood pressure, circulation, CPR readiness, and preventive care without dense medical jargon.
+              We are putting together a clear, approachable heart health textbook for high school students—covering heart anatomy, blood pressure, circulation, CPR basics, and everyday prevention without heavy medical jargon.
             </p>
           </div>
-          <div className="shrink-0">
-            <span className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FFF0E7] border border-[#F7B99B] rounded-lg text-xs font-mono font-semibold uppercase tracking-widest text-[#801824] whitespace-nowrap">
-              <BookOpen className="w-4 h-4" aria-hidden="true" />
-              <span>Coming Soon</span>
-            </span>
-          </div>
+          <p className="inline-flex items-center gap-2 text-xs font-medium text-[#801824] whitespace-nowrap shrink-0">
+            <BookOpen className="w-4 h-4" aria-hidden="true" />
+            <span>In progress · Coming soon</span>
+          </p>
         </div>
 
         {showEditor && isAdmin && (

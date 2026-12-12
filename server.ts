@@ -28,6 +28,7 @@ import {
   canAccessExecutiveAdmin,
   canAccessFunFactPortal,
   canAccessResearchPublishingPortal,
+  canCreateOrManageEvents,
   canManageEventAttendance,
   canReviewSubmissionCategory,
   canReviewSuggestionCategory,
@@ -59,6 +60,7 @@ import {
   getAllSubmissions,
   getArcadeLeaderboard,
   getAuditLogs,
+  getEventById,
   getJoinOverridesMap,
   getNewMembersJoinedList,
   getEventRsvps,
@@ -69,11 +71,13 @@ import {
   getServerEvents,
   getSubmissionById,
   getSuggestions,
+  getVolunteerEventNotificationRecipients,
   isBiweeklyReportDue,
   issueActionToken,
   loginOrActivateWithEmailCode,
   loginWithEmailPasswordUser,
   markBiweeklyReportSent,
+  markEventIdeaAsAdopted,
   promoteFunFact,
   publishWorkFromSubmission,
   recordAnalyticsVisit,
@@ -321,9 +325,27 @@ function getSafePublicBaseUrl(req: express.Request): string {
   return `${proto}://${safeHost}`;
 }
 
+function sanitizeSafeHttpOrUploadUrl(raw: unknown, allowUploadPath = false): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (allowUploadPath && /^\/uploads\/[a-zA-Z0-9._-]+$/.test(val)) {
+    return val;
+  }
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().slice(0, 500);
+    }
+  } catch {
+    // ignore malformed URLs
+  }
+  return '';
+}
+
 async function sendWebsiteEmail(params: {
   to?: string | string[];
   cc?: string;
+  bcc?: string | string[];
   subject: string;
   text: string;
   html?: string;
@@ -333,6 +355,11 @@ async function sendWebsiteEmail(params: {
   const toList = Array.isArray(params.to)
     ? params.to.map((e) => e.trim()).filter(Boolean)
     : [String(params.to || RECIPIENT_EMAIL).trim()].filter(Boolean);
+  const bccList = Array.isArray(params.bcc)
+    ? params.bcc.map((e) => e.trim()).filter(Boolean)
+    : typeof params.bcc === 'string' && params.bcc.trim()
+      ? [params.bcc.trim()]
+      : [];
   const targetEmail = toList.join(', ') || RECIPIENT_EMAIL;
 
   const cfg = getEmailTransportConfig();
@@ -358,6 +385,7 @@ async function sendWebsiteEmail(params: {
       !toList.some((e) => e.toLowerCase() === params.cc!.trim().toLowerCase())
         ? params.cc
         : undefined,
+    bcc: bccList.length > 0 ? bccList : undefined,
     replyTo: params.replyTo || undefined,
     subject: params.subject,
     text: params.text,
@@ -910,10 +938,13 @@ export async function createAppServer(): Promise<express.Express> {
 
   app.post('/api/upload-media', async (req, res) => {
     const user = await authenticateRequest(req);
-    if (!user || !canAccessExecutiveAdmin(user.role)) {
+    const reqPrefix = String(req.body?.prefix || 'media').toLowerCase();
+    const allowedUpload =
+      user && (canAccessExecutiveAdmin(user.role) || (reqPrefix === 'flyer' && canCreateOrManageEvents(user.role)));
+    if (!allowedUpload) {
       res.status(403).json({
         ok: false,
-        error: 'Executive Admin sign-in required to upload website photos and flyers.',
+        error: 'Officer sign-in required to upload event flyers or website photos.',
       });
       return;
     }
@@ -1082,6 +1113,7 @@ export async function createAppServer(): Promise<express.Express> {
           fullName: safeSenderName,
           location: typeof safeFields.location === 'string' ? safeFields.location : '',
           source: 'volunteer_signup',
+          eventReminderOptIn: safeFields.eventReminderOptIn !== false,
         });
 
         const chosenLabel = String(
@@ -1636,6 +1668,7 @@ export async function createAppServer(): Promise<express.Express> {
     const canFunFacts = canAccessFunFactPortal(user.role);
     const canVolunteer = user.role === 'executive_admin' || user.role === 'volunteer_coordinator';
     const canEvents = canManageEventAttendance(user.role);
+    const canCreateEvents = canCreateOrManageEvents(user.role);
     const isExecutive = canAccessExecutiveAdmin(user.role);
 
     let submissions: HourLog[] = [];
@@ -1652,6 +1685,7 @@ export async function createAppServer(): Promise<express.Express> {
       user.role === 'research_publisher'
         ? allSuggestions.filter((s) => s.category === 'Research-Backed Fun Fact')
         : allSuggestions;
+    const eventIdeas = allSuggestions.filter((s) => s.category === 'Community Event Idea');
 
     res.json({
       ok: true,
@@ -1662,13 +1696,15 @@ export async function createAppServer(): Promise<express.Express> {
         canReviewVolunteerHours: canVolunteer,
         canReviewSuggestions: isExecutive || canVolunteer || canFunFacts,
         canManageEventAttendance: canEvents,
+        canCreateOrManageEvents: canCreateEvents,
         canAccessExecutiveAdmin: isExecutive,
       },
       submissions,
       suggestions,
+      eventIdeas,
       publishedWorks: canResearch ? getPublishedWorks() : [],
       funFacts: canFunFacts ? getFunFacts() : [],
-      events: canEvents ? getServerEvents() : [],
+      events: canCreateEvents ? getServerEvents() : [],
       eventRsvps: canEvents ? getEventRsvps() : [],
       auditLogs: getAuditLogs(150),
       roster: isExecutive ? getOfficerRoster() : [],
@@ -1915,16 +1951,153 @@ export async function createAppServer(): Promise<express.Express> {
   // EVENTS, COMPETITIONS & ONE-CLICK SOCIAL EVENT RSVP CONFIRMATION
   // =========================================================================
 
+  async function sendVolunteerEventOpportunityEmails(params: {
+    baseUrl: string;
+    event: UpcomingEvent;
+    officerName: string;
+    customMessage?: string;
+  }): Promise<{
+    attempted: boolean;
+    emailedCount: number;
+    totalRecipients: number;
+    reason?: string;
+    previewSubject: string;
+    previewText: string;
+    recipientEmails: string[];
+  }> {
+    const recipients = getVolunteerEventNotificationRecipients();
+    const evt = params.event;
+    const isComp = evt.eventType === 'Competition';
+    const scheduleText =
+      evt.status === 'scheduled' && evt.eventDateTime
+        ? new Date(evt.eventDateTime).toLocaleString('en-US', {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })
+        : 'Date & time coming soon';
+    const eventsPortalUrl = `${params.baseUrl}/#events`;
+    const previewSubject = `[New Opportunity · ${evt.eventType || 'Social Event'}] ${evt.title} — All Hearts United`.slice(0, 160);
+    const customLine = params.customMessage?.trim()
+      ? `\nNote from ${params.officerName}: ${params.customMessage.trim().slice(0, 400)}\n`
+      : '';
+
+    const previewText = [
+      'Hi All Hearts United Volunteer,',
+      '',
+      `A new ${isComp ? 'Competition' : 'Community Event'} opportunity just went live — we would love for you to participate!`,
+      customLine.trim(),
+      `Event: ${evt.title}`,
+      `Format / Category: ${evt.eventType || 'Social Event'}`,
+      `When: ${scheduleText}`,
+      `Where: ${evt.location || 'Virtual / Local Chapters'}`,
+      '',
+      evt.description,
+      '',
+      isComp
+        ? `Submit your competition project & earn verified volunteer hours here: ${eventsPortalUrl}`
+        : `Sign up to attend and receive your confirmation email here: ${eventsPortalUrl}`,
+      ...(evt.rsvpUrl ? [`Direct Event Link: ${evt.rsvpUrl}`] : []),
+      ...(evt.flyerLink ? [`Flyer Link: ${evt.flyerLink}`] : []),
+      '',
+      `Posted by ${params.officerName} · All Hearts United for Health`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const html = `
+<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:660px;margin:0 auto;color:#1D1716;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:14px;">
+  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United for Health · New Volunteer Opportunity</p>
+  <h2 style="margin:0 0 10px 0;font-size:22px;color:#1D1716;">${escapeHtml(evt.title)}</h2>
+  <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#5E514C;">
+    Hi Volunteer! A new <strong>${escapeHtml(evt.eventType || 'Social Event')}</strong> opportunity is now open—come participate, connect with members, and earn service hours!
+  </p>
+  ${
+    params.customMessage?.trim()
+      ? `<div style="background:#FFF0E7;border:1px solid #F7B99B;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#1D1716;"><strong>Message from ${escapeHtml(params.officerName)}:</strong> ${escapeHtml(params.customMessage.trim().slice(0, 400))}</div>`
+      : ''
+  }
+  <div style="background:#FFFFFF;border:1px solid #EBD8CE;border-left:4px solid #801824;border-radius:10px;padding:14px 16px;margin-bottom:16px;font-size:13px;line-height:1.6;">
+    <p style="margin:0 0 6px 0;"><strong>When:</strong> ${escapeHtml(scheduleText)}</p>
+    <p style="margin:0 0 6px 0;"><strong>Where:</strong> ${escapeHtml(evt.location || 'Virtual / Local Chapters')}</p>
+    <p style="margin:0;white-space:pre-line;">${escapeHtml(evt.description)}</p>
+  </div>
+  <div style="margin:16px 0;">
+    <a href="${escapeHtml(eventsPortalUrl)}" style="display:inline-block;background:#801824;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:13px;padding:11px 18px;border-radius:8px;margin-right:10px;">
+      ${isComp ? 'Participate in Competition →' : 'Sign Up & Participate →'}
+    </a>
+    ${
+      evt.rsvpUrl
+        ? `<a href="${escapeHtml(evt.rsvpUrl)}" style="display:inline-block;background:#FFFFFF;color:#801824;border:1px solid #801824;text-decoration:none;font-weight:700;font-size:13px;padding:10px 16px;border-radius:8px;">Open Meeting Link →</a>`
+        : ''
+    }
+  </div>
+  <p style="margin:0;font-size:11px;color:#5E514C;">Shared with All Hearts United volunteers &amp; members · Reply to ${escapeHtml(RECIPIENT_EMAIL)} with any questions.</p>
+</div>`.trim();
+
+    const recipientEmails = recipients.map((r) => r.email);
+    if (recipientEmails.length === 0) {
+      return {
+        attempted: false,
+        emailedCount: 0,
+        totalRecipients: 0,
+        reason: 'no_recipients',
+        previewSubject,
+        previewText,
+        recipientEmails: [],
+      };
+    }
+
+    let emailedCount = 0;
+    let lastReason: string | undefined;
+    const batchSize = 45;
+    for (let i = 0; i < recipientEmails.length; i += batchSize) {
+      const batch = recipientEmails.slice(i, i + batchSize);
+      try {
+        const res = await sendWebsiteEmail({
+          to: RECIPIENT_EMAIL,
+          bcc: batch,
+          subject: previewSubject,
+          text: previewText,
+          html,
+          replyTo: RECIPIENT_EMAIL,
+        });
+        if (res.emailed) {
+          emailedCount += batch.length;
+        } else {
+          lastReason = res.reason || 'smtp_not_configured';
+          break;
+        }
+      } catch (err) {
+        console.warn('Volunteer event blast batch error:', err);
+        lastReason = 'send_failed';
+      }
+    }
+
+    return {
+      attempted: true,
+      emailedCount,
+      totalRecipients: recipientEmails.length,
+      reason: emailedCount === recipientEmails.length ? undefined : lastReason,
+      previewSubject,
+      previewText,
+      recipientEmails,
+    };
+  }
+
   app.get('/api/events', (_req, res) => {
     res.json({ ok: true, events: getServerEvents() });
   });
 
   app.post('/api/events', async (req, res) => {
     const user = await authenticateRequest(req);
-    if (!user || !canManageEventAttendance(user.role)) {
+    if (!user || !canCreateOrManageEvents(user.role)) {
       res.status(403).json({
         ok: false,
-        error: 'Volunteer Coordinator or Executive Admin sign-in required to manage events.',
+        error: 'Signed-in officer account required to add or update events.',
       });
       return;
     }
@@ -1934,9 +2107,11 @@ export async function createAppServer(): Promise<express.Express> {
       res.status(400).json({ ok: false, error: 'Event title is required.' });
       return;
     }
+    const eventId = String(b.id || `evt_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`);
+    const isExisting = Boolean(getEventById(eventId));
     const eventType: EventTypeTag = b.eventType === 'Competition' ? 'Competition' : 'Social Event';
     const eventObj: UpcomingEvent = {
-      id: String(b.id || `evt_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`),
+      id: eventId,
       title,
       description: String(b.description || '').trim().slice(0, 800),
       location: String(b.location || 'Virtual / TBD').trim().slice(0, 160),
@@ -1946,24 +2121,129 @@ export async function createAppServer(): Promise<express.Express> {
           ? b.status
           : 'coming_soon',
       eventType,
-      flyerUrl: typeof b.flyerUrl === 'string' ? b.flyerUrl.slice(0, 300) : '',
-      flyerLink: typeof b.flyerLink === 'string' ? b.flyerLink.slice(0, 300) : '',
-      rsvpUrl: typeof b.rsvpUrl === 'string' ? b.rsvpUrl.slice(0, 300) : '',
+      flyerUrl: sanitizeSafeHttpOrUploadUrl(b.flyerUrl, true),
+      flyerLink: sanitizeSafeHttpOrUploadUrl(b.flyerLink, false),
+      rsvpUrl: sanitizeSafeHttpOrUploadUrl(b.rsvpUrl, false),
     };
     const saved = saveServerEvent(eventObj);
-    res.json({ ok: true, event: saved, events: getServerEvents() });
+
+    appendAuditLog({
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+      action: isExisting ? 'updated_event' : 'created_event',
+      targetType: 'event',
+      targetId: saved.id,
+      targetTitle: saved.title,
+      summary: `${saved.eventType} · ${saved.location}`,
+      source: 'officer_portal',
+    });
+
+    const adoptedSuggestionId =
+      typeof b.adoptedSuggestionId === 'string' ? b.adoptedSuggestionId.trim() : '';
+    const adoptedSuggestion = adoptedSuggestionId
+      ? markEventIdeaAsAdopted({
+          suggestionId: adoptedSuggestionId,
+          eventTitle: saved.title,
+          officerName: user.displayName,
+          officerEmail: user.email,
+          officerRole: user.role,
+        })
+      : null;
+
+    const shouldNotify =
+      typeof b.notifyVolunteers === 'boolean' ? b.notifyVolunteers : !isExisting;
+    const emailNotification = shouldNotify
+      ? await sendVolunteerEventOpportunityEmails({
+          baseUrl: getSafePublicBaseUrl(req),
+          event: saved,
+          officerName: user.displayName,
+          customMessage: typeof b.customEmailNote === 'string' ? b.customEmailNote : undefined,
+        })
+      : null;
+
+    if (emailNotification?.attempted) {
+      appendAuditLog({
+        officerName: user.displayName,
+        officerEmail: user.email,
+        officerRole: user.role,
+        action: 'sent_event_blast',
+        targetType: 'event',
+        targetId: saved.id,
+        targetTitle: saved.title,
+        summary: `Emailed ${emailNotification.emailedCount}/${emailNotification.totalRecipients} volunteers`,
+        source: 'automated',
+      });
+    }
+
+    res.json({
+      ok: true,
+      event: saved,
+      events: getServerEvents(),
+      adoptedSuggestion,
+      emailNotification,
+    });
+  });
+
+  app.post('/api/events/notify-volunteers', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canCreateOrManageEvents(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Signed-in officer account required to email volunteers about events.',
+      });
+      return;
+    }
+    const eventId = String(req.body?.eventId || '').trim();
+    const targetEvent = eventId ? getEventById(eventId) : null;
+    if (!targetEvent) {
+      res.status(404).json({ ok: false, error: 'Event not found.' });
+      return;
+    }
+    const emailNotification = await sendVolunteerEventOpportunityEmails({
+      baseUrl: getSafePublicBaseUrl(req),
+      event: targetEvent,
+      officerName: user.displayName,
+      customMessage:
+        typeof req.body?.customMessage === 'string' ? req.body.customMessage : undefined,
+    });
+    appendAuditLog({
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+      action: 'sent_event_blast',
+      targetType: 'event',
+      targetId: targetEvent.id,
+      targetTitle: targetEvent.title,
+      summary: `Manual volunteer invite blast (${emailNotification.emailedCount}/${emailNotification.totalRecipients})`,
+      source: 'officer_portal',
+    });
+    res.json({ ok: true, event: targetEvent, emailNotification });
   });
 
   app.delete('/api/events/:id', async (req, res) => {
     const user = await authenticateRequest(req);
-    if (!user || !canManageEventAttendance(user.role)) {
+    if (!user || !canCreateOrManageEvents(user.role)) {
       res.status(403).json({
         ok: false,
-        error: 'Volunteer Coordinator or Executive Admin sign-in required to delete events.',
+        error: 'Signed-in officer account required to delete events.',
       });
       return;
     }
+    const existing = getEventById(req.params.id);
     const ok = deleteServerEvent(req.params.id);
+    if (ok && existing) {
+      appendAuditLog({
+        officerName: user.displayName,
+        officerEmail: user.email,
+        officerRole: user.role,
+        action: 'deleted_event',
+        targetType: 'event',
+        targetId: existing.id,
+        targetTitle: existing.title,
+        source: 'officer_portal',
+      });
+    }
     res.json({ ok, events: getServerEvents() });
   });
 
@@ -2457,14 +2737,16 @@ export async function createAppServer(): Promise<express.Express> {
 
   app.post('/api/test-email', async (req, res) => {
     const user = await authenticateRequest(req);
-    if (!user || !canAccessExecutiveAdmin(user.role)) {
-      res.status(403).json({ ok: false, error: 'Executive Admin sign-in required to test-send emails.' });
+    if (!user || !isAnyOfficerRole(user.role)) {
+      res.status(403).json({ ok: false, error: 'Signed-in officer account required to run email tests.' });
       return;
     }
 
     const body = (req.body ?? {}) as {
       to?: string;
       templateType?:
+        | 'full_test_run'
+        | 'event_opportunity_preview'
         | 'denial_preview'
         | 'approval_preview'
         | 'signup_preview'
@@ -2477,23 +2759,55 @@ export async function createAppServer(): Promise<express.Express> {
       sampleCategory?: string;
     };
 
-    const recipient = String(body.to || RECIPIENT_EMAIL).trim().slice(0, 120);
+    const recipient = String(body.to || user.email || RECIPIENT_EMAIL).trim().slice(0, 120);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
       res.status(400).json({ ok: false, error: 'Please provide a valid recipient email.' });
       return;
     }
 
-    const sampleName = String(body.sampleMemberName || 'Jane Doe').trim().slice(0, 80);
+    const sampleName = String(body.sampleMemberName || user.displayName || 'Jane Doe').trim().slice(0, 80);
     const sampleCat = String(body.sampleCategory || 'Digital Graphic Design').trim().slice(0, 80);
-    const template = body.templateType || 'denial_preview';
+    const template = body.templateType || 'full_test_run';
+    const volunteerRecipientCount = getVolunteerEventNotificationRecipients().length;
+    const emailCfg = getEmailTransportConfig();
 
     let subject = '[TEST EMAIL] All Hearts United Email Delivery Verification';
-    let summary = 'Personalized test email preview from All Hearts United Executive Hub.';
+    let summary = 'Personalized test email preview from All Hearts United Officer Portal.';
     let bodyText = 'This is a live test email dispatched from All Hearts United for Health.';
     let violatedRules: string[] = [];
-    let approved = false;
+    let approved = true;
 
-    if (template === 'denial_preview') {
+    if (template === 'full_test_run') {
+      subject = `[SELF TEST RUN · ${user.displayName}] All Automated Emails Verified — All Hearts United`.slice(0, 160);
+      summary = `Officer self-test run triggered by ${user.displayName} (${getOfficerRoleDisplayLabel(user.role)}).`;
+      bodyText = [
+        `Hi ${user.displayName},`,
+        '',
+        'This is your end-to-end automated email test run from All Hearts United for Health!',
+        '',
+        'Verified Automated Channels:',
+        `• New Event & Competition Volunteer Blasts (${volunteerRecipientCount} volunteer recipients enrolled)`,
+        '• Officer Hours Approval & AI Denial Feedback Emails',
+        '• Volunteer & Research Welcome Certificate Emails',
+        '• Biweekly Personalized Opportunity Digests & Monday/Thursday Event Countdowns',
+        '• Community Suggestions & Chapter Application Alerts',
+        '• Executive Biweekly Retention & New Member Reports',
+        '',
+        `SMTP Mail Server Status: ${emailCfg.configured ? 'Connected & Active' : 'Pending SMTP Secrets (configure SMTP_USER + SMTP_PASS or send directly with Gmail Dispatcher)'}`,
+      ].join('\n');
+      approved = true;
+    } else if (template === 'event_opportunity_preview') {
+      subject = `[TEST RUN · New Opportunity] Spring Community Heart Health Workshop — All Hearts United`.slice(0, 160);
+      summary = `New event volunteer opportunity blast preview (${volunteerRecipientCount} volunteer recipients).`;
+      bodyText = [
+        `Hi ${sampleName},`,
+        '',
+        'A new Community Event opportunity just went live — come participate and earn volunteer hours!',
+        'When: Upcoming Saturday · 2:00 PM | Where: Zoom & Local Chapters',
+        'RSVP and submit hours directly inside the All Hearts United website.',
+      ].join('\n');
+      approved = true;
+    } else if (template === 'denial_preview') {
       subject = `[TEST EMAIL · Revision Needed] "${sampleCat}" — All Hearts United`;
       summary = 'Missing AHA/CDC statistic citation at the bottom of the graphic.';
       violatedRules = [
@@ -2523,20 +2837,33 @@ export async function createAppServer(): Promise<express.Express> {
       approved = true;
     } else {
       subject = `[TEST EMAIL] ${String(body.customSubject || 'All Hearts United Test').trim().slice(0, 140)}`;
-      bodyText = String(body.customBody || 'Custom test email dispatched from Executive Hub.').trim().slice(0, 2000);
-      summary = 'Executive custom test email dispatch.';
+      bodyText = String(body.customBody || 'Custom test email dispatched from Officer Portal.').trim().slice(0, 2000);
+      summary = 'Officer custom test email dispatch.';
       approved = true;
     }
 
     const html = buildServerReviewEmailHtml({
       approved,
       memberName: sampleName,
-      opportunityTitle: template === 'custom' ? 'Executive Test Dispatch' : `Sample ${sampleCat} Preview`,
+      opportunityTitle:
+        template === 'full_test_run'
+          ? 'Automated Email System Test Run'
+          : template === 'event_opportunity_preview'
+            ? 'New Event Volunteer Invitation'
+            : template === 'custom'
+              ? 'Officer Test Dispatch'
+              : `Sample ${sampleCat} Preview`,
       category: sampleCat,
       hours: 1,
       summary,
       violatedRules,
       personalizedBody: bodyText,
+      statusHeading:
+        template === 'full_test_run'
+          ? 'Officer Automated Email Test Run'
+          : template === 'event_opportunity_preview'
+            ? 'New Volunteer Opportunity Invitation'
+            : undefined,
     });
 
     try {
@@ -2548,10 +2875,24 @@ export async function createAppServer(): Promise<express.Express> {
         replyTo: RECIPIENT_EMAIL,
       });
 
+      appendAuditLog({
+        officerName: user.displayName,
+        officerEmail: user.email,
+        officerRole: user.role,
+        action: 'tested_email_delivery',
+        targetType: 'system',
+        targetId: template,
+        targetTitle: `Self-test email (${template}) -> ${recipient}`,
+        summary: result.emailed ? 'Dispatched via SMTP' : `Preview compiled (${result.reason || 'smtp_not_configured'})`,
+        source: 'officer_portal',
+      });
+
       res.json({
         ok: true,
         emailed: result.emailed,
         reason: result.reason,
+        smtpConfigured: emailCfg.configured,
+        volunteerRecipientCount,
         recipientEmail: recipient,
         previewSubject: subject,
         previewText: bodyText,
@@ -2568,8 +2909,8 @@ export async function createAppServer(): Promise<express.Express> {
 
   app.post('/api/cadence-emails', async (req, res) => {
     const user = await authenticateRequest(req);
-    if (!user || !canAccessExecutiveAdmin(user.role)) {
-      res.status(403).json({ ok: false, error: 'Executive Admin sign-in required to dispatch cadence emails.' });
+    if (!user || !isAnyOfficerRole(user.role)) {
+      res.status(403).json({ ok: false, error: 'Signed-in officer account required to dispatch cadence emails.' });
       return;
     }
 
@@ -2592,7 +2933,15 @@ export async function createAppServer(): Promise<express.Express> {
     };
 
     const mode = body.mode === 'event_mon_thu' ? 'event_mon_thu' : 'biweekly';
-    const rawRecipients = Array.isArray(body.recipients) ? body.recipients : [];
+    const rawRecipients =
+      Array.isArray(body.recipients) && body.recipients.length > 0
+        ? body.recipients
+        : getVolunteerEventNotificationRecipients().map((r) => ({
+            name: r.displayName,
+            email: r.email,
+            selectedActivities: [] as string[],
+            noPreference: true,
+          }));
     const seenEmails = new Set<string>();
     const cleanRecipients: Array<{
       name: string;

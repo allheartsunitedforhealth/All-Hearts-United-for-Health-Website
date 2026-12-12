@@ -27,6 +27,7 @@ interface HeroSectionProps {
   onSaveSiteMedia: (media: Omit<SiteMediaItem, 'updatedAt'>) => Promise<void>;
   onResetSiteMedia: (mediaId: string) => Promise<void>;
   onJoinToday: () => void;
+  sectionNumber?: string;
 }
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
@@ -41,6 +42,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   onSaveSiteMedia,
   onResetSiteMedia,
   onJoinToday,
+  sectionNumber = '01',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [isVideoPaused, setIsVideoPaused] = useState(false);
@@ -123,26 +125,26 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       className="scroll-mt-20 pt-4 pb-10 sm:pt-6 sm:pb-14 border-b border-[#EBD8CE] bg-[#FFF9F6]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
-        {/* Fun Fact of the Day right at the beginning */}
+        {/* Fun Fact of the Day */}
         {dailyFact && (
           <div
             data-testid="daily-fun-fact"
-            className="mb-4 sm:mb-6 bg-[#FFF0E7] border border-[#F7B99B] rounded-xl p-3.5 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4"
+            className="mb-5 sm:mb-7 border-y border-[#EBD8CE] bg-[#FDF8F5] px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-lg"
           >
             <div className="space-y-1 max-w-4xl">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-[#5E514C]">
-                <span className="font-semibold uppercase tracking-widest text-[#801824]">
-                  Cardiology Fun Fact of the Day
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#5E514C]">
+                <span className="font-semibold text-[#801824]">
+                  Daily Heart Fact
                 </span>
                 <span className="hidden sm:inline" aria-hidden="true">·</span>
                 <span>
                   {dailyFact.category} <span aria-hidden="true">·</span>{' '}
-                  <span className="font-mono tabular-nums" data-testid="daily-fun-fact-date">
+                  <span className="tabular-nums" data-testid="daily-fun-fact-date">
                     {todayDate || dailyFact.activeDate}
                   </span>{' '}
                   <span className="hidden sm:inline" aria-hidden="true">·</span>{' '}
                   <span className="hidden sm:inline" data-testid="daily-fun-fact-timezone">
-                    Updates 12:00 AM ({userTimeZone})
+                    Refreshes daily ({userTimeZone})
                   </span>
                 </span>
               </div>
@@ -169,12 +171,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             <div className="space-y-3.5">
               <div className="flex items-center gap-3">
                 <BrandLogo className="w-11 h-11" />
-                <div className="text-xs uppercase tracking-widest text-[#5E514C]">
+                <div className="text-xs text-[#5E514C]">
                   <p className="font-semibold text-[#801824]">
-                    All Hearts United · Free Membership Nonprofit
+                    {sectionNumber}. All Hearts United
                   </p>
                   <p className="mt-0.5">
-                    Founded by <span className="font-semibold text-[#1D1716]">{FOUNDER_NAME}</span>
+                    Student-led cardiovascular nonprofit · Founded by <span className="font-semibold text-[#1D1716]">{FOUNDER_NAME}</span>
                   </p>
                 </div>
               </div>
@@ -183,10 +185,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 className="font-serif text-3xl sm:text-5xl lg:text-[3.05rem] font-semibold text-[#1D1716] leading-[1.1] sm:leading-[1.08] tracking-tight"
                 style={{ textWrap: 'balance' }}
               >
-                Advancing heart health through community action, outreach, and research.
+                Heart health education, outreach, and student research.
               </h1>
               <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed max-w-2xl">
-                All Hearts United connects volunteers, students, clinicians, and school chapters to expand blood pressure literacy, CPR readiness, and cardiovascular education—100% free to join as a member.
+                We connect volunteers, high school chapters, and local clinics to share CPR training, blood pressure literacy, and cardiovascular research—free to join for everyone.
               </p>
 
               <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-4 pt-1">
@@ -194,7 +196,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   href="#volunteer"
                   className="inline-flex items-center justify-center gap-2 px-6 py-3 sm:py-2.5 min-h-[44px] bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors whitespace-nowrap"
                 >
-                  <span>Volunteer &amp; Join Free</span>
+                  <span>Become a Volunteer</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </a>
                 <a
@@ -202,7 +204,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   className="inline-flex items-center justify-center gap-2 px-5 py-3 sm:py-2.5 min-h-[44px] bg-white border border-[#EBD8CE] text-[#1D1716] text-sm font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors whitespace-nowrap"
                 >
                   <BookOpen className="w-4 h-4 text-[#801824]" aria-hidden="true" />
-                  <span>Track Service Hours</span>
+                  <span>Log Service Hours</span>
                 </a>
               </div>
             </div>
@@ -211,10 +213,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             <div className="pt-5 border-t border-[#EBD8CE] space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 sm:gap-6 items-start">
                 <div data-testid="member-count-block">
-                  <p className="text-xs uppercase tracking-widest text-[#5E514C] mb-1">
-                    Active Community Members
+                  <p className="text-xs font-medium text-[#5E514C] mb-1">
+                    Community members
                   </p>
-                  <p className="font-mono text-3xl sm:text-4xl font-semibold text-[#1D1716] tabular-nums tracking-tight">
+                  <p className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716] tabular-nums tracking-tight">
                     {memberCount.toLocaleString()}
                   </p>
                   <button
@@ -222,18 +224,18 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                     onClick={onJoinToday}
                     className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-[#801824] hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#801824] rounded"
                   >
-                    <span>Join today · Free</span>
+                    <span>Join our community</span>
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </div>
 
                 <div data-testid="hours-logged-block">
-                  <p className="text-xs uppercase tracking-widest text-[#5E514C] mb-1">
-                    Hours Logged So Far
+                  <p className="text-xs font-medium text-[#5E514C] mb-1">
+                    Service hours logged
                   </p>
-                  <p className="font-mono text-3xl sm:text-4xl font-semibold text-[#1D1716] tabular-nums tracking-tight">
+                  <p className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716] tabular-nums tracking-tight">
                     {totalHoursLogged.toLocaleString()}
-                    <span className="text-lg font-normal text-[#5E514C] ml-1.5">hrs</span>
+                    <span className="font-sans text-base font-normal text-[#5E514C] ml-1.5">hrs</span>
                   </p>
                   {totalHoursLogged === 0 ? (
                     <a
@@ -251,13 +253,13 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 </div>
 
                 <div data-testid="geographic-reach-block" className="col-span-2 sm:col-span-1">
-                  <p className="text-xs uppercase tracking-widest text-[#5E514C] mb-1 flex items-center gap-1.5">
+                  <p className="text-xs font-medium text-[#5E514C] mb-1 flex items-center gap-1.5">
                     <Globe2 className="w-3.5 h-3.5 text-[#801824]" aria-hidden="true" />
                     <span>Geographic Reach</span>
                   </p>
-                  <p className="font-mono text-3xl sm:text-4xl font-semibold text-[#1D1716] tabular-nums tracking-tight">
+                  <p className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716] tabular-nums tracking-tight">
                     {reachSummary.countryCount}
-                    <span className="text-base font-normal text-[#5E514C] mx-1">/</span>
+                    <span className="font-sans text-base font-normal text-[#5E514C] mx-1">/</span>
                     {reachSummary.stateCount}
                   </p>
                   <p className="mt-1 text-xs text-[#5E514C]">
@@ -270,7 +272,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                     href="#reach-map"
                     className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-[#801824] hover:underline underline-offset-4"
                   >
-                    <span>See colored map</span>
+                    <span>View reach map</span>
                     <ArrowRight className="w-3 h-3" aria-hidden="true" />
                   </a>
                 </div>

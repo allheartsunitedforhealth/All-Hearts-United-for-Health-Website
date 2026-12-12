@@ -13,12 +13,14 @@ interface PublishedWorksSectionProps {
   works: PublishedWork[];
   isAdmin: boolean;
   onUnpublish: (workId: string) => Promise<void>;
+  sectionNumber?: string;
 }
 
 export const PublishedWorksSection: React.FC<PublishedWorksSectionProps> = ({
   works,
   isAdmin,
   onUnpublish,
+  sectionNumber = '08',
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -40,19 +42,19 @@ export const PublishedWorksSection: React.FC<PublishedWorksSectionProps> = ({
     <section
       id="published-works"
       data-testid="published-works-section"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              06. Published Works
+            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+              {sectionNumber}. Published Works
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
-              Published Works
+              Student Research &amp; Writing
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Community-authored research articles, essays, and cardiovascular impact statements shared with explicit author permission and accepted copyright licensing.
+              Community-authored research articles, essays, and cardiovascular stories published with author permission.
             </p>
           </div>
 
@@ -68,19 +70,17 @@ export const PublishedWorksSection: React.FC<PublishedWorksSectionProps> = ({
         {!activeWork ? (
           <div
             data-testid="published-works-coming-soon"
-            className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-2xl p-5 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 sm:gap-6"
+            className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-5 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 sm:gap-6"
           >
             <div className="space-y-2 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h3 className="font-serif text-2xl font-semibold text-[#1D1716]">
-                  Published Works — Coming Soon
-                </h3>
-                <span className="px-2.5 py-1 bg-white border border-[#EBD8CE] rounded-md text-[10px] font-mono font-semibold uppercase tracking-widest text-[#801824]">
-                  Coming Soon
-                </span>
-              </div>
+              <p className="text-xs font-medium text-[#801824]">
+                Nothing published yet · Coming soon
+              </p>
+              <h3 className="font-serif text-2xl font-semibold text-[#1D1716]">
+                Member Articles &amp; Essays Will Appear Here
+              </h3>
               <p className="text-sm text-[#5E514C] leading-relaxed">
-                Member research articles, health disparity essays, and personal stories that opt in to website publication and accept our Copyright Terms &amp; Conditions will appear here once published by our founder team.
+                Member research articles, health disparity essays, and personal stories opted into publication will appear here once reviewed by our officers.
               </p>
             </div>
             <a

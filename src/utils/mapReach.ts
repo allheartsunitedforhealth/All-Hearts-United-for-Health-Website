@@ -55,6 +55,15 @@ export const US_STATE_NAME_BY_ABBR: Record<string, string> = {
   WY: 'Wyoming',
 };
 
+export const US_50_STATE_NAME_BY_ABBR: Record<string, string> = Object.fromEntries(
+  Object.entries(US_STATE_NAME_BY_ABBR).filter(([abbr]) => abbr !== 'DC')
+);
+
+export function isOfficialUsState(abbrOrName: string): boolean {
+  const abbr = getStateAbbreviation(abbrOrName).toUpperCase();
+  return abbr in US_50_STATE_NAME_BY_ABBR;
+}
+
 export const US_STATE_ABBR_BY_NAME: Record<string, string> = Object.fromEntries(
   Object.entries(US_STATE_NAME_BY_ABBR).map(([abbr, name]) => [name.toLowerCase(), abbr])
 );

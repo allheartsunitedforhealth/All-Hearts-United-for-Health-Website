@@ -121,6 +121,10 @@ export function canManageEventAttendance(role: OfficerRole): boolean {
   return role === 'executive_admin' || role === 'volunteer_coordinator';
 }
 
+export function canCreateOrManageEvents(role: OfficerRole): boolean {
+  return isAnyOfficerRole(role);
+}
+
 export function canReviewSubmissionCategory(
   role: OfficerRole,
   category: HourCategory | string

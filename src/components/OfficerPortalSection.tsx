@@ -7,14 +7,18 @@ import {
   CheckCircle2,
   Clock,
   FileCheck2,
+  Image as ImageIcon,
   KeyRound,
   Lightbulb,
   Mail,
   Pencil,
+  Plus,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
+  Trash2,
   UserCheck,
   Users,
   XCircle,
@@ -24,25 +28,35 @@ import type {
   AdminMemberAccountsSummary,
   AdminSignInDiagnosticResult,
   AppSessionUser,
+  CommunitySuggestion,
+  EventTypeTag,
   HourLog,
   MemberTrack,
+  UpcomingEvent,
+  UpcomingEventStatus,
 } from '../types';
 import type { AdminTab } from './OrganizerHubModal';
 import { EditUserModal, type EditableUserDraft } from './EditUserModal';
 import {
   decideSuggestionViaOfficer,
+  deleteUpcomingEvent,
   fetchAdminMemberAccounts,
   fetchOfficerDashboardData,
+  notifyVolunteersForEvent,
   type OfficerDashboardPayload,
   promoteFunFactViaOfficer,
   publishWorkViaOfficer,
   recordMemberJoinManually,
   runAdminSignInCheck,
+  saveUpcomingEvent,
   sendBiweeklyExecutiveReportNow,
+  sendFounderTestEmail,
+  type FounderTestEmailTemplateType,
   submitOfficerReviewDecision,
   unpublishWorkViaOfficer,
   updateEventAttendanceViaOfficer,
   updateOfficerRosterViaAdmin,
+  uploadFounderMediaFile,
 } from '../services/cardioStore';
 import {
   clearCachedGmailAccessToken,
@@ -51,12 +65,20 @@ import {
 } from '../firebase';
 import { sendEmailViaConnectedGmail } from '../utils/gmailClient';
 import { getOfficerRoleDisplayLabel, isAnyOfficerRole, isWritingOrResearchCategory } from '../utils/rbac';
-import { BASELINE_HOURS_LOGGED, BASELINE_MEMBER_COUNT, roundHours } from '../utils/cardioDomain';
+import {
+  BASELINE_HOURS_LOGGED,
+  BASELINE_MEMBER_COUNT,
+  roundHours,
+  sanitizeId,
+} from '../utils/cardioDomain';
+import { EMAIL_TEMPLATE_CATALOG } from '../utils/emailTemplates';
 
 interface OfficerPortalSectionProps {
+  sectionNumber?: string;
   currentUser: AppSessionUser | null;
   onOpenAuthModal: (mode?: 'signup' | 'existing') => void;
   onOpenAdminHub?: (tab?: AdminTab) => void;
+  onOpenEmailExplorer?: () => void;
   onCatalogUpdated?: () => Promise<void> | void;
 }
 
@@ -65,7 +87,9 @@ type OfficerPortalTab =
   | 'fun_facts'
   | 'volunteer'
   | 'suggestions'
+  | 'events'
   | 'attendance'
+  | 'emails'
   | 'audit'
   | 'executive';
 
@@ -102,8 +126,10 @@ function formatSignupSourceLabel(source?: string): string {
 }
 
 export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
+  sectionNumber = '03',
   currentUser,
   onOpenAdminHub,
+  onOpenEmailExplorer,
   onCatalogUpdated,
 }) => {
   const [data, setData] = useState<OfficerDashboardPayload | null>(null);
@@ -159,6 +185,41 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const [showGmailConfirmModal, setShowGmailConfirmModal] = useState(false);
   const [gmailSending, setGmailSending] = useState(false);
 
+  // All-Officer Event Builder & Event Idea Adoption State
+  const [evtEditingId, setEvtEditingId] = useState<string | null>(null);
+  const [evtAdoptedSuggestionId, setEvtAdoptedSuggestionId] = useState<string | null>(null);
+  const [evtAdoptedSourceLabel, setEvtAdoptedSourceLabel] = useState<string | null>(null);
+  const [evtTitle, setEvtTitle] = useState('');
+  const [evtType, setEvtType] = useState<EventTypeTag>('Social Event');
+  const [evtStatus, setEvtStatus] = useState<UpcomingEventStatus>('scheduled');
+  const [evtLocation, setEvtLocation] = useState('Virtual (Zoom) & Local Chapters');
+  const [evtDateTimeLocal, setEvtDateTimeLocal] = useState('');
+  const [evtDescription, setEvtDescription] = useState('');
+  const [evtFlyerUrl, setEvtFlyerUrl] = useState('');
+  const [evtFlyerLink, setEvtFlyerLink] = useState('');
+  const [evtRsvpUrl, setEvtRsvpUrl] = useState('');
+  const [evtNotifyVolunteers, setEvtNotifyVolunteers] = useState(true);
+  const [evtCustomEmailNote, setEvtCustomEmailNote] = useState('');
+  const [evtUploadingFlyer, setEvtUploadingFlyer] = useState(false);
+  const [evtSaving, setEvtSaving] = useState(false);
+
+  // All-Officer Automated Email Test & Self Test Run State
+  const [testTemplateType, setTestTemplateType] =
+    useState<FounderTestEmailTemplateType>('full_test_run');
+  const [testRecipient, setTestRecipient] = useState('');
+  const [testCustomSubject, setTestCustomSubject] = useState('');
+  const [testCustomBody, setTestCustomBody] = useState('');
+  const [testBusy, setTestBusy] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    emailed: boolean;
+    reason?: string;
+    recipientEmail: string;
+    smtpConfigured?: boolean;
+    volunteerRecipientCount?: number;
+    previewSubject: string;
+    previewText: string;
+  } | null>(null);
+
   const isOfficer = Boolean(currentUser && isAnyOfficerRole(currentUser.role));
 
   const loadPortal = useCallback(async () => {
@@ -182,6 +243,8 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
       // Select appropriate default tab for the officer's role on initial load
       setActiveTab((prev) => {
         if (prev === 'executive' && payload.capabilities.canAccessExecutiveAdmin) return 'executive';
+        if (prev === 'events' && payload.capabilities.canCreateOrManageEvents) return 'events';
+        if (prev === 'emails') return 'emails';
         if (prev === 'research' && payload.capabilities.canAccessResearchPublishing) return 'research';
         if (prev === 'fun_facts' && payload.capabilities.canAccessFunFactPortal) return 'fun_facts';
         if (prev === 'volunteer' && payload.capabilities.canReviewVolunteerHours) return 'volunteer';
@@ -191,7 +254,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
         if (payload.capabilities.canAccessExecutiveAdmin) return 'executive';
         if (payload.capabilities.canAccessResearchPublishing) return 'research';
         if (payload.capabilities.canReviewVolunteerHours) return 'volunteer';
-        return 'audit';
+        return 'events';
       });
     } catch (err) {
       setError(
@@ -526,6 +589,218 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (currentUser?.email && !testRecipient) {
+      setTestRecipient(currentUser.email);
+    }
+  }, [currentUser?.email, testRecipient]);
+
+  const toLocalDateTimeInput = (iso: string): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+  };
+
+  const resetOfficerEventForm = () => {
+    setEvtEditingId(null);
+    setEvtAdoptedSuggestionId(null);
+    setEvtAdoptedSourceLabel(null);
+    setEvtTitle('');
+    setEvtType('Social Event');
+    setEvtStatus('scheduled');
+    setEvtLocation('Virtual (Zoom) & Local Chapters');
+    setEvtDateTimeLocal('');
+    setEvtDescription('');
+    setEvtFlyerUrl('');
+    setEvtFlyerLink('');
+    setEvtRsvpUrl('');
+    setEvtNotifyVolunteers(true);
+    setEvtCustomEmailNote('');
+  };
+
+  const prefillEventFromIdea = (sug: CommunitySuggestion) => {
+    setEvtEditingId(null);
+    setEvtAdoptedSuggestionId(sug.id);
+    setEvtAdoptedSourceLabel(`${sug.authorName || 'Community Member'} · "${sug.title}"`);
+    setEvtTitle(sug.title);
+    setEvtType(
+      /competi|challenge|contest|essay/i.test(`${sug.title} ${sug.details}`)
+        ? 'Competition'
+        : 'Social Event'
+    );
+    setEvtStatus('scheduled');
+    setEvtLocation('Virtual (Zoom) & Local Chapters');
+    setEvtDateTimeLocal('');
+    setEvtDescription(sug.details);
+    setEvtFlyerUrl('');
+    setEvtFlyerLink('');
+    setEvtRsvpUrl('');
+    setEvtNotifyVolunteers(true);
+    setEvtCustomEmailNote(
+      `Inspired by a community idea from ${sug.authorName || 'one of our volunteers'} — come participate!`
+    );
+    setActiveTab('events');
+    setStatusMessage(
+      `Loaded Event Idea "${sug.title}" into the Event Publisher below. Make any adjustments you wish and save to add it & email volunteers!`
+    );
+  };
+
+  const loadExistingEventIntoForm = (evt: UpcomingEvent) => {
+    setEvtEditingId(evt.id);
+    setEvtAdoptedSuggestionId(null);
+    setEvtAdoptedSourceLabel(null);
+    setEvtTitle(evt.title);
+    setEvtType(evt.eventType || 'Social Event');
+    setEvtStatus(evt.status);
+    setEvtLocation(evt.location || 'Virtual (Zoom) & Local Chapters');
+    setEvtDateTimeLocal(toLocalDateTimeInput(evt.eventDateTime));
+    setEvtDescription(evt.description);
+    setEvtFlyerUrl(evt.flyerUrl || '');
+    setEvtFlyerLink(evt.flyerLink || '');
+    setEvtRsvpUrl(evt.rsvpUrl || '');
+    setEvtNotifyVolunteers(false);
+    setEvtCustomEmailNote('');
+    setActiveTab('events');
+  };
+
+  const handleOfficerFlyerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setEvtUploadingFlyer(true);
+    setStatusMessage(null);
+    try {
+      const url = await uploadFounderMediaFile(file, 'flyer');
+      setEvtFlyerUrl(url);
+      setStatusMessage('Uploaded flyer image cleanly.');
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Unable to upload flyer image.');
+    } finally {
+      setEvtUploadingFlyer(false);
+    }
+  };
+
+  const handleOfficerSaveEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMessage(null);
+    if (evtTitle.trim().length < 2 || evtDescription.trim().length < 4) {
+      setStatusMessage('Please enter an event title and brief description.');
+      return;
+    }
+    if (evtStatus === 'scheduled' && !evtDateTimeLocal) {
+      setStatusMessage('Select a date and time for a scheduled event (or switch to Coming Soon).');
+      return;
+    }
+    const isoDate =
+      evtStatus === 'coming_soon' ? '' : new Date(evtDateTimeLocal).toISOString();
+
+    setEvtSaving(true);
+    try {
+      const res = await saveUpcomingEvent({
+        id: evtEditingId || sanitizeId('event'),
+        title: evtTitle.trim(),
+        description: evtDescription.trim(),
+        location: evtLocation.trim() || 'Details Coming Soon',
+        eventDateTime: isoDate,
+        status: evtStatus,
+        eventType: evtType,
+        flyerUrl: evtFlyerUrl.trim(),
+        flyerLink: evtFlyerLink.trim(),
+        rsvpUrl: evtRsvpUrl.trim(),
+        notifyVolunteers: evtNotifyVolunteers,
+        adoptedSuggestionId: evtAdoptedSuggestionId || undefined,
+        customEmailNote: evtCustomEmailNote.trim() || undefined,
+      });
+
+      const blast = res.emailNotification;
+      const blastSummary = blast
+        ? blast.emailedCount > 0
+          ? ` Automatically emailed ${blast.emailedCount} volunteer(s) inviting them to participate!`
+          : ` Volunteer invitation prepared (${blast.totalRecipients} opted-in recipient(s); ${blast.reason || 'configure SMTP to deliver live email'}).`
+        : '';
+      const ideaSummary = evtAdoptedSuggestionId
+        ? ' Accepted and promoted the Community Event Idea into the live calendar.'
+        : '';
+
+      setStatusMessage(`Published "${res.event.title}".${ideaSummary}${blastSummary}`);
+      resetOfficerEventForm();
+      await Promise.all([loadPortal(), onCatalogUpdated?.()]);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Unable to save event.');
+    } finally {
+      setEvtSaving(false);
+    }
+  };
+
+  const handleOfficerEmailVolunteers = async (evt: UpcomingEvent) => {
+    setActionBusyId(`blast_${evt.id}`);
+    setStatusMessage(null);
+    try {
+      const { emailNotification: res } = await notifyVolunteersForEvent({ eventId: evt.id });
+      setStatusMessage(
+        res.emailedCount > 0
+          ? `Sent volunteer participation email for "${evt.title}" to ${res.emailedCount} recipient(s)!`
+          : `Prepared participation blast for "${evt.title}" (${res.totalRecipients} opted-in volunteer(s); ${res.reason || 'configure SMTP to send live email'}).`
+      );
+      await loadPortal();
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Unable to email volunteers for this event.'
+      );
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleOfficerDeleteEvent = async (eventId: string, title: string) => {
+    setActionBusyId(`del_${eventId}`);
+    setStatusMessage(null);
+    try {
+      await deleteUpcomingEvent(eventId);
+      setStatusMessage(`Removed "${title}" from Upcoming Events.`);
+      await Promise.all([loadPortal(), onCatalogUpdated?.()]);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Unable to delete event.');
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleSendTestRunToSelf = async (overrideTemplate?: FounderTestEmailTemplateType) => {
+    const recipient = (testRecipient || currentUser?.email || '').trim();
+    const chosenTemplate = overrideTemplate ?? testTemplateType;
+    if (!recipient.includes('@')) {
+      setStatusMessage('Please enter a valid recipient email address for the test run.');
+      return;
+    }
+    setTestBusy(true);
+    setStatusMessage(null);
+    try {
+      const res = await sendFounderTestEmail({
+        to: recipient,
+        templateType: chosenTemplate,
+        customSubject: chosenTemplate === 'custom' ? testCustomSubject : undefined,
+        customBody: chosenTemplate === 'custom' ? testCustomBody : undefined,
+      });
+      setTestResult(res);
+      setStatusMessage(
+        res.emailed
+          ? `Sent automated email test run directly to ${res.recipientEmail}!`
+          : `Prepared automated test email for ${res.recipientEmail} (${res.reason || 'SMTP email credentials are not configured on the server; you can still preview or send via Connected Gmail below'}).`
+      );
+      await loadPortal();
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Unable to run automated email test.'
+      );
+    } finally {
+      setTestBusy(false);
+    }
+  };
+
   const researchSubmissions =
     data?.submissions.filter((s) => isWritingOrResearchCategory(s.category)) || [];
   const generalSubmissions =
@@ -541,20 +816,20 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     <section
       id="officer-portal"
       data-testid="officer-portal-section"
-      className="scroll-mt-20 py-14 sm:py-20 bg-[#FFF9F6] border-t border-[#EBD8CE]"
+      className="scroll-mt-36 py-14 sm:py-20 bg-[#FFF9F6] border-t border-[#EBD8CE]"
     >
       <span id="founder-view" className="sr-only" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-3xl space-y-2">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824]">
-              06. Officer Portal · Role-Based Access Control
+            <p className="text-xs font-semibold text-[#801824]">
+              {sectionNumber}. Officer Portal
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
-              Officer Review, Publishing &amp; Executive Operations Portal
+              Officer Workspace &amp; Review Queue
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Officers must be signed in on the website to approve, deny, publish, or manage records. Every decision is logged with the reviewing officer&apos;s identity and timestamp.
+              Signed-in officers can review volunteer hours, publish student articles, organize events, and check member activity—with updates recorded by officer name.
             </p>
           </div>
 
@@ -690,6 +965,38 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                       <span>Event Attendance ({data.eventRsvps.length})</span>
                     </button>
                   )}
+
+                  {data.capabilities.canCreateOrManageEvents && (
+                    <button
+                      type="button"
+                      data-testid="officer-tab-events"
+                      onClick={() => setActiveTab('events')}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border ${
+                        activeTab === 'events'
+                          ? 'bg-[#801824] text-white border-[#801824]'
+                          : 'bg-white text-[#1D1716] border-[#EBD8CE] hover:bg-[#FDF2EC]'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        Events &amp; Event Ideas ({(data.events || []).length} · {(data.eventIdeas || []).length} Ideas)
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="officer-tab-emails"
+                    onClick={() => setActiveTab('emails')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border ${
+                      activeTab === 'emails'
+                        ? 'bg-[#801824] text-white border-[#801824]'
+                        : 'bg-white text-[#1D1716] border-[#EBD8CE] hover:bg-[#FDF2EC]'
+                    }`}
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Emails &amp; Self Test</span>
+                  </button>
 
                   <button
                     type="button"
@@ -1112,7 +1419,16 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                   <strong className="uppercase">{sug.status}</strong>
                                 </p>
                               </div>
-                              <div className="flex gap-1.5">
+                              <div className="flex flex-wrap gap-1.5">
+                                {sug.category === 'Community Event Idea' && data.capabilities.canCreateOrManageEvents && (
+                                  <button
+                                    type="button"
+                                    onClick={() => prefillEventFromIdea(sug)}
+                                    className="px-2.5 py-1 bg-[#801824] text-white rounded font-semibold hover:bg-[#63111B]"
+                                  >
+                                    Accept &amp; Adjust into Event
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => void handleSuggestionStatus(sug.id, 'reviewed')}
@@ -1141,6 +1457,522 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                         ))}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* TAB: EVENTS & EVENT IDEAS (ALL OFFICERS) */}
+                {activeTab === 'events' && data.capabilities.canCreateOrManageEvents && (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                      {/* Event & Competition Builder */}
+                      <form
+                        onSubmit={handleOfficerSaveEvent}
+                        className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
+                              {evtEditingId
+                                ? 'Edit Published Event'
+                                : 'Add New Event / Competition & Email Volunteers'}
+                            </h3>
+                            <p className="text-xs text-[#5E514C]">
+                              All officers can publish opportunities here. Opted-in volunteers receive an automated invitation encouraging them to participate.
+                            </p>
+                          </div>
+                          {(evtEditingId || evtAdoptedSuggestionId) && (
+                            <button
+                              type="button"
+                              onClick={resetOfficerEventForm}
+                              className="text-xs font-semibold text-[#801824] underline"
+                            >
+                              Reset Form
+                            </button>
+                          )}
+                        </div>
+
+                        {evtAdoptedSourceLabel && (
+                          <div className="p-3 rounded-xl bg-[#FFF0E7] border border-[#F7B99B] text-xs flex items-center justify-between gap-2">
+                            <span>
+                              <strong className="text-[#801824]">Adopting Event Idea:</strong>{' '}
+                              {evtAdoptedSourceLabel} — adjust any fields below before publishing.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEvtAdoptedSuggestionId(null);
+                                setEvtAdoptedSourceLabel(null);
+                              }}
+                              className="text-[#801824] font-semibold underline shrink-0"
+                            >
+                              Detach
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div className="sm:col-span-2">
+                            <label htmlFor="ofc-evt-title" className="block font-semibold text-[#1D1716] mb-1">
+                              Event Title
+                            </label>
+                            <input
+                              id="ofc-evt-title"
+                              type="text"
+                              required
+                              value={evtTitle}
+                              onChange={(e) => setEvtTitle(e.target.value)}
+                              placeholder="e.g. Community CPR & Heart Health Card Night"
+                              className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+
+                          <div>
+                            <label htmlFor="ofc-evt-type" className="block font-semibold text-[#1D1716] mb-1">
+                              Opportunity Type
+                            </label>
+                            <select
+                              id="ofc-evt-type"
+                              value={evtType}
+                              onChange={(e) => setEvtType(e.target.value as EventTypeTag)}
+                              className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            >
+                              <option value="Social Event">Social Event</option>
+                              <option value="Competition">Competition</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label htmlFor="ofc-evt-status" className="block font-semibold text-[#1D1716] mb-1">
+                              Schedule Status
+                            </label>
+                            <select
+                              id="ofc-evt-status"
+                              value={evtStatus}
+                              onChange={(e) => setEvtStatus(e.target.value as UpcomingEventStatus)}
+                              className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            >
+                              <option value="scheduled">Scheduled (Live Countdown)</option>
+                              <option value="coming_soon">Coming Soon (No Date Yet)</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label htmlFor="ofc-evt-loc" className="block font-semibold text-[#1D1716] mb-1">
+                              Location / Format
+                            </label>
+                            <input
+                              id="ofc-evt-loc"
+                              type="text"
+                              value={evtLocation}
+                              onChange={(e) => setEvtLocation(e.target.value)}
+                              className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+
+                          {evtStatus === 'scheduled' && (
+                            <div>
+                              <label htmlFor="ofc-evt-dt" className="block font-semibold text-[#1D1716] mb-1">
+                                Event Date &amp; Time
+                              </label>
+                              <input
+                                id="ofc-evt-dt"
+                                type="datetime-local"
+                                required
+                                value={evtDateTimeLocal}
+                                onChange={(e) => setEvtDateTimeLocal(e.target.value)}
+                                className="w-full px-3 py-2 text-sm font-mono bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="text-xs">
+                          <label htmlFor="ofc-evt-desc" className="block font-semibold text-[#1D1716] mb-1">
+                            Description, Agenda &amp; How to Participate
+                          </label>
+                          <textarea
+                            id="ofc-evt-desc"
+                            rows={3}
+                            required
+                            value={evtDescription}
+                            onChange={(e) => setEvtDescription(e.target.value)}
+                            placeholder="Share activities, hour allotments, and how volunteers can jump in..."
+                            className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs items-end">
+                          <div>
+                            <label htmlFor="ofc-evt-flyer-upload" className="block font-semibold text-[#1D1716] mb-1">
+                              Flyer Image (Optional)
+                            </label>
+                            <label
+                              htmlFor="ofc-evt-flyer-upload"
+                              className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg font-semibold cursor-pointer hover:bg-[#FDF2EC]"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5 text-[#801824]" />
+                              <span>
+                                {evtUploadingFlyer
+                                  ? 'Uploading...'
+                                  : evtFlyerUrl
+                                    ? 'Replace Flyer'
+                                    : 'Upload Flyer'}
+                              </span>
+                            </label>
+                            <input
+                              id="ofc-evt-flyer-upload"
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              onChange={handleOfficerFlyerUpload}
+                              className="sr-only"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="ofc-evt-flyer-link" className="block font-semibold text-[#1D1716] mb-1">
+                              Flyer Canva / PDF Link
+                            </label>
+                            <input
+                              id="ofc-evt-flyer-link"
+                              type="url"
+                              value={evtFlyerLink}
+                              onChange={(e) => setEvtFlyerLink(e.target.value)}
+                              placeholder="https://www.canva.com/..."
+                              className="w-full px-3 py-2 bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="ofc-evt-rsvp-link" className="block font-semibold text-[#1D1716] mb-1">
+                              Zoom / External Link
+                            </label>
+                            <input
+                              id="ofc-evt-rsvp-link"
+                              type="url"
+                              value={evtRsvpUrl}
+                              onChange={(e) => setEvtRsvpUrl(e.target.value)}
+                              placeholder="https://..."
+                              className="w-full px-3 py-2 bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-2 text-xs">
+                          <label className="flex items-start gap-2.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={evtNotifyVolunteers}
+                              onChange={(e) => setEvtNotifyVolunteers(e.target.checked)}
+                              className="mt-0.5 rounded border-[#EBD8CE] text-[#801824]"
+                            />
+                            <span>
+                              <strong className="text-[#1D1716]">
+                                Automatically email volunteers &amp; members to participate when published
+                              </strong>{' '}
+                              <span className="text-[#5E514C]">
+                                (Broadcasts the event details and RSVP/submission invite to all opted-in volunteers.)
+                              </span>
+                            </span>
+                          </label>
+                          {evtNotifyVolunteers && (
+                            <input
+                              type="text"
+                              value={evtCustomEmailNote}
+                              onChange={(e) => setEvtCustomEmailNote(e.target.value)}
+                              placeholder="Optional personal note in the email (e.g., Earn 2 service hours!)"
+                              className="w-full px-3 py-1.5 bg-white border border-[#EBD8CE] rounded-lg"
+                            />
+                          )}
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={evtSaving || evtUploadingFlyer}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>
+                            {evtSaving
+                              ? 'Publishing & Dispatching...'
+                              : evtEditingId
+                                ? 'Save Event Changes'
+                                : evtNotifyVolunteers
+                                  ? 'Publish Event & Email Volunteers'
+                                  : 'Publish Event'}
+                          </span>
+                        </button>
+                      </form>
+
+                      {/* Community Event Ideas Queue */}
+                      <div className="lg:col-span-5 bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-4">
+                        <div>
+                          <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
+                            Community Event Ideas ({(data.eventIdeas || []).length})
+                          </h3>
+                          <p className="text-xs text-[#5E514C]">
+                            Accept any member event suggestion to load it into the publisher with editable adjustments.
+                          </p>
+                        </div>
+
+                        {(data.eventIdeas || []).length === 0 ? (
+                          <p className="text-xs text-[#5E514C]">
+                            No Community Event Ideas submitted yet.
+                          </p>
+                        ) : (
+                          <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                            {(data.eventIdeas || []).map((idea) => (
+                              <div
+                                key={idea.id}
+                                className="p-3.5 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-2 text-xs"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <p className="font-semibold text-[#1D1716]">{idea.title}</p>
+                                    <p className="text-[11px] text-[#5E514C]">
+                                      From <strong>{idea.authorName}</strong> ·{' '}
+                                      <span className="uppercase font-mono">{idea.status}</span>
+                                    </p>
+                                  </div>
+                                </div>
+                                <p className="text-[#1D1716] leading-relaxed">{idea.details}</p>
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => prefillEventFromIdea(idea)}
+                                    className="px-3 py-1.5 bg-[#801824] text-white rounded-lg font-semibold hover:bg-[#63111B]"
+                                  >
+                                    Accept &amp; Adjust as Event
+                                  </button>
+                                  {idea.status !== 'adopted' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleSuggestionStatus(idea.id, 'archived')}
+                                      className="px-2.5 py-1.5 bg-white border border-[#EBD8CE] rounded-lg text-[#5E514C] font-semibold hover:text-[#1D1716]"
+                                    >
+                                      Archive
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Published Events Manager */}
+                    <div className="bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-3">
+                      <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
+                        Live Events &amp; Competitions ({(data.events || []).length})
+                      </h3>
+                      {(data.events || []).length === 0 ? (
+                        <p className="text-xs text-[#5E514C]">
+                          No events published yet. Create one above!
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-[#EBD8CE]">
+                          {(data.events || []).map((evt) => (
+                            <div
+                              key={evt.id}
+                              className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-0.5">
+                                <p className="font-semibold text-sm text-[#1D1716]">
+                                  {evt.title}{' '}
+                                  <span className="font-mono text-[11px] text-[#801824]">
+                                    ({evt.eventType || 'Social Event'} ·{' '}
+                                    {evt.status === 'coming_soon' ? 'Coming Soon' : evt.eventDateTime?.slice(0, 16).replace('T', ' ')})
+                                  </span>
+                                </p>
+                                <p className="text-[#5E514C]">
+                                  {evt.location} · {evt.description}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={actionBusyId === `blast_${evt.id}`}
+                                  onClick={() => void handleOfficerEmailVolunteers(evt)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#FFF0E7] border border-[#F7B99B] text-[#801824] rounded-lg font-semibold hover:bg-[#FFE5D6]"
+                                >
+                                  <Mail className="w-3.5 h-3.5" />
+                                  <span>
+                                    {actionBusyId === `blast_${evt.id}`
+                                      ? 'Sending...'
+                                      : 'Email Volunteers'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => loadExistingEventIntoForm(evt)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-[#EBD8CE] rounded-lg font-semibold hover:bg-[#FDF2EC]"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-[#801824]" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actionBusyId === `del_${evt.id}`}
+                                  onClick={() => void handleOfficerDeleteEvent(evt.id, evt.title)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-[#EBD8CE] text-[#801824] rounded-lg font-semibold hover:bg-[#FFF0E7]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB: AUTOMATED EMAILS & SELF TEST RUN (ALL OFFICERS — HIDDEN FROM PUBLIC) */}
+                {activeTab === 'emails' && (
+                  <div className="space-y-6">
+                    <div className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-5">
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div className="space-y-1 max-w-2xl">
+                          <p className="text-[11px] font-semibold uppercase tracking-widest text-[#801824]">
+                            Officer-Only Email Controls (Never Visible to Public)
+                          </p>
+                          <h3 className="font-serif text-2xl font-semibold text-[#1D1716]">
+                            Automated Emails &amp; Test Run to Yourself
+                          </h3>
+                          <p className="text-xs text-[#5E514C] leading-relaxed">
+                            Preview all {EMAIL_TEMPLATE_CATALOG.length} automated email templates or send a live test run directly to your own email address to verify delivery and formatting.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            data-testid="send-test-run-self-btn"
+                            disabled={testBusy}
+                            onClick={() => void handleSendTestRunToSelf('full_test_run')}
+                            className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>
+                              {testBusy
+                                ? 'Sending Test Run...'
+                                : `Send Test Run to Myself (${currentUser?.email})`}
+                            </span>
+                          </button>
+
+                          {onOpenEmailExplorer && (
+                            <button
+                              type="button"
+                              data-testid="officer-open-email-explorer-btn"
+                              onClick={onOpenEmailExplorer}
+                              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FFF9F6] border border-[#EBD8CE] text-xs font-semibold text-[#801824] rounded-lg hover:bg-[#FFF0E7]"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                              <span>
+                                Preview All {EMAIL_TEMPLATE_CATALOG.length} Automated Emails &amp; Variables &rarr;
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-3 text-xs">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div>
+                            <label htmlFor="self-test-template" className="block font-semibold text-[#1D1716] mb-1">
+                              Email Template to Test
+                            </label>
+                            <select
+                              id="self-test-template"
+                              value={testTemplateType}
+                              onChange={(e) =>
+                                setTestTemplateType(e.target.value as FounderTestEmailTemplateType)
+                              }
+                              className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
+                            >
+                              <option value="full_test_run">Full System Automated Test Run (Recommended)</option>
+                              <option value="event_opportunity_preview">New Event Opportunity Volunteer Invite</option>
+                              <option value="signup_preview">Volunteer &amp; Research Sign-Up Alert</option>
+                              <option value="approval_preview">Approved Hours Email</option>
+                              <option value="denial_preview">Personalized Denial &amp; Feedback Email</option>
+                              <option value="biweekly_preview">Biweekly Opportunity Digest</option>
+                              <option value="event_blast_preview">Monday/Thursday Event Countdown Blast</option>
+                              <option value="custom">Custom Test Subject &amp; Body</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label htmlFor="self-test-email" className="block font-semibold text-[#1D1716] mb-1">
+                              Send Test To (Defaults to Your Email)
+                            </label>
+                            <input
+                              id="self-test-email"
+                              type="email"
+                              value={testRecipient}
+                              onChange={(e) => setTestRecipient(e.target.value)}
+                              placeholder={currentUser?.email || 'officer@example.com'}
+                              className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+
+                          <div className="flex items-end">
+                            <button
+                              type="button"
+                              disabled={testBusy}
+                              onClick={() => void handleSendTestRunToSelf()}
+                              className="w-full py-2 px-4 bg-[#1D1716] text-white font-semibold rounded-lg hover:bg-[#362C2A] disabled:opacity-60"
+                            >
+                              {testBusy ? 'Running Test...' : 'Send Selected Template Test'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {testTemplateType === 'custom' && (
+                          <div className="grid grid-cols-1 gap-2 pt-2 border-t border-[#EBD8CE]">
+                            <input
+                              type="text"
+                              value={testCustomSubject}
+                              onChange={(e) => setTestCustomSubject(e.target.value)}
+                              placeholder="Custom subject..."
+                              className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
+                            />
+                            <textarea
+                              rows={3}
+                              value={testCustomBody}
+                              onChange={(e) => setTestCustomBody(e.target.value)}
+                              placeholder="Custom body text..."
+                              className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {testResult && (
+                        <div className="p-4 rounded-xl bg-white border border-[#EBD8CE] space-y-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-[#1D1716]">
+                              Test Run Result for {testResult.recipientEmail}:{' '}
+                              <span className={testResult.emailed ? 'text-[#14532D]' : 'text-[#801824]'}>
+                                {testResult.emailed ? 'Delivered via SMTP' : 'Rendered Preview (SMTP Not Configured on Host)'}
+                              </span>
+                            </p>
+                            {typeof testResult.volunteerRecipientCount === 'number' && (
+                              <span className="font-mono text-[11px] text-[#5E514C]">
+                                Opted-in Volunteer List: {testResult.volunteerRecipientCount} recipients
+                              </span>
+                            )}
+                          </div>
+                          {testResult.reason && (
+                            <p className="text-[#801824]">{testResult.reason}</p>
+                          )}
+                          <p>
+                            <strong>Subject:</strong> {testResult.previewSubject}
+                          </p>
+                          <pre className="p-3 rounded-lg bg-[#FFF9F6] border border-[#EBD8CE] whitespace-pre-wrap font-sans text-[#1D1716] max-h-60 overflow-y-auto">
+                            {testResult.previewText}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 

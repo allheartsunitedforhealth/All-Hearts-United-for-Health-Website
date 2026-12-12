@@ -94,6 +94,7 @@ export interface StoredAuthUser {
   createdAtIso: string;
   lastLoginAtIso: string;
   adminEditedAtIso?: string;
+  eventReminderOptIn?: boolean;
 }
 
 interface StoredVerificationCode {
@@ -927,6 +928,7 @@ export function ensureMemberAccountFromSignup(params: {
   fullName?: string;
   location?: string;
   source?: StoredAuthUser['signupSource'];
+  eventReminderOptIn?: boolean;
 }): StoredAuthUser | null {
   const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
   if (!isValidEmailAddress(normalized)) return null;
@@ -949,6 +951,10 @@ export function ensureMemberAccountFromSignup(params: {
       existing.location = parsedLoc.formatted;
       existing.state = parsedLoc.state;
       existing.country = parsedLoc.country;
+      updated = true;
+    }
+    if (typeof params.eventReminderOptIn === 'boolean' && existing.eventReminderOptIn !== params.eventReminderOptIn) {
+      existing.eventReminderOptIn = params.eventReminderOptIn;
       updated = true;
     }
     if (updated) {
@@ -985,6 +991,7 @@ export function ensureMemberAccountFromSignup(params: {
     authProvider: 'email_password',
     createdAtIso: nowIso,
     lastLoginAtIso: '',
+    eventReminderOptIn: params.eventReminderOptIn ?? true,
   };
   state.users[stored.id] = stored;
   saveState(state);
@@ -1824,6 +1831,7 @@ export function appendAuditLog(entry: {
   targetType: OfficerAuditLog['targetType'];
   targetId: string;
   targetTitle: string;
+  summary?: string;
   memberName?: string;
   memberEmail?: string;
   reason?: string;
@@ -1833,8 +1841,8 @@ export function appendAuditLog(entry: {
   const record: OfficerAuditLog = {
     id: `audit_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     createdAtIso: new Date().toISOString(),
-    summary: entry.targetTitle,
     ...entry,
+    summary: entry.summary || entry.targetTitle,
   };
   state.auditLogs.unshift(record);
   state.auditLogs = state.auditLogs.slice(0, 500);
@@ -2134,6 +2142,63 @@ export function getFunFacts(): FunFact[] {
   );
 }
 
+export function markEventIdeaAsAdopted(params: {
+  suggestionId: string;
+  eventTitle: string;
+  officerName: string;
+  officerEmail: string;
+  officerRole: OfficerRole;
+}): CommunitySuggestion | null {
+  const state = ensureLoaded();
+  const existing = state.suggestions[params.suggestionId];
+  if (!existing) return null;
+  const nowIso = new Date().toISOString();
+  const updated: CommunitySuggestion = {
+    ...existing,
+    status: 'adopted',
+    reviewedByOfficerName: params.officerName,
+    reviewedByOfficerEmail: normalizeOfficerEmail(params.officerEmail),
+    reviewedAtIso: nowIso,
+    officerNote: `Accepted & published as official event: ${params.eventTitle.slice(0, 120)}`,
+  };
+  state.suggestions[updated.id] = updated;
+  saveState(state);
+
+  appendAuditLog({
+    officerName: params.officerName,
+    officerEmail: normalizeOfficerEmail(params.officerEmail),
+    officerRole: params.officerRole,
+    action: 'adopted_event_idea',
+    targetType: 'suggestion',
+    targetId: updated.id,
+    targetTitle: `${updated.title} -> ${params.eventTitle}`.slice(0, 140),
+    memberName: updated.authorName,
+    memberEmail: updated.authorEmail,
+    source: 'officer_portal',
+  });
+  return updated;
+}
+
+export function getVolunteerEventNotificationRecipients(): Array<{
+  email: string;
+  displayName: string;
+}> {
+  const state = ensureLoaded();
+  const seen = new Set<string>();
+  const out: Array<{ email: string; displayName: string }> = [];
+  for (const user of Object.values(state.users)) {
+    if (user.eventReminderOptIn === false) continue;
+    const email = normalizeOfficerEmail(user.email);
+    if (!isValidEmailAddress(email) || seen.has(email)) continue;
+    seen.add(email);
+    out.push({
+      email,
+      displayName: user.displayName || email.split('@')[0] || 'Heart Volunteer',
+    });
+  }
+  return out;
+}
+
 export function saveServerEvent(input: UpcomingEvent): UpcomingEvent {
   const state = ensureLoaded();
   const eventType: EventTypeTag =
@@ -2145,6 +2210,11 @@ export function saveServerEvent(input: UpcomingEvent): UpcomingEvent {
   state.events[normalized.id] = normalized;
   saveState(state);
   return normalized;
+}
+
+export function getEventById(eventId: string): UpcomingEvent | null {
+  const state = ensureLoaded();
+  return state.events[eventId] || null;
 }
 
 export function deleteServerEvent(eventId: string): boolean {

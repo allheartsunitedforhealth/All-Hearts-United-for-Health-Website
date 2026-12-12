@@ -135,7 +135,7 @@ export const FounderViewSection: React.FC<FounderViewSectionProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
             <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              12. Private Founder &amp; Organizer View
+              Private Founder &amp; Organizer View
             </p>
             <h2
               className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]"

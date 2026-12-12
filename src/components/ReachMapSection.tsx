@@ -18,6 +18,7 @@ interface ReachMapSectionProps {
   reachSummary: GeographicReachSummary;
   chapters: ChapterDirectoryEntry[];
   onJoinToday: () => void;
+  sectionNumber?: string;
 }
 
 type MapViewMode = 'both' | 'us' | 'world';
@@ -40,6 +41,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
   reachSummary,
   chapters,
   onJoinToday,
+  sectionNumber = '02',
 }) => {
   const [viewMode, setViewMode] = useState<MapViewMode>('both');
   const [hoveredRegion, setHoveredRegion] = useState<SelectedRegion | null>(null);
@@ -168,23 +170,23 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
     <section
       id="reach-map"
       data-testid="reach-map-section"
-      className="scroll-mt-20 py-12 sm:py-16 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-16 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         {/* Header & Segmented Controls */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              02. Live Geographic Reach Map
+            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+              {sectionNumber}. Community Reach
             </p>
             <h2
               className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]"
               style={{ textWrap: 'balance' }}
             >
-              Countries &amp; States Colored by Member Reach
+              Where Our Members &amp; Chapters Are
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Every country and U.S. state fills crimson on the map as soon as a free member, volunteer sign-up, or approved chapter joins from that area.
+              Countries and U.S. states fill in on the map as volunteers, members, and local chapters join from each area.
             </p>
           </div>
 
@@ -393,7 +395,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                   </h3>
                 </div>
                 <span className="font-mono text-xs font-semibold text-[#801824] tabular-nums whitespace-nowrap">
-                  {reachSummary.stateCount} / 51 states &amp; DC colored
+                  {reachSummary.stateCount} / 50 states colored
                 </span>
               </div>
 
@@ -515,7 +517,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                   U.S. States Reached
                 </h3>
                 <span className="font-mono text-xs font-semibold text-[#801824] tabular-nums">
-                  {reachSummary.stateCount} / 51
+                  {reachSummary.stateCount} / 50
                 </span>
               </div>
 

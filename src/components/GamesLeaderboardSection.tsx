@@ -1084,10 +1084,12 @@ const BubblePopGame: React.FC<{ onRoundComplete: (score: number) => void }> = ({
 // =========================================================================
 
 interface GamesLeaderboardSectionProps {
+  sectionNumber?: string;
   currentUser: AppSessionUser | null;
 }
 
 export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = ({
+  sectionNumber = '11',
   currentUser,
 }) => {
   const [activeGame, setActiveGame] = useState<ArcadeGameId>('heart_catcher');
@@ -1112,19 +1114,33 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
     score: number;
   } | null>(null);
   const [scoreNotice, setScoreNotice] = useState<string | null>(null);
+  const hasAutoSyncedNameRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!playerName && currentUser?.displayName) {
-      const clean = currentUser.displayName.slice(0, 40);
-      setDraftName(clean);
+    if (!hasAutoSyncedNameRef.current && !playerName && currentUser?.displayName) {
+      const clean = currentUser.displayName.trim().slice(0, 40);
+      if (clean.length >= 2) {
+        hasAutoSyncedNameRef.current = true;
+        setPlayerName(clean);
+        setDraftName(clean);
+        try {
+          localStorage.setItem(PLAYER_NAME_STORAGE_KEY, clean);
+        } catch {
+          // ignore
+        }
+      }
     }
   }, [currentUser?.displayName, playerName]);
 
   const loadLeaderboard = useCallback(async (filter: 'all' | ArcadeGameId) => {
-    const scores = await fetchArcadeLeaderboardScores(
-      filter === 'all' ? undefined : filter
-    );
-    setLeaderboard(scores);
+    try {
+      const scores = await fetchArcadeLeaderboardScores(
+        filter === 'all' ? undefined : filter
+      );
+      setLeaderboard(scores);
+    } catch {
+      // keep existing scores if transient network issue occurs
+    }
   }, []);
 
   useEffect(() => {
@@ -1134,7 +1150,10 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
   const savePlayerName = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = draftName.trim().slice(0, 40);
-    if (cleaned.length < 2) return;
+    if (cleaned.length < 2) {
+      setScoreNotice('Please enter at least 2 characters for your leaderboard player name.');
+      return;
+    }
     setPlayerName(cleaned);
     try {
       localStorage.setItem(PLAYER_NAME_STORAGE_KEY, cleaned);
@@ -1145,33 +1164,44 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
       const toClaim = pendingUnclaimedScore;
       setPendingUnclaimedScore(null);
       try {
-        const res = await submitArcadeLeaderboardScore({
+        await submitArcadeLeaderboardScore({
           playerName: cleaned,
           gameId: toClaim.gameId,
           score: toClaim.score,
         });
         setScoreNotice(`Saved ${toClaim.score} pts on ${GAME_META[toClaim.gameId].label} for ${cleaned}!`);
-        if (boardFilter === 'all' || boardFilter === toClaim.gameId) {
-          setLeaderboard(res.leaderboard);
-        } else {
-          await loadLeaderboard(boardFilter);
-        }
-      } catch {
-        // non-blocking
+        await loadLeaderboard(boardFilter);
+      } catch (err) {
+        setScoreNotice(
+          err instanceof Error
+            ? `Could not save score yet: ${err.message}`
+            : 'Could not reach the leaderboard server right now. Please try again.'
+        );
       }
+    } else {
+      setScoreNotice(`Playing as ${cleaned}. Your game scores will save to the live leaderboard automatically!`);
     }
   };
 
   const handleReportScore = useCallback(
     async (gameId: ArcadeGameId, score: number) => {
       if (score <= 0) return;
-      const activePlayer = playerName.trim();
-      if (!activePlayer) {
+      const typedDraft = draftName.trim().slice(0, 40);
+      const activePlayer = playerName.trim() || (typedDraft.length >= 2 ? typedDraft : '');
+      if (activePlayer.length < 2) {
         setPendingUnclaimedScore({ gameId, score });
         setScoreNotice(
           `Great run (${score} ${GAME_META[gameId].unit})! Enter your player name above to save it to the live Leaderboard.`
         );
         return;
+      }
+      if (!playerName.trim()) {
+        setPlayerName(activePlayer);
+        try {
+          localStorage.setItem(PLAYER_NAME_STORAGE_KEY, activePlayer);
+        } catch {
+          // ignore
+        }
       }
       try {
         const res = await submitArcadeLeaderboardScore({
@@ -1185,11 +1215,15 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
             : `Score (${score}) logged for ${activePlayer}.`
         );
         await loadLeaderboard(boardFilter);
-      } catch {
-        // ignore network hiccup
+      } catch (err) {
+        setScoreNotice(
+          err instanceof Error
+            ? `Could not save score to leaderboard: ${err.message}`
+            : 'Could not save score to leaderboard right now.'
+        );
       }
     },
-    [playerName, boardFilter, loadLeaderboard]
+    [playerName, draftName, boardFilter, loadLeaderboard]
   );
 
   const displayedScores = useMemo(() => leaderboard.slice(0, 10), [leaderboard]);
@@ -1198,19 +1232,19 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
     <section
       id="pink-game"
       data-testid="games-leaderboard-section"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFF5F8] border-t border-b border-[#F5C6D6]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFF5F8] border-t border-b border-[#F5C6D6]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#B83260] mb-1.5">
-              04. Games &amp; Leaderboard · Cozy Pink Arcade
+            <p className="text-xs font-semibold text-[#B83260] mb-1.5">
+              {sectionNumber}. Heart Health Arcade &amp; Leaderboard
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#2D141C]">
-              Take a Cozy Break &amp; Climb the Pink Arcade Leaderboard
+              Take a Break &amp; Play the Pink Arcade
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#6E4452] leading-relaxed">
-              Finished logging volunteer hours or reading cardiovascular research? Unwind with four gentle, easy-to-play pink mini-games. Sign in with just your name—zero passwords needed—to save high scores to our live leaderboard.
+              Done logging hours or reading? Unwind with four quick mini-games—just type a nickname (no password needed) to save your scores on the leaderboard.
             </p>
           </div>
 

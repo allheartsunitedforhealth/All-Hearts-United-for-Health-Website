@@ -113,6 +113,7 @@ interface MemberHoursPortalProps {
     track: MemberTrack,
     location: string
   ) => Promise<void>;
+  sectionNumber?: string;
 }
 
 const PREVIEW_ROWS = [
@@ -243,6 +244,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
   onLogHours,
   onDeleteLog,
   onUpdateGoal,
+  sectionNumber = '07',
 }) => {
   const [opportunityTitle, setOpportunityTitle] = useState('');
   const [category, setCategory] = useState<HourCategory>(
@@ -629,19 +631,19 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
   return (
     <section
       id="member-portal"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              03. Member Project &amp; Hour Ledger · AI-Reviewed
+            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+              {sectionNumber}. Volunteer Hours &amp; Submissions
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
-              Submit Projects &amp; Earn Verified Service Hours
+              Submit Projects &amp; Track Your Service Hours
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Membership is completely free. Submit your finished project deliverables across any of our 10 official categories—our Gemini AI reviewer checks your submission against posted rules and restrictions, credits approved hours right away, or emails personalized feedback if revisions are needed.
+              Submit your completed projects across any of our 10 service categories. Submissions are checked against category guidelines and added to your volunteer record, with helpful follow-up notes emailed if anything needs adjusting.
             </p>
           </div>
 
@@ -667,16 +669,16 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
         {isAdmin && user && (
           <div
             data-testid="founder-preview-bar"
-            className="mb-6 p-4 bg-white border border-[#801824]/30 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+            className="mb-6 p-4 bg-white border border-[#EBD8CE] rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4"
           >
             <div className="flex items-start gap-2.5 text-xs">
               <Eye className="w-4 h-4 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <p className="font-semibold text-[#1D1716]">
-                  Founder Preview &amp; Volunteer Submission Simulator ({profile?.displayName || user.email || 'Founder'})
+                  Officer Preview Mode ({profile?.displayName || user.email || 'Officer'})
                 </p>
                 <p className="text-[#5E514C] mt-0.5">
-                  The form below is the exact same screen members see after signing in. Use these founder toggles to inspect the pre-sign-in visitor screen or dry-run submit a project without changing your hours.
+                  View what new visitors see before signing in or test a submission without adding hours to your own log.
                 </p>
               </div>
             </div>

@@ -2118,15 +2118,19 @@ export async function runDryRunAiReview(params: {
   return json.verdict;
 }
 
+export type FounderTestEmailTemplateType =
+  | 'full_test_run'
+  | 'event_opportunity_preview'
+  | 'denial_preview'
+  | 'approval_preview'
+  | 'signup_preview'
+  | 'biweekly_preview'
+  | 'event_blast_preview'
+  | 'custom';
+
 export async function sendFounderTestEmail(params: {
   to: string;
-  templateType:
-    | 'denial_preview'
-    | 'approval_preview'
-    | 'signup_preview'
-    | 'biweekly_preview'
-    | 'event_blast_preview'
-    | 'custom';
+  templateType: FounderTestEmailTemplateType;
   customSubject?: string;
   customBody?: string;
   sampleMemberName?: string;
@@ -2134,6 +2138,8 @@ export async function sendFounderTestEmail(params: {
 }): Promise<{
   emailed: boolean;
   reason?: string;
+  smtpConfigured?: boolean;
+  volunteerRecipientCount?: number;
   recipientEmail: string;
   previewSubject: string;
   previewText: string;
@@ -2143,6 +2149,7 @@ export async function sendFounderTestEmail(params: {
   const res = await fetch('/api/test-email', {
     method: 'POST',
     headers,
+    credentials: 'same-origin',
     body: JSON.stringify(params),
   });
   const json = (await res.json().catch(() => ({}))) as {
@@ -2150,6 +2157,8 @@ export async function sendFounderTestEmail(params: {
     error?: string;
     emailed?: boolean;
     reason?: string;
+    smtpConfigured?: boolean;
+    volunteerRecipientCount?: number;
     recipientEmail?: string;
     previewSubject?: string;
     previewText?: string;
@@ -2159,31 +2168,35 @@ export async function sendFounderTestEmail(params: {
     throw new Error(json.error || 'Could not dispatch test email.');
   }
 
-  const notifId = sanitizeId('testmail');
-  try {
-    await setDoc(doc(db, 'email_notifications', notifId), {
-      id: notifId,
-      channel: 'Test Emails',
-      subject: (json.previewSubject || '[TEST EMAIL]').slice(0, 160),
-      recipientEmail: (json.recipientEmail || params.to).slice(0, 120),
-      senderName: 'Founder Test Email Tool',
-      senderEmail: ADMIN_EMAIL,
-      summary: (json.previewText || 'Test email dispatched from Founder Hub').slice(0, 600),
-      deliveryStatus: 'queued',
-      createdAt: serverTimestamp(),
-    });
-    if (json.emailed) {
-      await updateDoc(doc(db, 'email_notifications', notifId), {
-        deliveryStatus: 'emailed',
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
+    const notifId = sanitizeId('testmail');
+    try {
+      await setDoc(doc(db, 'email_notifications', notifId), {
+        id: notifId,
+        channel: 'Test Emails',
+        subject: (json.previewSubject || '[TEST EMAIL]').slice(0, 160),
+        recipientEmail: (json.recipientEmail || params.to).slice(0, 120),
+        senderName: 'Officer Email Test Tool',
+        senderEmail: ADMIN_EMAIL,
+        summary: (json.previewText || 'Test email dispatched from Officer Portal').slice(0, 600),
+        deliveryStatus: 'queued',
+        createdAt: serverTimestamp(),
       });
+      if (json.emailed) {
+        await updateDoc(doc(db, 'email_notifications', notifId), {
+          deliveryStatus: 'emailed',
+        });
+      }
+    } catch (err) {
+      console.warn('Could not log test email notification:', err);
     }
-  } catch (err) {
-    console.warn('Could not log test email notification:', err);
   }
 
   return {
     emailed: Boolean(json.emailed),
     reason: json.reason,
+    smtpConfigured: Boolean(json.smtpConfigured),
+    volunteerRecipientCount: Number(json.volunteerRecipientCount ?? 0),
     recipientEmail: json.recipientEmail || params.to,
     previewSubject: json.previewSubject || '[TEST EMAIL]',
     previewText: json.previewText || '',
@@ -2441,9 +2454,28 @@ export async function fetchUpcomingEvents(): Promise<UpcomingEvent[]> {
   return Array.from(byId.values());
 }
 
+export interface EventEmailBlastSummary {
+  attempted: boolean;
+  emailedCount: number;
+  totalRecipients: number;
+  reason?: string;
+  previewSubject: string;
+  previewText: string;
+  recipientEmails: string[];
+}
+
+export type SaveUpcomingEventInput = Omit<UpcomingEvent, 'updatedAt'> & {
+  notifyVolunteers?: boolean;
+  adoptedSuggestionId?: string;
+  customEmailNote?: string;
+};
+
 export async function saveUpcomingEvent(
-  event: Omit<UpcomingEvent, 'updatedAt'>
-): Promise<void> {
+  event: SaveUpcomingEventInput
+): Promise<{
+  event: UpcomingEvent;
+  emailNotification?: EventEmailBlastSummary | null;
+}> {
   const payload = {
     id: event.id.trim().slice(0, 128),
     title: event.title.trim().slice(0, 140),
@@ -2456,45 +2488,119 @@ export async function saveUpcomingEvent(
     flyerUrl: event.flyerUrl.trim().slice(0, 500),
     flyerLink: event.flyerLink.trim().slice(0, 300),
     rsvpUrl: event.rsvpUrl.trim().slice(0, 300),
+    ...(typeof event.notifyVolunteers === 'boolean'
+      ? { notifyVolunteers: event.notifyVolunteers }
+      : {}),
+    ...(event.adoptedSuggestionId
+      ? { adoptedSuggestionId: event.adoptedSuggestionId }
+      : {}),
+    ...(event.customEmailNote ? { customEmailNote: event.customEmailNote } : {}),
   };
 
+  let savedEvent: UpcomingEvent | undefined;
+  let emailNotification: EventEmailBlastSummary | null | undefined = null;
+
+  const headers = await getAuthHeaders();
+  let res: Response | null = null;
   try {
-    const headers = await getAuthHeaders();
-    await fetch('/api/events', {
+    res = await fetch('/api/events', {
       method: 'POST',
       headers,
       credentials: 'same-origin',
       body: JSON.stringify(payload),
     });
-  } catch (err) {
-    console.warn('Server event save skipped:', err);
+  } catch {
+    res = null;
   }
 
-  if (auth.currentUser) {
-    const path = `upcoming_events/${event.id}`;
+  if (res && !isNonJsonBackendFallback(res)) {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      event?: UpcomingEvent;
+      emailNotification?: EventEmailBlastSummary | null;
+    };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error || 'Unable to save event.');
+    }
+    savedEvent = json.event;
+    emailNotification = json.emailNotification ?? null;
+  }
+
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
     try {
       await setDoc(doc(db, 'upcoming_events', event.id), {
-        ...payload,
+        id: payload.id,
+        title: payload.title,
+        description: payload.description,
+        location: payload.location,
+        eventDateTime: payload.eventDateTime,
+        status: payload.status,
+        eventType: payload.eventType,
+        flyerUrl: payload.flyerUrl,
+        flyerLink: payload.flyerLink,
+        rsvpUrl: payload.rsvpUrl,
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
       console.warn('Firestore upcoming_events write note:', error);
     }
   }
+
+  return {
+    event: savedEvent || event,
+    emailNotification,
+  };
+}
+
+export async function notifyVolunteersForEvent(params: {
+  eventId: string;
+  customMessage?: string;
+}): Promise<{
+  event?: UpcomingEvent;
+  emailNotification: EventEmailBlastSummary;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/events/notify-volunteers', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    event?: UpcomingEvent;
+    emailNotification?: EventEmailBlastSummary;
+  };
+  if (!res.ok || !json.ok || !json.emailNotification) {
+    throw new Error(json.error || 'Could not send volunteer notification emails.');
+  }
+  return {
+    event: json.event,
+    emailNotification: json.emailNotification,
+  };
 }
 
 export async function deleteUpcomingEvent(eventId: string): Promise<void> {
+  const headers = await getAuthHeaders();
   try {
-    const headers = await getAuthHeaders();
-    await fetch(`/api/events/${encodeURIComponent(eventId)}`, {
+    const res = await fetch(`/api/events/${encodeURIComponent(eventId)}`, {
       method: 'DELETE',
       headers,
       credentials: 'same-origin',
     });
+    if (!isNonJsonBackendFallback(res) && !res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(json.error || 'Unable to delete event.');
+    }
   } catch (err) {
+    if (err instanceof Error && err.message !== 'Failed to fetch') {
+      throw err;
+    }
     console.warn('Server event delete skipped:', err);
   }
-  if (auth.currentUser) {
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
     try {
       await deleteDoc(doc(db, 'upcoming_events', eventId));
     } catch (error) {
@@ -3847,10 +3953,12 @@ export interface OfficerDashboardPayload {
     canReviewVolunteerHours: boolean;
     canReviewSuggestions: boolean;
     canManageEventAttendance: boolean;
+    canCreateOrManageEvents: boolean;
     canAccessExecutiveAdmin: boolean;
   };
   submissions: HourLog[];
   suggestions: CommunitySuggestion[];
+  eventIdeas?: CommunitySuggestion[];
   publishedWorks: PublishedWork[];
   funFacts: FunFact[];
   events: UpcomingEvent[];
@@ -3921,6 +4029,7 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
   const canResearch = canAccessResearchPublishingPortal(localUser.role);
   const canFunFacts = canAccessFunFactPortal(localUser.role);
   const canEvents = canManageEventAttendance(localUser.role);
+  const canCreateEvents = isAnyOfficerRole(localUser.role);
 
   const localAnalytics = isExec ? computeStaticRetentionAnalytics() : null;
   const localNewMembers = isExec ? getStaticNewMembersJoined() : [];
@@ -3934,7 +4043,7 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
       : Promise.resolve({ cloudAnalytics: null, cloudJoinedMembers: [] as AdminMemberAccountEntry[] }),
     canResearch ? fetchPublishedWorks().catch(() => []) : Promise.resolve([]),
     canFunFacts ? fetchFunFacts().catch(() => []) : Promise.resolve([]),
-    canEvents ? fetchUpcomingEvents().catch(() => []) : Promise.resolve([]),
+    canCreateEvents ? fetchUpcomingEvents().catch(() => []) : Promise.resolve([]),
   ]);
 
   if (isExec) {
@@ -3964,10 +4073,12 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
       canReviewVolunteerHours: canReviewVolunteerHours(localUser.role),
       canReviewSuggestions: canReviewSuggestions(localUser.role),
       canManageEventAttendance: canEvents,
+      canCreateOrManageEvents: canCreateEvents,
       canAccessExecutiveAdmin: isExec,
     },
     submissions: fsSubmissions,
     suggestions: fsSuggestions,
+    eventIdeas: fsSuggestions.filter((s) => s.category === 'Community Event Idea'),
     publishedWorks: fsPublishedWorks,
     funFacts: fsFunFacts,
     events: fsEvents,

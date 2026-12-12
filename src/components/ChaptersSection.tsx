@@ -37,6 +37,7 @@ interface ChaptersSectionProps {
     directoryEntry: ChapterDirectoryEntry;
     deliveryStatus: 'queued' | 'emailed';
   }>;
+  sectionNumber?: string;
 }
 
 function escapeHtml(text: string): string {
@@ -50,6 +51,7 @@ function escapeHtml(text: string): string {
 export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
   chapters,
   onSubmitChapter,
+  sectionNumber = '03',
 }) => {
   const [applicantName, setApplicantName] = useState('');
   const [applicantEmail, setApplicantEmail] = useState('');
@@ -281,21 +283,21 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
   return (
     <section
       id="chapters"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10 sm:space-y-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
           {/* Left Column: Simple Chapter Directory */}
           <div className="lg:col-span-6 space-y-6">
             <div>
-              <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-                09. Start a Chapter
+              <p className="text-xs font-semibold text-[#801824] mb-1.5">
+                {sectionNumber}. Start a Chapter
               </p>
               <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
-                Launch a Local All Hearts United Chapter
+                Bring All Hearts United to Your School or City
               </h2>
               <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
-                Start a high school, university, or community chapter in your city. Proposed chapters require a confirmed faculty or community sponsor and clear initiative ideas for review.
+                Start a high school, university, or community chapter where you live. Share your faculty or community sponsor details and outreach ideas below.
               </p>
             </div>
 

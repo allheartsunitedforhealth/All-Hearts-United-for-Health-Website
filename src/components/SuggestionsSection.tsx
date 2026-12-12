@@ -13,6 +13,7 @@ interface SuggestionsSectionProps {
     details: string;
     researchCitation: string;
   }) => Promise<{ deliveryStatus: 'queued' | 'emailed' }>;
+  sectionNumber?: string;
 }
 
 const CATEGORIES: SuggestionCategory[] = [
@@ -24,6 +25,7 @@ const CATEGORIES: SuggestionCategory[] = [
 export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
   user,
   onSubmitSuggestion,
+  sectionNumber = '12',
 }) => {
   const [category, setCategory] = useState<SuggestionCategory>(
     'Research-Backed Fun Fact'
@@ -88,18 +90,18 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
   };
 
   return (
-    <section id="suggestions" className="scroll-mt-20 py-12 sm:py-20 bg-[#FDF2EC]">
+    <section id="suggestions" className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 items-start">
           <div className="lg:col-span-5 space-y-4">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824]">
-              05. Fun Facts &amp; Suggestions
+            <p className="text-xs font-semibold text-[#801824]">
+              {sectionNumber}. Fun Facts &amp; Suggestions
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
               Suggest Fun Facts, Events &amp; Volunteer Ideas
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Help shape our cardiovascular catalog. Every submission immediately emails Yuvi &amp; Vini, and Research-Backed Fun Facts route straight to Nikhil&apos;s Fun Fact Suggestion Portal.
+              Share a heart health fun fact, suggest a community event, or propose a new volunteer activity. Fun facts go to Nikhil for review, and event or volunteer ideas go to Yuvi &amp; Vini.
             </p>
             <ul className="space-y-2.5 pt-2 text-xs text-[#5E514C]">
               <li>

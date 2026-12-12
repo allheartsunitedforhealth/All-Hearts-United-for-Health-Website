@@ -34,6 +34,7 @@ import {
 } from '../utils/emailTemplates';
 
 interface VolunteerSlideSectionProps {
+  sectionNumber?: string;
   tracks: VolunteerTrack[];
   user: AppSessionUser | null;
   isAdmin: boolean;
@@ -75,6 +76,7 @@ const TASK_TO_TRACK_MAP: Record<HourCategory, string> = {
 };
 
 export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
+  sectionNumber = '10',
   tracks,
   user,
   isAdmin,
@@ -408,19 +410,19 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
   return (
     <section
       id="volunteer"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 sm:space-y-10">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              07. Volunteer &amp; Research Playbook
+            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+              {sectionNumber}. Volunteer Opportunities &amp; Sign-Up
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
-              Volunteering Table of Contents, Guides &amp; Sign-Up
+              Volunteer Guides, Activity Rules &amp; Sign-Up
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Use the Volunteer Table of Contents below to jump straight to any of our 10 activity tutorials, hour allotments, rules, and safety restrictions. Ready with a finished project? Jump straight to our AI-checked Project &amp; Hours Portal above.
+              Pick an activity below to view tutorials, hour guidelines, and safety notes. Once you finish a project, submit it in the Volunteer Hours section above to earn hours.
             </p>
           </div>
 
@@ -862,14 +864,14 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                       className="bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-5 flex flex-col justify-between gap-4"
                     >
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <h4 className="font-serif text-lg font-semibold text-[#1D1716]">
                             {activeGuideTab === 'tutorials'
                               ? 'Tutorials — Coming Soon'
                               : 'Guidelines — Coming Soon'}
                           </h4>
-                          <span className="px-2.5 py-1 bg-white border border-[#EBD8CE] rounded-md text-[10px] font-mono font-semibold uppercase tracking-widest text-[#801824]">
-                            Coming Soon
+                          <span className="text-xs font-medium text-[#801824]">
+                            Coming soon
                           </span>
                         </div>
                         <p className="text-sm text-[#5E514C] leading-relaxed">
@@ -941,7 +943,7 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                 <p className="text-[#5E514C] leading-relaxed">
                   Everything besides scheduled Social Events (making cards, graphics, research articles, and AED mapping) can be done on your own time. We send <strong>biweekly opportunity reminders</strong> matched to your picks (every 2 weeks), plus <strong>Monday &amp; Thursday countdown emails to everyone</strong> whenever we host an event.
                 </p>
-                {onOpenEmailExplorer && (
+                {isAdmin && onOpenEmailExplorer && (
                   <button
                     type="button"
                     onClick={onOpenEmailExplorer}
@@ -949,11 +951,7 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                   >
                     <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
-                      Preview All{' '}
-                      {isAdmin
-                        ? EMAIL_TEMPLATE_CATALOG.length
-                        : EMAIL_TEMPLATE_CATALOG.filter((t) => t.channel !== 'Certificates').length}{' '}
-                      Automated Emails &amp; Variables &rarr;
+                      Preview All {EMAIL_TEMPLATE_CATALOG.length} Automated Emails &amp; Variables &rarr;
                     </span>
                   </button>
                 )}

@@ -11,11 +11,13 @@ interface PartnershipsAndDonateSectionProps {
     whatTheyWantToDo: string;
     howToPartner: string;
   }) => Promise<{ deliveryStatus: 'queued' | 'emailed' }>;
+  partnershipsNumber?: string;
+  donateNumber?: string;
 }
 
 export const PartnershipsAndDonateSection: React.FC<
   PartnershipsAndDonateSectionProps
-> = ({ onSubmitPartnership }) => {
+> = ({ onSubmitPartnership, partnershipsNumber = '04', donateNumber = '05' }) => {
   const [contactName, setContactName] = useState('');
   const [organizationName, setOrganizationName] = useState('');
   const [email, setEmail] = useState('');
@@ -77,29 +79,29 @@ export const PartnershipsAndDonateSection: React.FC<
   return (
     <section
       id="partnerships"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12 sm:space-y-16">
         {/* Partnerships Request Intake */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
           <div className="lg:col-span-5 space-y-5">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824]">
-              08. Community &amp; Clinical Partnerships
+            <p className="text-xs font-semibold text-[#801824]">
+              {partnershipsNumber}. Partnerships
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
-              Partner with All Hearts United
+              Partner With Us
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
               Schools, clinics, student organizations, local pharmacies, and civic groups can propose joint screenings, CPR workshops, or educational campaigns.
             </p>
 
-            <div className="bg-white border border-[#EBD8CE] rounded-xl p-5 space-y-3 text-xs text-[#5E514C]">
+            <div className="border-t border-[#EBD8CE] pt-4 space-y-1.5 text-xs text-[#5E514C]">
               <div className="flex items-center gap-2 text-[#1D1716] font-semibold">
                 <Mail className="w-4 h-4 text-[#801824]" aria-hidden="true" />
-                <span>Direct &ldquo;Partnerships&rdquo; Inbox Routing</span>
+                <span>Reaching our team</span>
               </div>
               <p className="leading-relaxed">
-                Every inquiry submitted here goes straight into our website <strong className="text-[#1D1716]">Partnerships</strong> inbox and notifies our team at <span className="font-mono text-[#1D1716]">allheartsunited.official@gmail.com</span>—no external forms required.
+                Notes submitted here go straight to our team at <span className="text-[#1D1716] font-medium">allheartsunited.official@gmail.com</span> so we can follow up directly.
               </p>
             </div>
           </div>
@@ -230,28 +232,26 @@ export const PartnershipsAndDonateSection: React.FC<
           </form>
         </div>
 
-        {/* Donate Section (Coming Soon with legal/nonprofit transparency) */}
+        {/* Donate Section */}
         <div
           id="donate"
-          className="scroll-mt-20 bg-[#FFF0E7]/60 border border-[#F7B99B] rounded-2xl p-5 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+          className="scroll-mt-36 bg-[#FFF3EB] border border-[#EBD8CE] rounded-xl p-5 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
         >
           <div className="space-y-2 max-w-2xl">
-            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-widest text-[#801824]">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#801824]">
               <HeartHandshake className="w-4 h-4" aria-hidden="true" />
-              <span>10. Support &amp; Nonprofit Donations</span>
+              <span>{donateNumber}. Support &amp; Donations</span>
             </div>
             <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#1D1716]">
-              Monetary Donations — Coming Soon
+              Monetary Donations — Opening Soon
             </h3>
             <p className="text-sm text-[#5E514C] leading-relaxed">
-              We are currently finalizing our nonprofit fundraising and charitable solicitation compliance before accepting financial contributions. In the meantime, the best way to support cardiovascular health is by joining for free, volunteering your hours, or starting a chapter.
+              We are finalizing our nonprofit fundraising paperwork before accepting financial contributions. Right now, the best way to help is by volunteering your time or starting a local chapter.
             </p>
           </div>
-          <div className="shrink-0">
-            <span className="inline-block px-5 py-2.5 bg-white border border-[#EBD8CE] text-xs font-semibold uppercase tracking-widest text-[#5E514C] rounded-lg">
-              Coming Soon
-            </span>
-          </div>
+          <p className="text-xs font-medium text-[#5E514C] shrink-0">
+            Not open yet · Check back soon
+          </p>
         </div>
       </div>
     </section>

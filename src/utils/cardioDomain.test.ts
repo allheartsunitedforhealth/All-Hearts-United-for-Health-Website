@@ -75,12 +75,14 @@ test('computeGeographicReach starts at 4 countries and 15 US states from current
     reachEntries: [
       { id: 'r1', state: 'New York', country: 'United States', sourceType: 'volunteer' },
       { id: 'r2', state: 'ON', country: 'Canada', sourceType: 'chapter' },
+      { id: 'r3', state: 'DC', country: 'United States', sourceType: 'volunteer' },
     ],
   });
   assert.equal(expanded.countryCount, 4);
   assert.equal(expanded.stateCount, 16);
   assert.ok(expanded.states.includes('NY'));
   assert.ok(!expanded.states.includes('ON'));
+  assert.ok(!expanded.states.includes('DC'));
 });
 
 test('selectDailyFunFact prefers exact activeDate match and rotates deterministically otherwise', () => {

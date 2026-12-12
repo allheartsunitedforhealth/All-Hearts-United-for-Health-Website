@@ -6,7 +6,9 @@ import {
   getStateAbbreviation,
   getStateFullName,
   isCountryReached,
+  isOfficialUsState,
   isUsStateReached,
+  US_50_STATE_NAME_BY_ABBR,
 } from './mapReach';
 import { BASELINE_COUNTRIES, BASELINE_STATES } from './cardioDomain';
 import { SEED_APPROVED_CHAPTERS } from '../data/seedCatalog';
@@ -45,6 +47,12 @@ test('isUsStateReached matches US Atlas full state names against reached state a
   assert.equal(isUsStateReached('New York', [...reached, 'NY']), true);
   assert.equal(getStateFullName('MI'), 'Michigan');
   assert.equal(getStateAbbreviation('North Carolina'), 'NC');
+
+  // Official US state count is strictly 50 (excluding DC)
+  assert.equal(Object.keys(US_50_STATE_NAME_BY_ABBR).length, 50);
+  assert.equal(isOfficialUsState('TX'), true);
+  assert.equal(isOfficialUsState('District of Columbia'), false);
+  assert.equal(isOfficialUsState('DC'), false);
 });
 
 test('getChaptersForRegion associates approved chapters with their state and country', () => {

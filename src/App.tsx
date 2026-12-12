@@ -21,7 +21,7 @@ import {
 import {
   canAccessExecutiveAdmin,
   canAccessResearchPublishingPortal,
-  canManageEventAttendance,
+  canCreateOrManageEvents,
   isAnyOfficerRole,
   resolveOfficerRole,
 } from './utils/rbac';
@@ -44,11 +44,13 @@ import {
   fetchUpcomingEvents,
   fetchVolunteerTracks,
   getOrCreateMemberProfile,
+  type EventEmailBlastSummary,
   type ProjectSubmissionResult,
   recordAnalyticsVisitToServer,
   saveCourseItem,
   saveSiteMedia,
   saveUpcomingEvent,
+  type SaveUpcomingEventInput,
   saveVolunteerTrack,
   submitChapterApplication,
   submitCommunitySuggestion,
@@ -237,7 +239,7 @@ export default function App() {
         (currentUser.emailVerified && isFounderAdminEmail(currentUser.email)))
   );
   const canManageEvents = Boolean(
-    currentUser && (canManageEventAttendance(currentUser.role) || isAdmin)
+    currentUser && (canCreateOrManageEvents(currentUser.role) || isAdmin)
   );
   const canUnpublishWorks = Boolean(
     currentUser && (canAccessResearchPublishingPortal(currentUser.role) || isAdmin)
@@ -681,8 +683,10 @@ export default function App() {
     setTracks(mergeVolunteerTracks(remoteTracks.length > 0 ? remoteTracks : [track]));
   };
 
-  const handleSaveEvent = async (event: Omit<UpcomingEvent, 'updatedAt'>) => {
-    await saveUpcomingEvent(event);
+  const handleSaveEvent = async (
+    event: SaveUpcomingEventInput
+  ): Promise<{ event: UpcomingEvent; emailNotification?: EventEmailBlastSummary }> => {
+    const savedRes = await saveUpcomingEvent(event);
     const remoteEvents = (await fetchUpcomingEvents()).filter(
       (evt) =>
         !(
@@ -694,12 +698,16 @@ export default function App() {
       setUpcomingEvents(remoteEvents);
     } else {
       setUpcomingEvents((prev) => {
-        const exists = prev.some((e) => e.id === event.id);
+        const exists = prev.some((e) => e.id === savedRes.event.id);
         return exists
-          ? prev.map((e) => (e.id === event.id ? event : e))
-          : [event, ...prev];
+          ? prev.map((e) => (e.id === savedRes.event.id ? savedRes.event : e))
+          : [savedRes.event, ...prev];
       });
     }
+    return {
+      event: savedRes.event,
+      emailNotification: savedRes.emailNotification ?? undefined,
+    };
   };
 
   const handleDeleteEvent = async (eventId: string) => {
@@ -800,164 +808,188 @@ export default function App() {
       <PageTableOfContents isOfficer={isOfficer} />
 
       <main className="flex-1">
-        {/* 01. Home */}
-        <div id="home" className="scroll-mt-32">
-          <HeroSection
-            dailyFact={dailyFact}
-            todayDate={todayDate}
-            userTimeZone={userTimeZone}
-            memberCount={siteStats.memberCount}
-            totalHoursLogged={siteStats.totalHoursLogged}
-            reachSummary={reachSummary}
-            siteMedia={siteMedia}
-            isAdmin={isAdmin}
-            onSaveSiteMedia={handleSaveSiteMedia}
-            onResetSiteMedia={handleResetSiteMedia}
-            onJoinToday={() => openAuthModal('signup')}
-          />
+        {(() => {
+          const offset = isOfficer ? 1 : 0;
+          const fmtSec = (n: number) => String(n).padStart(2, '0');
+          return (
+            <>
+              {/* Home */}
+              <div id="home" className="scroll-mt-36">
+                <HeroSection
+                  sectionNumber="01"
+                  dailyFact={dailyFact}
+                  todayDate={todayDate}
+                  userTimeZone={userTimeZone}
+                  memberCount={siteStats.memberCount}
+                  totalHoursLogged={siteStats.totalHoursLogged}
+                  reachSummary={reachSummary}
+                  siteMedia={siteMedia}
+                  isAdmin={isAdmin}
+                  onSaveSiteMedia={handleSaveSiteMedia}
+                  onResetSiteMedia={handleResetSiteMedia}
+                  onJoinToday={() => openAuthModal('signup')}
+                />
+              </div>
 
-          <ReachMapSection
-            reachSummary={reachSummary}
-            chapters={chapters}
-            onJoinToday={() => openAuthModal('signup')}
-          />
+              {/* Reach Map */}
+              <ReachMapSection
+                sectionNumber="02"
+                reachSummary={reachSummary}
+                chapters={chapters}
+                onJoinToday={() => openAuthModal('signup')}
+              />
 
-          <ChaptersSection
-            chapters={chapters}
-            onSubmitChapter={async (input) => {
-              const res = await submitChapterApplication(input);
-              setChapters((prev) => [res.directoryEntry, ...prev]);
-              void fetchSiteStats().then(setSiteStats).catch(() => {});
-              return res;
-            }}
-          />
+              {/* Officer Portal placed right below the Reach Map (Strictly hidden from public visitors & non-officer members) */}
+              {isOfficer && (
+                <OfficerPortalSection
+                  sectionNumber="03"
+                  currentUser={currentUser}
+                  onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
+                  onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
+                  onOpenEmailExplorer={() => setShowEmailExplorerModal(true)}
+                  onCatalogUpdated={loadPublicCatalog}
+                />
+              )}
 
-          <PartnershipsAndDonateSection
-            onSubmitPartnership={(input) => submitPartnershipRequest(input)}
-          />
-        </div>
+              <ChaptersSection
+                sectionNumber={fmtSec(3 + offset)}
+                chapters={chapters}
+                onSubmitChapter={async (input) => {
+                  const res = await submitChapterApplication(input);
+                  setChapters((prev) => [res.directoryEntry, ...prev]);
+                  void fetchSiteStats().then(setSiteStats).catch(() => {});
+                  return res;
+                }}
+              />
 
-        {/* 02. Events & Competitions */}
-        <div id="events-competitions" className="scroll-mt-32">
-          <UpcomingEventsSection
-            events={upcomingEvents}
-            currentUser={currentUser}
-            isAdmin={canManageEvents}
-            onSaveEvent={handleSaveEvent}
-            onDeleteEvent={handleDeleteEvent}
-            onSubmitEventPhotos={(category) => {
-              setSelectedProjectCategory(category);
-              document
-                .getElementById('member-portal')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-            onSubmitCompetitionEntry={(competitionEventId) => {
-              setSelectedCompetitionId(competitionEventId);
-              setSelectedProjectCategory('Short Research Article');
-              document
-                .getElementById('member-portal')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-          />
-        </div>
+              <PartnershipsAndDonateSection
+                partnershipsNumber={fmtSec(4 + offset)}
+                donateNumber={fmtSec(5 + offset)}
+                onSubmitPartnership={(input) => submitPartnershipRequest(input)}
+              />
 
-        {/* 03. Research & Submissions */}
-        <div id="research-submissions" className="scroll-mt-32">
-          <MemberHoursPortal
-            user={currentUser}
-            profile={profile}
-            isAdmin={isAdmin}
-            logs={hourLogs}
-            tracks={tracks}
-            chapters={chapters}
-            upcomingEvents={upcomingEvents}
-            selectedCategory={selectedProjectCategory}
-            onSelectCategory={(category) => setSelectedProjectCategory(category)}
-            selectedCompetitionId={selectedCompetitionId}
-            onSelectCompetitionId={(competitionId) => setSelectedCompetitionId(competitionId)}
-            isLoadingLogs={isLoadingLogs}
-            onOpenAuthModal={() => openAuthModal('signup')}
-            onOpenExistingMemberModal={() => openAuthModal('existing')}
-            onLogHours={handleLogHours}
-            onDeleteLog={handleDeleteLog}
-            onUpdateGoal={handleUpdateGoal}
-          />
+              {/* Events & Competitions */}
+              <div id="events-competitions" className="scroll-mt-36">
+                <UpcomingEventsSection
+                  sectionNumber={fmtSec(6 + offset)}
+                  events={upcomingEvents}
+                  currentUser={currentUser}
+                  isAdmin={canManageEvents}
+                  onSaveEvent={handleSaveEvent}
+                  onDeleteEvent={handleDeleteEvent}
+                  onSubmitEventPhotos={(category) => {
+                    setSelectedProjectCategory(category);
+                    document
+                      .getElementById('member-portal')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  onSubmitCompetitionEntry={(competitionEventId) => {
+                    setSelectedCompetitionId(competitionEventId);
+                    setSelectedProjectCategory('Short Research Article');
+                    document
+                      .getElementById('member-portal')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                />
+              </div>
 
-          <PublishedWorksSection
-            works={publishedWorks}
-            isAdmin={canUnpublishWorks}
-            onUnpublish={async (workId) => {
-              await unpublishWork(workId);
-              setPublishedWorks((prev) => prev.filter((w) => w.id !== workId));
-            }}
-          />
+              {/* Research & Submissions */}
+              <div id="research-submissions" className="scroll-mt-36">
+                <MemberHoursPortal
+                  sectionNumber={fmtSec(7 + offset)}
+                  user={currentUser}
+                  profile={profile}
+                  isAdmin={isAdmin}
+                  logs={hourLogs}
+                  tracks={tracks}
+                  chapters={chapters}
+                  upcomingEvents={upcomingEvents}
+                  selectedCategory={selectedProjectCategory}
+                  onSelectCategory={(category) => setSelectedProjectCategory(category)}
+                  selectedCompetitionId={selectedCompetitionId}
+                  onSelectCompetitionId={(competitionId) => setSelectedCompetitionId(competitionId)}
+                  isLoadingLogs={isLoadingLogs}
+                  onOpenAuthModal={() => openAuthModal('signup')}
+                  onOpenExistingMemberModal={() => openAuthModal('existing')}
+                  onLogHours={handleLogHours}
+                  onDeleteLog={handleDeleteLog}
+                  onUpdateGoal={handleUpdateGoal}
+                />
 
-          <CoursesSection
-            courses={courses}
-            isAdmin={isAdmin}
-            onSaveCourse={handleSaveCourse}
-            onDeleteCourse={handleDeleteCourse}
-          />
+                <PublishedWorksSection
+                  sectionNumber={fmtSec(8 + offset)}
+                  works={publishedWorks}
+                  isAdmin={canUnpublishWorks}
+                  onUnpublish={async (workId) => {
+                    await unpublishWork(workId);
+                    setPublishedWorks((prev) => prev.filter((w) => w.id !== workId));
+                  }}
+                />
 
-          <VolunteerSlideSection
-            tracks={tracks}
-            user={currentUser}
-            isAdmin={isAdmin}
-            siteMedia={siteMedia}
-            onSaveSiteMedia={handleSaveSiteMedia}
-            onResetSiteMedia={handleResetSiteMedia}
-            selectedCategory={selectedProjectCategory}
-            onSaveTrack={handleSaveTrack}
-            onSelectProjectCategory={(category) => setSelectedProjectCategory(category)}
-            onOpenEmailExplorer={() => setShowEmailExplorerModal(true)}
-            onSubmitSignup={async (input) => {
-              const res = await submitVolunteerSignup({
-                uid: firebaseUser?.uid || 'guest',
-                ...input,
-              });
-              await Promise.all([
-                refreshReachAndChapters(),
-                fetchSiteStats().then(setSiteStats).catch(() => {}),
-              ]);
-              return res;
-            }}
-          />
-        </div>
+                <CoursesSection
+                  sectionNumber={fmtSec(9 + offset)}
+                  courses={courses}
+                  isAdmin={isAdmin}
+                  onSaveCourse={handleSaveCourse}
+                  onDeleteCourse={handleDeleteCourse}
+                />
 
-        {/* 04. Games & Leaderboard */}
-        <div id="games-leaderboard" className="scroll-mt-32">
-          <GamesLeaderboardSection currentUser={currentUser} />
-        </div>
+                <VolunteerSlideSection
+                  sectionNumber={fmtSec(10 + offset)}
+                  tracks={tracks}
+                  user={currentUser}
+                  isAdmin={isAdmin}
+                  siteMedia={siteMedia}
+                  onSaveSiteMedia={handleSaveSiteMedia}
+                  onResetSiteMedia={handleResetSiteMedia}
+                  selectedCategory={selectedProjectCategory}
+                  onSaveTrack={handleSaveTrack}
+                  onSelectProjectCategory={(category) => setSelectedProjectCategory(category)}
+                  onSubmitSignup={async (input) => {
+                    const res = await submitVolunteerSignup({
+                      uid: firebaseUser?.uid || 'guest',
+                      ...input,
+                    });
+                    await Promise.all([
+                      refreshReachAndChapters(),
+                      fetchSiteStats().then(setSiteStats).catch(() => {}),
+                    ]);
+                    return res;
+                  }}
+                />
+              </div>
 
-        {/* 05. Fun Facts & Suggestions */}
-        <div id="fun-facts-suggestions" className="scroll-mt-32">
-          <SuggestionsSection
-            user={currentUser}
-            onSubmitSuggestion={(input: {
-              authorName: string;
-              authorEmail: string;
-              category: SuggestionCategory;
-              title: string;
-              details: string;
-              researchCitation: string;
-            }) =>
-              submitCommunitySuggestion({
-                uid: firebaseUser?.uid || 'guest',
-                ...input,
-              })
-            }
-          />
-        </div>
+              {/* Games & Leaderboard */}
+              <div id="games-leaderboard" className="scroll-mt-36">
+                <GamesLeaderboardSection
+                  sectionNumber={fmtSec(11 + offset)}
+                  currentUser={currentUser}
+                />
+              </div>
 
-        {/* 06. Officer Portal (Strictly hidden from public visitors & non-officer members) */}
-        {isOfficer && (
-          <OfficerPortalSection
-            currentUser={currentUser}
-            onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
-            onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
-            onCatalogUpdated={loadPublicCatalog}
-          />
-        )}
+              {/* Fun Facts & Suggestions */}
+              <div id="fun-facts-suggestions" className="scroll-mt-36">
+                <SuggestionsSection
+                  sectionNumber={fmtSec(12 + offset)}
+                  user={currentUser}
+                  onSubmitSuggestion={(input: {
+                    authorName: string;
+                    authorEmail: string;
+                    category: SuggestionCategory;
+                    title: string;
+                    details: string;
+                    researchCitation: string;
+                  }) =>
+                    submitCommunitySuggestion({
+                      uid: firebaseUser?.uid || 'guest',
+                      ...input,
+                    })
+                  }
+                />
+              </div>
+            </>
+          );
+        })()}
       </main>
 
       <footer className="bg-[#FFFFFF] border-t border-[#EBD8CE] py-10">
@@ -981,20 +1013,34 @@ export default function App() {
                 <a href="#reach-map" className="hover:text-[#1D1716]">
                   Reach Map
                 </a>
+                {isOfficer && (
+                  <a href="#officer-portal" className="hover:text-[#1D1716]">
+                    Officer Portal
+                  </a>
+                )}
                 <a href="#chapters" className="hover:text-[#1D1716]">
-                  Chapters
+                  Start a Chapter
                 </a>
                 <a href="#partnerships" className="hover:text-[#1D1716]">
                   Partnerships
                 </a>
+                <a href="#donate" className="hover:text-[#1D1716]">
+                  Donate
+                </a>
                 <a href="#events-competitions" className="hover:text-[#1D1716]">
                   Events &amp; Competitions
                 </a>
-                <a href="#research-submissions" className="hover:text-[#1D1716]">
-                  Research &amp; Submissions
+                <a href="#member-portal" className="hover:text-[#1D1716]">
+                  Member Portal
                 </a>
                 <a href="#published-works" className="hover:text-[#1D1716]">
                   Published Works
+                </a>
+                <a href="#courses" className="hover:text-[#1D1716]">
+                  Courses &amp; Textbook
+                </a>
+                <a href="#volunteer" className="hover:text-[#1D1716]">
+                  Volunteer Sign-Up
                 </a>
                 <a href="#games-leaderboard" className="hover:text-[#1D1716]">
                   Games &amp; Leaderboard
@@ -1002,11 +1048,6 @@ export default function App() {
                 <a href="#fun-facts-suggestions" className="hover:text-[#1D1716]">
                   Fun Facts &amp; Suggestions
                 </a>
-                {isOfficer && (
-                  <a href="#officer-portal" className="hover:text-[#1D1716]">
-                    Officer Portal
-                  </a>
-                )}
               </div>
 
               <div className="w-full sm:w-auto rounded-xl bg-[#FDF9F6] border border-[#EBD8CE] px-3.5 py-2.5 space-y-2 text-left sm:text-right">
@@ -1092,7 +1133,9 @@ export default function App() {
           events={upcomingEvents}
           siteMedia={siteMedia}
           directoryChapters={chapters}
-          onSaveEvent={handleSaveEvent}
+          onSaveEvent={async (evt) => {
+            await handleSaveEvent(evt);
+          }}
           onDeleteEvent={handleDeleteEvent}
           onSaveSiteMedia={handleSaveSiteMedia}
           onResetSiteMedia={handleResetSiteMedia}
@@ -1110,7 +1153,7 @@ export default function App() {
         onClose={() => setShowLegalModal(false)}
       />
 
-      {showEmailExplorerModal && (
+      {isOfficer && showEmailExplorerModal && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1121,15 +1164,13 @@ export default function App() {
             <div className="px-4 sm:px-6 py-4 border-b border-[#EBD8CE] flex items-center justify-between gap-3 bg-[#FFF9F6]">
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-widest text-[#801824]">
-                  Automated Outreach &amp; Template Variables
+                  Officer Only · Automated Outreach &amp; Template Variables
                 </p>
                 <h2
                   id="email-explorer-modal-title"
                   className="font-serif text-lg sm:text-2xl font-semibold text-[#1D1716]"
                 >
-                  All{' '}
-                  {EMAIL_TEMPLATE_CATALOG.filter((t) => t.channel !== 'Certificates').length}{' '}
-                  Automated Emails &amp; Live Template Variables
+                  All {EMAIL_TEMPLATE_CATALOG.length} Automated Emails &amp; Live Template Variables
                 </h2>
               </div>
               <button
@@ -1143,7 +1184,7 @@ export default function App() {
             </div>
             <div className="p-4 sm:p-6 overflow-y-auto flex-1">
               <EmailTemplatesExplorer
-                isAdmin={false}
+                isAdmin={isOfficer}
                 events={upcomingEvents}
               />
             </div>

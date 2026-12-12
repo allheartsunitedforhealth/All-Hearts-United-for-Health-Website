@@ -21,7 +21,13 @@ import type {
   UpcomingEvent,
   UpcomingEventStatus,
 } from '../types';
-import { submitSocialEventRsvp, uploadFounderMediaFile } from '../services/cardioStore';
+import {
+  notifyVolunteersForEvent,
+  submitSocialEventRsvp,
+  uploadFounderMediaFile,
+  type EventEmailBlastSummary,
+  type SaveUpcomingEventInput,
+} from '../services/cardioStore';
 import {
   classifyAndSortEvents,
   formatDaysAgo,
@@ -30,10 +36,13 @@ import {
 } from '../utils/cardioDomain';
 
 interface UpcomingEventsSectionProps {
+  sectionNumber?: string;
   events: UpcomingEvent[];
   currentUser?: AppSessionUser | null;
   isAdmin: boolean;
-  onSaveEvent: (event: Omit<UpcomingEvent, 'updatedAt'>) => Promise<void>;
+  onSaveEvent: (
+    event: SaveUpcomingEventInput
+  ) => Promise<void | { event: UpcomingEvent; emailNotification?: EventEmailBlastSummary }>;
   onDeleteEvent: (eventId: string) => Promise<void>;
   onSubmitEventPhotos?: (category: HourCategory) => void;
   onSubmitCompetitionEntry?: (competitionEventId: string) => void;
@@ -50,6 +59,7 @@ function toDatetimeLocalValue(iso: string): string {
 }
 
 export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
+  sectionNumber = '06',
   events,
   currentUser = null,
   isAdmin,
@@ -76,9 +86,13 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
   const [flyerUrl, setFlyerUrl] = useState('');
   const [flyerLink, setFlyerLink] = useState('');
   const [rsvpUrl, setRsvpUrl] = useState('');
+  const [notifyVolunteers, setNotifyVolunteers] = useState(true);
+  const [customEmailNote, setCustomEmailNote] = useState('');
   const [uploadingFlyer, setUploadingFlyer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [sendingBlastId, setSendingBlastId] = useState<string | null>(null);
 
   // Inline Social Event RSVP confirmation modal/drawer state
   const [activeRsvpEvent, setActiveRsvpEvent] = useState<UpcomingEvent | null>(null);
@@ -117,6 +131,8 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     setFlyerUrl('');
     setFlyerLink('');
     setRsvpUrl('');
+    setNotifyVolunteers(true);
+    setCustomEmailNote('');
     setEditorError(null);
     setShowEditor(true);
   };
@@ -132,6 +148,8 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     setFlyerUrl(evt.flyerUrl);
     setFlyerLink(evt.flyerLink);
     setRsvpUrl(evt.rsvpUrl);
+    setNotifyVolunteers(false);
+    setCustomEmailNote('');
     setEditorError(null);
     setShowEditor(true);
   };
@@ -174,7 +192,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
 
     setSaving(true);
     try {
-      await onSaveEvent({
+      const saveResult = await onSaveEvent({
         id: editingId || sanitizeId('event'),
         title,
         description,
@@ -185,7 +203,19 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
         flyerUrl,
         flyerLink,
         rsvpUrl,
+        notifyVolunteers,
+        customEmailNote: customEmailNote.trim() || undefined,
       });
+      const blast = saveResult?.emailNotification;
+      if (blast) {
+        setActionNotice(
+          blast.emailedCount > 0
+            ? `Saved "${title}" and emailed ${blast.emailedCount} volunteer(s) inviting them to participate!`
+            : `Saved "${title}". Prepared volunteer invitation (${blast.totalRecipients} opted-in recipient(s); ${blast.reason || 'configure SMTP to deliver live emails'}).`
+        );
+      } else {
+        setActionNotice(`Saved "${title}" to Upcoming Events & Competitions.`);
+      }
       setShowEditor(false);
     } catch (err) {
       setEditorError(
@@ -193,6 +223,25 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleBlastVolunteers = async (evt: UpcomingEvent) => {
+    setSendingBlastId(evt.id);
+    setActionNotice(null);
+    try {
+      const { emailNotification: blast } = await notifyVolunteersForEvent({ eventId: evt.id });
+      setActionNotice(
+        blast.emailedCount > 0
+          ? `Sent participation invitation for "${evt.title}" to ${blast.emailedCount} volunteer(s)!`
+          : `Prepared participation blast for "${evt.title}" (${blast.totalRecipients} opted-in volunteer(s); ${blast.reason || 'configure SMTP to send live email'}).`
+      );
+    } catch (err) {
+      setActionNotice(
+        err instanceof Error ? err.message : 'Unable to send volunteer event email.'
+      );
+    } finally {
+      setSendingBlastId(null);
     }
   };
 
@@ -250,23 +299,23 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     <section
       id="events"
       data-testid="events-section"
-      className="scroll-mt-20 py-12 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 sm:space-y-10">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium uppercase tracking-widest text-[#801824] mb-2">
-              02. Events &amp; Competitions
+            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+              {sectionNumber}. Events &amp; Competitions
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
               {classified.pastEvents.length > 0
-                ? 'Upcoming Community Events, Competitions & Archive'
-                : 'Upcoming Community Events & Competitions'}
+                ? 'Community Events, Competitions & Archive'
+                : 'Upcoming Events & Competitions'}
             </h2>
             <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
               {classified.closestUpcoming || classified.otherUpcoming.length > 0
-                ? 'Sign up for Social Events to receive a one-click "Confirm Attendance" email, or enter active Competitions right inside the Research & Submissions portal.'
-                : 'Check back soon for new chapter Social Events, Research Competitions, and live countdowns.'}
+                ? 'Sign up for social events below, or submit a competition entry directly in the Volunteer Hours section.'
+                : 'Check back soon for new chapter meetups, workshops, and research competitions.'}
             </p>
           </div>
 
@@ -281,6 +330,22 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
             </button>
           )}
         </div>
+
+        {actionNotice && (
+          <div
+            role="status"
+            className="p-3.5 rounded-xl bg-[#14532D]/10 border border-[#14532D]/25 text-xs font-medium text-[#14532D] flex items-center justify-between gap-3"
+          >
+            <span>{actionNotice}</span>
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              className="underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Inline Event / Competition Editor */}
         {showEditor && isAdmin && (
@@ -458,6 +523,40 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
               </div>
             </div>
 
+            <div className="p-3.5 rounded-xl bg-white border border-[#EBD8CE] space-y-2.5 text-xs">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notifyVolunteers}
+                  onChange={(e) => setNotifyVolunteers(e.target.checked)}
+                  className="mt-0.5 rounded border-[#EBD8CE] text-[#801824] focus:ring-[#801824]"
+                />
+                <span>
+                  <strong className="text-[#1D1716]">
+                    Automatically email opted-in volunteers &amp; members to participate
+                  </strong>{' '}
+                  <span className="text-[#5E514C]">
+                    (Sends an event participation invite with quick RSVP/competition details as soon as you publish.)
+                  </span>
+                </span>
+              </label>
+              {notifyVolunteers && (
+                <div>
+                  <label htmlFor="evt-email-note" className="block font-semibold text-[#1D1716] mb-1">
+                    Optional Participation Note for Volunteers
+                  </label>
+                  <input
+                    id="evt-email-note"
+                    type="text"
+                    value={customEmailNote}
+                    onChange={(e) => setCustomEmailNote(e.target.value)}
+                    placeholder="e.g. Earn 1.5 volunteer hours by attending or inviting friends!"
+                    className="w-full px-3 py-1.5 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                  />
+                </div>
+              )}
+            </div>
+
             {editorError && (
               <p role="alert" className="text-xs text-[#801824] font-medium">
                 {editorError}
@@ -481,24 +580,20 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
             className="bg-[#FFF9F6] border-2 border-[#801824] rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
           >
             <div className="lg:col-span-8 space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-1 bg-[#801824] text-white text-[11px] font-mono font-semibold uppercase tracking-wider rounded-md">
-                  Next Up · Closest Event
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                <span className="font-semibold text-[#801824]">
+                  Next Up
                 </span>
-                <span
-                  className={`px-2.5 py-1 text-[11px] font-mono font-semibold uppercase tracking-wider rounded-md border ${
-                    classified.closestUpcoming.eventType === 'Competition'
-                      ? 'bg-[#FFF5F8] border-[#C93262]/40 text-[#801824]'
-                      : 'bg-white border-[#EBD8CE] text-[#1D1716]'
-                  }`}
-                >
+                <span aria-hidden="true" className="text-[#C8B2A7]">·</span>
+                <span className="font-medium text-[#1D1716]">
                   {classified.closestUpcoming.eventType || 'Social Event'}
                 </span>
+                <span aria-hidden="true" className="text-[#C8B2A7]">·</span>
                 <span
                   data-testid="event-countdown-badge"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#FFF0E7] border border-[#F7B99B] text-[#801824] text-xs font-mono font-semibold rounded-md tabular-nums"
+                  className="inline-flex items-center gap-1.5 text-[#5E514C] font-medium tabular-nums"
                 >
-                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Clock className="w-3.5 h-3.5 text-[#801824]" aria-hidden="true" />
                   <span>{formatEventCountdown(classified.closestUpcoming.eventDateTime, nowMs)}</span>
                 </span>
               </div>
@@ -570,6 +665,19 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                 )}
                 {isAdmin && (
                   <>
+                    <button
+                      type="button"
+                      disabled={sendingBlastId === classified.closestUpcoming!.id}
+                      onClick={() => void handleBlastVolunteers(classified.closestUpcoming!)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#801824] rounded-lg hover:bg-[#FFF0E7] disabled:opacity-60"
+                    >
+                      <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {sendingBlastId === classified.closestUpcoming!.id
+                          ? 'Sending...'
+                          : 'Email Volunteers'}
+                      </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEditEvent(classified.closestUpcoming!)}
@@ -649,31 +757,30 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                   >
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold uppercase tracking-wider border ${
-                              isSoon
-                                ? 'bg-white border-[#F7B99B] text-[#801824]'
-                                : 'bg-[#FFF0E7] border-[#F7B99B] text-[#801824] tabular-nums'
-                            }`}
-                          >
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-semibold text-[#801824] tabular-nums">
                             {isSoon
-                              ? 'Coming Soon'
+                              ? 'Coming soon'
                               : formatEventCountdown(evt.eventDateTime, nowMs)}
                           </span>
-                          <span
-                            className={`px-2 py-1 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
-                              evtTag === 'Competition'
-                                ? 'bg-[#FFF5F8] border-[#C93262]/40 text-[#801824]'
-                                : 'bg-white border-[#EBD8CE] text-[#1D1716]'
-                            }`}
-                          >
+                          <span aria-hidden="true" className="text-[#C8B2A7]">·</span>
+                          <span className="font-medium text-[#5E514C]">
                             {evtTag}
                           </span>
                         </div>
 
                         {isAdmin && (
                           <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={sendingBlastId === evt.id}
+                              onClick={() => void handleBlastVolunteers(evt)}
+                              aria-label={`Email volunteers about ${evt.title}`}
+                              title="Email volunteers about this event"
+                              className="p-1.5 bg-white border border-[#EBD8CE] rounded text-[#801824] hover:bg-[#FFF0E7] disabled:opacity-60"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => openEditEvent(evt)}

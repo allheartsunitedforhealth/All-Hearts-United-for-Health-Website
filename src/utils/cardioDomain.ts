@@ -245,6 +245,15 @@ const US_STATE_ABBREVS: Record<string, string> = {
   wisconsin: 'WI', wyoming: 'WY', 'district of columbia': 'DC',
 };
 
+const OFFICIAL_50_US_STATES = new Set<string>(
+  Object.values(US_STATE_ABBREVS).filter((abbr) => abbr !== 'DC')
+);
+
+export function isOfficial50UsState(stateAbbrOrName: string): boolean {
+  const abbr = normalizeStateName(stateAbbrOrName).toUpperCase();
+  return OFFICIAL_50_US_STATES.has(abbr);
+}
+
 export function normalizeStateName(raw: string): string {
   const cleaned = String(raw || '').replace(/\.+$/, '').trim();
   if (!cleaned) return '';
@@ -328,32 +337,38 @@ export function computeGeographicReach(params: {
   chapters?: ChapterDirectoryEntry[];
 }): GeographicReachSummary {
   const countries = new Set<string>(BASELINE_COUNTRIES);
-  const states = new Set<string>(BASELINE_STATES);
+  const states = new Set<string>(
+    BASELINE_STATES.filter((st) => OFFICIAL_50_US_STATES.has(st))
+  );
 
   for (const entry of params.reachEntries || []) {
     const c = normalizeCountryName(entry.country);
     const s = normalizeStateName(entry.state);
     if (c) countries.add(c);
-    if (s && (!c || c === 'USA')) states.add(s);
+    if (s && (!c || c === 'USA') && OFFICIAL_50_US_STATES.has(s)) {
+      states.add(s);
+    }
   }
 
   for (const signup of params.signups || []) {
     const c = normalizeCountryName(signup.country);
     const s = normalizeStateName(signup.state);
     if (c) countries.add(c);
-    if (s && c === 'USA') states.add(s);
+    if (s && c === 'USA' && OFFICIAL_50_US_STATES.has(s)) states.add(s);
   }
 
   for (const member of params.members || []) {
     const c = member.country ? normalizeCountryName(member.country) : '';
     const s = member.state ? normalizeStateName(member.state) : '';
     if (c) countries.add(c);
-    if (s && c === 'USA') states.add(s);
+    if (s && c === 'USA' && OFFICIAL_50_US_STATES.has(s)) states.add(s);
     if (member.location && (!member.country || !member.state)) {
       const parsed = parseLocationString(member.location);
       if (parsed.valid) {
         countries.add(parsed.country);
-        if (parsed.country === 'USA') states.add(parsed.state);
+        if (parsed.country === 'USA' && OFFICIAL_50_US_STATES.has(parsed.state)) {
+          states.add(parsed.state);
+        }
       }
     }
   }
@@ -363,7 +378,7 @@ export function computeGeographicReach(params: {
       const c = ch.country ? normalizeCountryName(ch.country) : '';
       const s = ch.state ? normalizeStateName(ch.state) : '';
       if (c) countries.add(c);
-      if (s && c === 'USA') states.add(s);
+      if (s && c === 'USA' && OFFICIAL_50_US_STATES.has(s)) states.add(s);
     }
   }
 

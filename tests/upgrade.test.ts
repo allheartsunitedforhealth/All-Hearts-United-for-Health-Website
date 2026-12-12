@@ -8,6 +8,7 @@ import {
   canAccessExecutiveAdmin,
   canAccessFunFactPortal,
   canAccessResearchPublishingPortal,
+  canCreateOrManageEvents,
   canManageEventAttendance,
   canReviewSubmissionCategory,
   canReviewSuggestionCategory,
@@ -16,7 +17,10 @@ import {
   resolveOfficerRole,
 } from '../src/utils/rbac.ts';
 import { makeMemberJoinId } from '../src/utils/cardioDomain.ts';
-import { getVisibleTocSections } from '../src/components/PageTableOfContents.tsx';
+import {
+  getVisibleTocSections,
+  ORDERED_TOC_SECTIONS,
+} from '../src/components/PageTableOfContents.tsx';
 import { issueActionToken, resetServerStoreForTests } from '../server/store.ts';
 import { createAppServer } from '../server.ts';
 
@@ -50,6 +54,12 @@ test('RBAC role resolution and portal permissions enforce exact officer boundari
   assert.equal(canReviewSubmissionCategory('research_publisher', 'Digital Graphic Design'), false);
   assert.equal(canReviewSuggestionCategory('research_publisher', 'Research-Backed Fun Fact'), true);
   assert.equal(canReviewSuggestionCategory('research_publisher', 'Community Event Idea'), false);
+
+  // All officers can create & manage events and volunteer outreach
+  assert.equal(canCreateOrManageEvents('executive_admin'), true);
+  assert.equal(canCreateOrManageEvents('research_publisher'), true);
+  assert.equal(canCreateOrManageEvents('volunteer_coordinator'), true);
+  assert.equal(canCreateOrManageEvents('member'), false);
 
   // Yuvi & Vini: General Volunteer Hours, Suggestions, Event Attendance ONLY
   assert.equal(canAccessResearchPublishingPortal('volunteer_coordinator'), false);
@@ -816,13 +826,135 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
         'Austin, TX, USA'
       );
     }
+    // 13. All officers (including Nikhil) can add events, accept & adjust Event Ideas, auto-email volunteers, and send automated test emails to themselves
+    const volunteerSeedNotify = await api('/api/notify', {
+      method: 'POST',
+      body: {
+        channel: 'Volunteer & Research Sign-ups',
+        subject: '[Volunteer Sign-Up] Opted In Volunteer',
+        senderName: 'Opted In Volunteer',
+        senderEmail: 'opted.in.volunteer@example.org',
+        summary: 'Signed up for Social Event Attendance updates.',
+        fields: {
+          location: 'Plano, TX, USA',
+          selectedActivities: 'Social Event Attendance',
+          biweeklyEmailOptIn: true,
+          eventReminderOptIn: true,
+        },
+      },
+    });
+    assert.equal(volunteerSeedNotify.status, 200);
+
+    const eventIdeaRes = await api('/api/notify', {
+      method: 'POST',
+      body: {
+        channel: 'Community Suggestions',
+        subject: '[Community Event Idea] Heartbeat Trivia & Card Workshop',
+        senderName: 'Creative Member',
+        senderEmail: 'creative.member@example.org',
+        summary: 'Host an interactive heart anatomy trivia night plus virtual hospital card making.',
+        fields: {
+          category: 'Community Event Idea',
+          title: 'Heartbeat Trivia & Card Workshop',
+          details: 'Host an interactive heart anatomy trivia night plus virtual hospital card making.',
+        },
+      },
+    });
+    assert.equal(eventIdeaRes.status, 200);
+
+    const nikhilDashForEvents = await api('/api/officer/dashboard-data', { token: nikhilToken });
+    assert.equal(nikhilDashForEvents.status, 200);
+    const nikhilCaps = nikhilDashForEvents.json?.capabilities as { canCreateOrManageEvents?: boolean };
+    assert.equal(nikhilCaps.canCreateOrManageEvents, true);
+    const nikhilEventIdeas = (nikhilDashForEvents.json?.eventIdeas as Array<{ id: string; title: string }>) || [];
+    const targetIdea = nikhilEventIdeas.find((i) => i.title === 'Heartbeat Trivia & Card Workshop');
+    assert.ok(targetIdea);
+
+    // Regular members are blocked from creating events or running officer test emails
+    const memberCreateBlocked = await api('/api/events', {
+      method: 'POST',
+      token: memberToken,
+      body: {
+        title: 'Unauthorized Member Event',
+        description: 'Should fail.',
+        status: 'coming_soon',
+      },
+    });
+    assert.equal(memberCreateBlocked.status, 403);
+
+    const memberTestBlocked = await api('/api/test-email', {
+      method: 'POST',
+      token: memberToken,
+      body: { templateType: 'full_test_run' },
+    });
+    assert.equal(memberTestBlocked.status, 403);
+
+    // Nikhil adopts & adjusts the Community Event Idea into a live event with volunteer email notification
+    const nikhilAdoptCreate = await api('/api/events', {
+      method: 'POST',
+      token: nikhilToken,
+      body: {
+        title: 'Heartbeat Trivia & Hospital Card Night (Adjusted)',
+        description: 'Open to all chapters! Earn 1.5 service hours.',
+        location: 'Zoom Community Room',
+        eventDateTime: '2027-08-20T19:00:00Z',
+        status: 'scheduled',
+        eventType: 'Social Event',
+        notifyVolunteers: true,
+        adoptedSuggestionId: targetIdea.id,
+        customEmailNote: 'Bring a friend!',
+      },
+    });
+    assert.equal(nikhilAdoptCreate.status, 200);
+    const adoptedPayload = nikhilAdoptCreate.json as {
+      ok: boolean;
+      event: { id: string; title: string };
+      adoptedSuggestion?: { id: string; status: string };
+      emailNotification?: { totalRecipients: number; recipientEmails?: string[] };
+    };
+    assert.equal(adoptedPayload.ok, true);
+    assert.equal(adoptedPayload.adoptedSuggestion?.status, 'adopted');
+    assert.ok((adoptedPayload.emailNotification?.totalRecipients || 0) >= 1);
+    assert.ok(
+      (adoptedPayload.emailNotification?.recipientEmails || []).includes('opted.in.volunteer@example.org')
+    );
+
+    // On-demand volunteer blast for existing event works for any officer
+    const manualBlast = await api('/api/events/notify-volunteers', {
+      method: 'POST',
+      token: viniToken,
+      body: { eventId: adoptedPayload.event.id },
+    });
+    assert.equal(manualBlast.status, 200);
+    assert.ok(
+      (((manualBlast.json?.emailNotification as { totalRecipients?: number } | undefined)
+        ?.totalRecipients) || 0) >= 1
+    );
+
+    // Every officer can trigger a test email run defaulting to their own signed-in email
+    const nikhilSelfTest = await api('/api/test-email', {
+      method: 'POST',
+      token: nikhilToken,
+      body: { templateType: 'full_test_run' },
+    });
+    assert.equal(nikhilSelfTest.status, 200);
+    assert.equal(nikhilSelfTest.json?.recipientEmail, 'nikhilvallurupalli@gmail.com');
+    assert.ok(String(nikhilSelfTest.json?.previewSubject || '').includes('All Automated Emails Verified'));
+
+    const viniSelfTest = await api('/api/test-email', {
+      method: 'POST',
+      token: viniToken,
+      body: { templateType: 'event_opportunity_preview' },
+    });
+    assert.equal(viniSelfTest.status, 200);
+    assert.equal(viniSelfTest.json?.recipientEmail, 'viniha1.sutariya@gmail.com');
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
-test('makeMemberJoinId produces deterministic non-PII IDs and TOC hides Officer Portal from public', () => {
+test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Officer Portal right after Reach Map while hiding from public', () => {
   const idA = makeMemberJoinId('Friend.Member@gmail.com');
   const idB = makeMemberJoinId('  friend.member@gmail.com  ');
   const idC = makeMemberJoinId('another.person@example.org');
@@ -833,8 +965,50 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC hides Officer 
 
   const publicSections = getVisibleTocSections(false);
   assert.equal(publicSections.some((s) => s.id === 'officer-portal'), false);
+  assert.deepEqual(
+    publicSections.map((s) => `${s.number}:${s.id}`),
+    [
+      '01:home',
+      '02:reach-map',
+      '03:chapters',
+      '04:partnerships',
+      '05:donate',
+      '06:events-competitions',
+      '07:member-portal',
+      '08:published-works',
+      '09:courses',
+      '10:volunteer',
+      '11:games-leaderboard',
+      '12:fun-facts-suggestions',
+    ]
+  );
+
   const officerSections = getVisibleTocSections(true);
   assert.equal(officerSections.some((s) => s.id === 'officer-portal'), true);
+  assert.deepEqual(
+    officerSections.map((s) => `${s.number}:${s.id}`),
+    [
+      '01:home',
+      '02:reach-map',
+      '03:officer-portal',
+      '04:chapters',
+      '05:partnerships',
+      '06:donate',
+      '07:events-competitions',
+      '08:member-portal',
+      '09:published-works',
+      '10:courses',
+      '11:volunteer',
+      '12:games-leaderboard',
+      '13:fun-facts-suggestions',
+    ]
+  );
+  const reachMapIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'reach-map');
+  const officerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'officer-portal');
+  const eventsIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'events-competitions');
+  assert.ok(reachMapIdx >= 0);
+  assert.equal(officerIdx, reachMapIdx + 1);
+  assert.ok(officerIdx < eventsIdx);
 });
 
 
