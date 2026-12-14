@@ -196,14 +196,14 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
               <span className="inline-flex items-center gap-2 whitespace-nowrap">
                 <span
                   aria-hidden="true"
-                  className="w-3.5 h-3.5 rounded-xs bg-[#801824] border border-[#63111B]"
+                  className="w-3.5 h-3.5 rounded-xs bg-[#E24A77] border border-[#C93262]"
                 />
                 <span>Reached ({reachSummary.countryCount} / {reachSummary.stateCount})</span>
               </span>
               <span className="inline-flex items-center gap-2 whitespace-nowrap">
                 <span
                   aria-hidden="true"
-                  className="w-3.5 h-3.5 rounded-xs bg-[#EFE0D8] border border-[#D9C0B4]"
+                  className="w-3.5 h-3.5 rounded-xs bg-[#F3E2E7] border border-[#DFC0CA]"
                 />
                 <span>Not reached yet</span>
               </span>
@@ -230,7 +230,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                   onClick={() => setViewMode(opt.id)}
                   className={`flex-1 sm:flex-initial px-3 py-2 min-h-[40px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap text-center ${
                     viewMode === opt.id
-                      ? 'bg-[#801824] text-white'
+                      ? 'bg-[#C93262] text-white'
                       : 'text-[#5E514C] hover:text-[#1D1716]'
                   }`}
                 >
@@ -302,25 +302,25 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
         >
           {(viewMode === 'both' || viewMode === 'world') && (
             <div className="bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden flex flex-col">
-              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF9F6] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF5F8] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 shrink-0">
-                  <Globe2 className="w-4 h-4 text-[#801824] shrink-0" aria-hidden="true" />
+                  <Globe2 className="w-4 h-4 text-[#C93262] shrink-0" aria-hidden="true" />
                   <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
                     Global Reach Map
                   </h3>
                 </div>
-                <span className="font-mono text-xs font-semibold text-[#801824] tabular-nums whitespace-nowrap">
+                <span className="font-mono text-xs font-semibold text-[#B83260] tabular-nums whitespace-nowrap">
                   {reachSummary.countryCount}{' '}
                   {reachSummary.countryCount === 1 ? 'country' : 'countries'} colored
                 </span>
               </div>
 
-              <div className="p-4 sm:p-5 flex-1 flex items-center justify-center bg-[#FFF9F6]/50">
+              <div className="p-4 sm:p-5 flex-1 flex items-center justify-center bg-[#FFF9FB]">
                 <svg
                   viewBox="0 0 700 370"
                   role="img"
                   data-testid="world-reach-svg"
-                  aria-label={`World map with ${reachSummary.countryCount} reached countries colored crimson`}
+                  aria-label={`World map with ${reachSummary.countryCount} reached countries colored pink`}
                   className="w-full h-auto max-h-[380px] select-none"
                 >
                   {worldPaths.map((country) => {
@@ -347,11 +347,11 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                         fill={
                           reached
                             ? isSelected
-                              ? '#5D1019'
-                              : '#801824'
+                              ? '#B82856'
+                              : '#E24A77'
                             : isSelected
-                              ? '#DEC6BA'
-                              : '#EFE0D8'
+                              ? '#DFBFC9'
+                              : '#F3E2E7'
                         }
                         stroke={isSelected ? '#1D1716' : '#FFFFFF'}
                         strokeWidth={isSelected ? 1.5 : 0.65}
@@ -387,24 +387,24 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
 
           {(viewMode === 'both' || viewMode === 'us') && (
             <div className="bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden flex flex-col">
-              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF9F6] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EBD8CE] bg-[#FFF5F8] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 shrink-0">
-                  <MapPin className="w-4 h-4 text-[#801824] shrink-0" aria-hidden="true" />
+                  <MapPin className="w-4 h-4 text-[#C93262] shrink-0" aria-hidden="true" />
                   <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
                     United States Reach Map
                   </h3>
                 </div>
-                <span className="font-mono text-xs font-semibold text-[#801824] tabular-nums whitespace-nowrap">
+                <span className="font-mono text-xs font-semibold text-[#B83260] tabular-nums whitespace-nowrap">
                   {reachSummary.stateCount} / 50 states colored
                 </span>
               </div>
 
-              <div className="p-4 sm:p-5 flex-1 flex items-center justify-center bg-[#FFF9F6]/50">
+              <div className="p-4 sm:p-5 flex-1 flex items-center justify-center bg-[#FFF9FB]">
                 <svg
                   viewBox="0 0 975 610"
                   role="img"
                   data-testid="us-reach-svg"
-                  aria-label={`United States map with ${reachSummary.stateCount} reached states colored crimson`}
+                  aria-label={`United States map with ${reachSummary.stateCount} reached states colored pink`}
                   className="w-full h-auto max-h-[380px] select-none"
                 >
                   {usPaths.map((st) => {
@@ -430,11 +430,11 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                         fill={
                           reached
                             ? isSelected
-                              ? '#5D1019'
-                              : '#801824'
+                              ? '#B82856'
+                              : '#E24A77'
                             : isSelected
-                              ? '#DEC6BA'
-                              : '#EFE0D8'
+                              ? '#DFBFC9'
+                              : '#F3E2E7'
                         }
                         stroke={isSelected ? '#1D1716' : '#FFFFFF'}
                         strokeWidth={isSelected ? 2.4 : 1.05}
@@ -494,14 +494,14 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                       onClick={() => handleSelectCountry(country)}
                       className={`px-3.5 py-2.5 min-h-[44px] rounded-lg border text-left text-xs font-semibold transition-colors flex items-center justify-between gap-2 ${
                         isActive
-                          ? 'bg-[#801824] border-[#801824] text-white'
-                          : 'bg-[#FFF9F6] border-[#EBD8CE] text-[#1D1716] hover:border-[#801824]'
+                          ? 'bg-[#C93262] border-[#C93262] text-white'
+                          : 'bg-[#FFF9FB] border-[#EBD8CE] text-[#1D1716] hover:border-[#C93262]'
                       }`}
                     >
                       <span className="truncate">{country}</span>
                       <span
                         className={`text-[10px] font-mono uppercase tracking-wider shrink-0 ${
-                          isActive ? 'text-white/85' : 'text-[#801824]'
+                          isActive ? 'text-white/85' : 'text-[#C93262]'
                         }`}
                       >
                         Active
@@ -517,7 +517,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                 <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
                   U.S. States Reached
                 </h3>
-                <span className="font-mono text-xs font-semibold text-[#801824] tabular-nums">
+                <span className="font-mono text-xs font-semibold text-[#B83260] tabular-nums">
                   {reachSummary.stateCount} / 50
                 </span>
               </div>
@@ -534,8 +534,8 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                       onClick={() => handleSelectState(row.abbr)}
                       className={`px-3 py-2 min-h-[44px] rounded-lg border text-left transition-colors ${
                         isActive
-                          ? 'bg-[#801824] border-[#801824] text-white'
-                          : 'bg-[#FFF9F6] border-[#EBD8CE] text-[#1D1716] hover:border-[#801824]'
+                          ? 'bg-[#C93262] border-[#C93262] text-white'
+                          : 'bg-[#FFF9FB] border-[#EBD8CE] text-[#1D1716] hover:border-[#C93262]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
@@ -545,7 +545,7 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                         {row.chapters.length > 0 && (
                           <span
                             className={`text-[10px] font-medium ${
-                              isActive ? 'text-white/90' : 'text-[#801824]'
+                              isActive ? 'text-white/90' : 'text-[#C93262]'
                             }`}
                           >
                             Chapter
