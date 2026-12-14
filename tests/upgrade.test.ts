@@ -1127,10 +1127,10 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
       '04:partnerships',
       '05:donate',
       '06:events-competitions',
-      '07:member-portal',
-      '08:published-works',
-      '09:courses',
-      '10:volunteer',
+      '07:volunteer',
+      '08:member-portal',
+      '09:published-works',
+      '10:courses',
       '11:games-leaderboard',
       '12:fun-facts-suggestions',
     ]
@@ -1148,10 +1148,10 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
       '05:partnerships',
       '06:donate',
       '07:events-competitions',
-      '08:member-portal',
-      '09:published-works',
-      '10:courses',
-      '11:volunteer',
+      '08:volunteer',
+      '09:member-portal',
+      '10:published-works',
+      '11:courses',
       '12:games-leaderboard',
       '13:fun-facts-suggestions',
     ]
@@ -1159,9 +1159,12 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
   const reachMapIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'reach-map');
   const officerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'officer-portal');
   const eventsIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'events-competitions');
+  const volunteerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'volunteer');
+  const memberPortalIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'member-portal');
   assert.ok(reachMapIdx >= 0);
   assert.equal(officerIdx, reachMapIdx + 1);
   assert.ok(officerIdx < eventsIdx);
+  assert.equal(memberPortalIdx, volunteerIdx + 1);
 });
 
 

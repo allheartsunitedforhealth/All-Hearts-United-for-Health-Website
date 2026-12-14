@@ -635,18 +635,21 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
   return (
     <section
       id="member-portal"
-      className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
           <div className="max-w-2xl">
-            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] mb-2 tabular-nums">
               {sectionNumber}. Volunteer Hours &amp; Submissions
             </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
+            <h2
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
+              style={{ textWrap: 'balance' }}
+            >
               Submit Projects &amp; Track Your Service Hours
             </h2>
-            <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
+            <p className="mt-2.5 text-sm sm:text-base text-[#5E514C] leading-relaxed">
               Submit your completed projects across any of our 10 service categories. Submissions are checked against category guidelines and added to your volunteer record, with helpful follow-up notes emailed if anything needs adjusting.
             </p>
           </div>
@@ -893,7 +896,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                         onClick={() => onSelectCategory?.(activeAllotment.category)}
                         className="w-full sm:w-auto px-3.5 py-2.5 min-h-[44px] inline-flex items-center justify-center bg-white border border-[#EBD8CE] text-[#1D1716] text-xs font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors text-center"
                       >
-                        View Full Tutorial ↓
+                        View Full Tutorial ↑
                       </a>
                     </div>
                   </div>

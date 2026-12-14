@@ -283,20 +283,23 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
   return (
     <section
       id="chapters"
-      className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10 sm:space-y-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
           {/* Left Column: Simple Chapter Directory */}
           <div className="lg:col-span-6 space-y-6">
             <div>
-              <p className="text-xs font-semibold text-[#801824] mb-1.5">
+              <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] mb-2 tabular-nums">
                 {sectionNumber}. Start a Chapter
               </p>
-              <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
+              <h2
+                className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
+                style={{ textWrap: 'balance' }}
+              >
                 Bring All Hearts United to Your School or City
               </h2>
-              <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
+              <p className="mt-2.5 text-sm sm:text-base text-[#5E514C] leading-relaxed">
                 Start a high school, university, or community chapter where you live. Share your faculty or community sponsor details and outreach ideas below.
               </p>
             </div>
@@ -342,12 +345,12 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
                           </p>
                         </div>
                         <span
-                          className={`text-xs font-mono font-semibold uppercase tracking-wider px-2.5 py-1 rounded-md border ${
+                          className={`text-xs font-mono font-semibold uppercase tracking-wider shrink-0 ${
                             chapter.status === 'approved'
-                              ? 'bg-[#14532D]/8 border-[#14532D]/25 text-[#14532D]'
+                              ? 'text-[#14532D]'
                               : chapter.status === 'declined'
-                                ? 'bg-[#FDF2EC] border-[#EBD8CE] text-[#5E514C]'
-                                : 'bg-[#FFF0E7] border-[#F7B99B] text-[#801824]'
+                                ? 'text-[#5E514C]'
+                                : 'text-[#801824]'
                           }`}
                         >
                           {chapter.status === 'approved'
@@ -704,7 +707,7 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
 
             {/* Live Branded Brochure Preview */}
             <div className="lg:col-span-7 border border-[#EBD8CE] rounded-2xl overflow-hidden shadow-xs bg-white">
-              <div className="bg-gradient-to-r from-[#801824] to-[#C93262] text-white p-6 space-y-1.5">
+              <div className="bg-gradient-to-r from-[#6D131D] to-[#982032] text-white p-6 space-y-1.5">
                 <p className="text-[11px] font-mono uppercase tracking-widest text-white/90">
                   All Hearts United for Health · Official Chapter Proposal
                 </p>

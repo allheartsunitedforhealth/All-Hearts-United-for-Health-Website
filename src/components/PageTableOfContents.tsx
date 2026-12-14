@@ -10,16 +10,16 @@ export const ORDERED_TOC_SECTIONS: TocSection[] = [
   { id: 'home', number: '01', label: 'Home' },
   { id: 'reach-map', number: '02', label: 'Reach Map' },
   { id: 'officer-portal', number: '03', label: 'Officer Portal' },
-  { id: 'chapters', number: '04', label: 'Start a Chapter' },
+  { id: 'chapters', number: '04', label: 'Chapters' },
   { id: 'partnerships', number: '05', label: 'Partnerships' },
   { id: 'donate', number: '06', label: 'Donate' },
-  { id: 'events-competitions', number: '07', label: 'Events & Competitions' },
-  { id: 'member-portal', number: '08', label: 'Member Portal' },
-  { id: 'published-works', number: '09', label: 'Published Works' },
-  { id: 'courses', number: '10', label: 'Courses & Textbook' },
-  { id: 'volunteer', number: '11', label: 'Volunteer Sign-Up' },
-  { id: 'games-leaderboard', number: '12', label: 'Games & Leaderboard' },
-  { id: 'fun-facts-suggestions', number: '13', label: 'Fun Facts & Suggestions' },
+  { id: 'events-competitions', number: '07', label: 'Events' },
+  { id: 'volunteer', number: '08', label: 'Volunteer Sign-Up' },
+  { id: 'member-portal', number: '09', label: 'Volunteer Hours' },
+  { id: 'published-works', number: '10', label: 'Published Works' },
+  { id: 'courses', number: '11', label: 'Courses' },
+  { id: 'games-leaderboard', number: '12', label: 'Arcade' },
+  { id: 'fun-facts-suggestions', number: '13', label: 'Suggestions' },
 ];
 
 export function getVisibleTocSections(isOfficer: boolean): TocSection[] {
@@ -51,7 +51,7 @@ export const PageTableOfContents: React.FC<PageTableOfContentsProps> = ({
       if (visibleSections.length === 0) return;
 
       // Account for sticky navbar + TOC bar height
-      const scrollThreshold = 170;
+      const scrollThreshold = 155;
       let currentId = visibleSections[0].id;
 
       // If scrolled near the very bottom of the page, highlight the last visible section
@@ -98,9 +98,9 @@ export const PageTableOfContents: React.FC<PageTableOfContentsProps> = ({
       aria-label="Page table of contents"
       className="sticky top-16 z-30 bg-[#FFFFFF]/95 backdrop-blur-sm border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-1 lg:flex-wrap overflow-x-auto no-scrollbar snap-x">
-        <span className="text-xs font-medium text-[#5E514C] whitespace-nowrap shrink-0 mr-2">
-          Sections
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto no-scrollbar snap-x">
+        <span className="font-mono text-[11px] uppercase tracking-widest text-[#7A6B66] whitespace-nowrap shrink-0 pr-2 mr-1 border-r border-[#EBD8CE]">
+          Index
         </span>
         {visibleSections.map((sec) => {
           const isActive = activeId === sec.id;
@@ -110,18 +110,18 @@ export const PageTableOfContents: React.FC<PageTableOfContentsProps> = ({
               href={`#${sec.id}`}
               onClick={() => setActiveId(sec.id)}
               aria-current={isActive ? 'location' : undefined}
-              className={`snap-start inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`snap-start inline-flex items-center gap-1.5 px-2.5 py-2 text-xs border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 isActive
-                  ? 'bg-[#FDF2EC] text-[#801824] font-semibold'
-                  : 'text-[#5E514C] hover:text-[#1D1716] hover:bg-[#FAF5F2]'
+                  ? 'border-[#801824] text-[#801824] font-semibold bg-[#FFF9F6]'
+                  : 'border-transparent text-[#5E514C] hover:text-[#1D1716] hover:bg-[#FAF5F2]'
               }`}
             >
               <span
-                className={`tabular-nums text-[11px] ${
+                className={`font-mono tabular-nums text-[11px] ${
                   isActive ? 'text-[#801824]' : 'text-[#7A6B66]'
                 }`}
               >
-                {sec.number}.
+                {sec.number}
               </span>
               <span>{sec.label}</span>
             </a>

@@ -412,19 +412,22 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
   return (
     <section
       id="volunteer"
-      className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FDF2EC] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 sm:space-y-10">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] mb-2 tabular-nums">
               {sectionNumber}. Volunteer Opportunities &amp; Sign-Up
             </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
+            <h2
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
+              style={{ textWrap: 'balance' }}
+            >
               Volunteer Guides, Activity Rules &amp; Sign-Up
             </h2>
-            <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Pick an activity below to view tutorials, hour guidelines, and safety notes. Once you finish a project, submit it in the Volunteer Hours section above to earn hours.
+            <p className="mt-2.5 text-sm sm:text-base text-[#5E514C] leading-relaxed">
+              Pick an activity below to view tutorials, hour guidelines, and safety notes. Once you finish a project, submit it in the Volunteer Hours section right below to earn hours.
             </p>
           </div>
 
@@ -467,21 +470,21 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
         {/* Volunteering's Own Dedicated Table of Contents */}
         <div
           data-testid="volunteer-toc"
-          className="bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-6"
+          className="bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden shadow-xs"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 mb-4 border-b border-[#EBD8CE]">
+          <div className="px-4 sm:px-6 py-4 bg-[#FFF9F6] border-b border-[#EBD8CE] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ListOrdered className="w-4 h-4 text-[#801824]" aria-hidden="true" />
               <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
-                Volunteer &amp; Research Table of Contents (10 Activities)
+                Volunteer &amp; Research Index (10 Activities)
               </h3>
             </div>
             <p className="text-xs text-[#5E514C]">
-              Select any task to load its How-To tutorial, rules &amp; restrictions
+              Select any task to load its How-To tutorial, rules &amp; restrictions below
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:gap-px bg-[#EBD8CE]">
             {ACTIVITY_ALLOTMENTS.map((item, idx) => {
               const isSelected = focusedActivity === item.category;
               return (
@@ -489,26 +492,28 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                   key={item.category}
                   type="button"
                   onClick={() => handleSelectTocActivity(item.category)}
-                  className={`text-left p-3.5 rounded-xl border transition-colors flex flex-col justify-between gap-2 ${
+                  className={`text-left px-4 sm:px-5 py-3.5 transition-colors flex items-start justify-between gap-4 ${
                     isSelected
-                      ? 'bg-[#FFF0E7] border-[#801824] text-[#1D1716]'
-                      : 'bg-[#FFF9F6] border-[#EBD8CE] hover:border-[#801824]/50 text-[#1D1716]'
+                      ? 'bg-[#FFF0E7] text-[#1D1716]'
+                      : 'bg-white hover:bg-[#FFF9F6] text-[#1D1716]'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-mono text-xs text-[#801824] font-semibold tabular-nums">
-                      {String(idx + 1).padStart(2, '0')}.
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="font-mono text-xs text-[#801824] font-semibold tabular-nums pt-0.5 shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
                     </span>
-                    <span className="font-mono text-[11px] font-semibold text-[#5E514C] whitespace-nowrap">
-                      {item.allotmentLabel}
-                    </span>
+                    <div className="min-w-0">
+                      <p className={`text-sm font-semibold leading-snug ${isSelected ? 'text-[#801824]' : 'text-[#1D1716]'}`}>
+                        {item.category}
+                      </p>
+                      <p className="text-xs text-[#5E514C] mt-0.5 leading-relaxed">
+                        {item.description}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm font-semibold leading-snug">{item.category}</p>
-                    <p className="text-xs text-[#5E514C] mt-1 leading-relaxed">
-                      {item.description}
-                    </p>
-                  </div>
+                  <span className="font-mono text-[11px] font-semibold text-[#5E514C] whitespace-nowrap shrink-0 pt-0.5 tabular-nums">
+                    {item.allotmentLabel}
+                  </span>
                 </button>
               );
             })}
@@ -752,7 +757,7 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                         onClick={() => onSelectProjectCategory(focusedActivity)}
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#801824] hover:underline underline-offset-4"
                       >
-                        <span>Submit Finished Project for Hours (AI-Checked) &rarr;</span>
+                        <span>Submit Finished Project for Hours (AI-Checked) &darr;</span>
                       </a>
                     </div>
                   )}
@@ -954,9 +959,9 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                   One unified, 100% free sign-up for all volunteer &amp; research projects. Pick multiple activities or choose <strong>No Preference</strong>. Submitting records your state &amp; country reach and sets up your opportunity alerts automatically.
                 </p>
                 <p className="mt-2 p-2.5 bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[11px] text-[#5E514C]">
-                  <strong className="text-[#1D1716]">Already a member?</strong> You do not need to re-submit this form—scroll to the{' '}
+                  <strong className="text-[#1D1716]">Already a member?</strong> You do not need to re-submit this form—scroll right below to the{' '}
                   <a href="#member-portal" className="font-semibold text-[#801824] hover:underline">
-                    Member Project &amp; Hour Portal
+                    Volunteer Hours &amp; Member Portal
                   </a>{' '}
                   and sign in to log projects directly.
                 </p>
@@ -1059,10 +1064,8 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                           </span>
                         </span>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold whitespace-nowrap shrink-0 ${
-                            isRemoteAnytime
-                              ? 'bg-[#FDF2EC] text-[#801824] border border-[#EBD8CE]'
-                              : 'bg-[#FFF0E7] text-[#1D1716] border border-[#F7B99B]'
+                          className={`text-[11px] font-mono font-medium whitespace-nowrap shrink-0 pt-0.5 ${
+                            isRemoteAnytime ? 'text-[#801824]' : 'text-[#5E514C]'
                           }`}
                         >
                           {isRemoteAnytime ? 'Remote · Anytime' : 'Event Date'}

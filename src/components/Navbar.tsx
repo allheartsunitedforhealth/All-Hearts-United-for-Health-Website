@@ -20,10 +20,10 @@ const MOBILE_NAV_LINKS = [
   { href: '#partnerships', label: 'Partnerships' },
   { href: '#donate', label: 'Donate' },
   { href: '#events-competitions', label: 'Events & Competitions' },
-  { href: '#member-portal', label: 'Member Portal' },
+  { href: '#volunteer', label: 'Volunteer Sign-Up' },
+  { href: '#member-portal', label: 'Volunteer Hours' },
   { href: '#published-works', label: 'Published Works' },
   { href: '#courses', label: 'Courses & Textbook' },
-  { href: '#volunteer', label: 'Volunteer Sign-Up' },
   { href: '#games-leaderboard', label: 'Games & Leaderboard' },
   { href: '#fun-facts-suggestions', label: 'Fun Facts & Suggestions' },
 ];
@@ -65,7 +65,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               href="#officer-portal"
               className="text-[#801824] font-semibold hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
-              Officer Portal ★
+              Officer Portal
             </a>
           )}
           <a
@@ -75,16 +75,22 @@ export const Navbar: React.FC<NavbarProps> = ({
             Events
           </a>
           <a
-            href="#research-submissions"
+            href="#volunteer"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Submissions
+            Volunteer
+          </a>
+          <a
+            href="#member-portal"
+            className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          >
+            Hours Portal
           </a>
           <a
             href="#games-leaderboard"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Games
+            Arcade
           </a>
           <a
             href="#fun-facts-suggestions"

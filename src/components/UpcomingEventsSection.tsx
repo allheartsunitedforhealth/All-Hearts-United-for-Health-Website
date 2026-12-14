@@ -299,20 +299,23 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     <section
       id="events"
       data-testid="events-section"
-      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 sm:space-y-10">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="max-w-2xl">
-            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] mb-2 tabular-nums">
               {sectionNumber}. Events &amp; Competitions
             </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
+            <h2
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
+              style={{ textWrap: 'balance' }}
+            >
               {classified.pastEvents.length > 0
                 ? 'Community Events, Competitions & Archive'
                 : 'Upcoming Events & Competitions'}
             </h2>
-            <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
+            <p className="mt-2.5 text-sm sm:text-base text-[#5E514C] leading-relaxed">
               {classified.closestUpcoming || classified.otherUpcoming.length > 0
                 ? 'Sign up for social events below, or submit a competition entry directly in the Volunteer Hours section.'
                 : 'Check back soon for new chapter meetups, workshops, and research competitions.'}
@@ -577,7 +580,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
         {classified.closestUpcoming && (
           <article
             data-testid="featured-upcoming-event"
-            className="bg-[#FFF9F6] border-2 border-[#801824] rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
+            className="bg-[#FFF9F6] border border-[#D8B4A6] shadow-sm rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
           >
             <div className="lg:col-span-8 space-y-3">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
@@ -949,7 +952,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="px-2 py-0.5 bg-white border border-[#EBD8CE] rounded text-[11px] font-mono font-semibold text-[#5E514C] tabular-nums">
+                      <span className="text-[11px] font-mono font-semibold text-[#801824] tabular-nums">
                         {formatDaysAgo(evt.eventDateTime, nowMs)}
                       </span>
                       {isAdmin && (

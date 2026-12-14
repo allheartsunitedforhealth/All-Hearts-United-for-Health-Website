@@ -129,7 +129,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         {dailyFact && (
           <div
             data-testid="daily-fun-fact"
-            className="mb-5 sm:mb-7 border-y border-[#EBD8CE] bg-[#FDF8F5] px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-lg"
+            className="mb-6 sm:mb-8 border border-[#EBD8CE] bg-[#FDF8F5] px-4 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-5 rounded-xl"
           >
             <div className="space-y-1 max-w-4xl">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#5E514C]">
@@ -172,7 +172,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               <div className="flex items-center gap-3">
                 <BrandLogo className="w-11 h-11" />
                 <div className="text-xs text-[#5E514C]">
-                  <p className="font-semibold text-[#801824]">
+                  <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] tabular-nums">
                     {sectionNumber}. All Hearts United
                   </p>
                   <p className="mt-0.5">
@@ -304,7 +304,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
 
           <div className="order-first lg:order-last lg:col-span-5 flex flex-col gap-3">
-            <figure className="relative flex-1 flex flex-col bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden">
+            <figure className="relative flex-1 flex flex-col bg-white border border-[#EBD8CE] rounded-2xl overflow-hidden shadow-xs">
               {!imgFailed ? (
                 isVideoHero ? (
                   <video

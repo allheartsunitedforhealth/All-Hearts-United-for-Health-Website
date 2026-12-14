@@ -90,14 +90,17 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
   };
 
   return (
-    <section id="suggestions" className="scroll-mt-36 py-12 sm:py-20 bg-[#FDF2EC]">
+    <section id="suggestions" className="scroll-mt-32 py-14 sm:py-20 bg-[#FDF2EC]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 items-start">
           <div className="lg:col-span-5 space-y-4">
-            <p className="text-xs font-semibold text-[#801824]">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] tabular-nums">
               {sectionNumber}. Fun Facts &amp; Suggestions
             </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
+            <h2
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
+              style={{ textWrap: 'balance' }}
+            >
               Suggest Fun Facts, Events &amp; Volunteer Ideas
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">

@@ -897,49 +897,10 @@ export default function App() {
                 />
               </div>
 
-              {/* Research & Submissions */}
-              <div id="research-submissions" className="scroll-mt-36">
-                <MemberHoursPortal
-                  sectionNumber={fmtSec(7 + offset)}
-                  user={currentUser}
-                  profile={profile}
-                  isAdmin={isAdmin}
-                  logs={hourLogs}
-                  tracks={tracks}
-                  chapters={chapters}
-                  upcomingEvents={upcomingEvents}
-                  selectedCategory={selectedProjectCategory}
-                  onSelectCategory={(category) => setSelectedProjectCategory(category)}
-                  selectedCompetitionId={selectedCompetitionId}
-                  onSelectCompetitionId={(competitionId) => setSelectedCompetitionId(competitionId)}
-                  isLoadingLogs={isLoadingLogs}
-                  onOpenAuthModal={() => openAuthModal('signup')}
-                  onOpenExistingMemberModal={() => openAuthModal('existing')}
-                  onLogHours={handleLogHours}
-                  onDeleteLog={handleDeleteLog}
-                  onUpdateGoal={handleUpdateGoal}
-                />
-
-                <PublishedWorksSection
-                  sectionNumber={fmtSec(8 + offset)}
-                  works={publishedWorks}
-                  isAdmin={canUnpublishWorks}
-                  onUnpublish={async (workId) => {
-                    await unpublishWork(workId);
-                    setPublishedWorks((prev) => prev.filter((w) => w.id !== workId));
-                  }}
-                />
-
-                <CoursesSection
-                  sectionNumber={fmtSec(9 + offset)}
-                  courses={courses}
-                  isAdmin={isAdmin}
-                  onSaveCourse={handleSaveCourse}
-                  onDeleteCourse={handleDeleteCourse}
-                />
-
+              {/* Volunteer Hub: Opportunities, Tutorials, Sign-Up & Service Hours Together */}
+              <div id="volunteer-hub" className="scroll-mt-28">
                 <VolunteerSlideSection
-                  sectionNumber={fmtSec(10 + offset)}
+                  sectionNumber={fmtSec(7 + offset)}
                   tracks={tracks}
                   user={currentUser}
                   isAdmin={isAdmin}
@@ -960,6 +921,48 @@ export default function App() {
                     ]);
                     return res;
                   }}
+                />
+
+                <MemberHoursPortal
+                  sectionNumber={fmtSec(8 + offset)}
+                  user={currentUser}
+                  profile={profile}
+                  isAdmin={isAdmin}
+                  logs={hourLogs}
+                  tracks={tracks}
+                  chapters={chapters}
+                  upcomingEvents={upcomingEvents}
+                  selectedCategory={selectedProjectCategory}
+                  onSelectCategory={(category) => setSelectedProjectCategory(category)}
+                  selectedCompetitionId={selectedCompetitionId}
+                  onSelectCompetitionId={(competitionId) => setSelectedCompetitionId(competitionId)}
+                  isLoadingLogs={isLoadingLogs}
+                  onOpenAuthModal={() => openAuthModal('signup')}
+                  onOpenExistingMemberModal={() => openAuthModal('existing')}
+                  onLogHours={handleLogHours}
+                  onDeleteLog={handleDeleteLog}
+                  onUpdateGoal={handleUpdateGoal}
+                />
+              </div>
+
+              {/* Published Research & Learning Resources */}
+              <div id="research-submissions" className="scroll-mt-28">
+                <PublishedWorksSection
+                  sectionNumber={fmtSec(9 + offset)}
+                  works={publishedWorks}
+                  isAdmin={canUnpublishWorks}
+                  onUnpublish={async (workId) => {
+                    await unpublishWork(workId);
+                    setPublishedWorks((prev) => prev.filter((w) => w.id !== workId));
+                  }}
+                />
+
+                <CoursesSection
+                  sectionNumber={fmtSec(10 + offset)}
+                  courses={courses}
+                  isAdmin={isAdmin}
+                  onSaveCourse={handleSaveCourse}
+                  onDeleteCourse={handleDeleteCourse}
                 />
               </div>
 
@@ -1034,17 +1037,17 @@ export default function App() {
                 <a href="#events-competitions" className="hover:text-[#1D1716]">
                   Events &amp; Competitions
                 </a>
+                <a href="#volunteer" className="hover:text-[#1D1716]">
+                  Volunteer Sign-Up
+                </a>
                 <a href="#member-portal" className="hover:text-[#1D1716]">
-                  Member Portal
+                  Volunteer Hours
                 </a>
                 <a href="#published-works" className="hover:text-[#1D1716]">
                   Published Works
                 </a>
                 <a href="#courses" className="hover:text-[#1D1716]">
                   Courses &amp; Textbook
-                </a>
-                <a href="#volunteer" className="hover:text-[#1D1716]">
-                  Volunteer Sign-Up
                 </a>
                 <a href="#games-leaderboard" className="hover:text-[#1D1716]">
                   Games &amp; Leaderboard

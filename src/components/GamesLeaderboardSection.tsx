@@ -1232,18 +1232,21 @@ export const GamesLeaderboardSection: React.FC<GamesLeaderboardSectionProps> = (
     <section
       id="pink-game"
       data-testid="games-leaderboard-section"
-      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFF5F8] border-t border-b border-[#F5C6D6]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FFF5F8] border-b border-[#F5C6D6]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-semibold text-[#B83260] mb-1.5">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#B83260] mb-2 tabular-nums">
               {sectionNumber}. Heart Health Arcade &amp; Leaderboard
             </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#2D141C]">
+            <h2
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#2D141C]"
+              style={{ textWrap: 'balance' }}
+            >
               Take a Break &amp; Play the Pink Arcade
             </h2>
-            <p className="mt-2 text-sm sm:text-base text-[#6E4452] leading-relaxed">
+            <p className="mt-2.5 text-sm sm:text-base text-[#6E4452] leading-relaxed">
               Done logging hours or reading? Unwind with four quick mini-games—just type a nickname (no password needed) to save your scores on the leaderboard.
             </p>
           </div>

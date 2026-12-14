@@ -170,22 +170,22 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
     <section
       id="reach-map"
       data-testid="reach-map-section"
-      className="scroll-mt-36 py-12 sm:py-16 bg-[#FFFFFF] border-b border-[#EBD8CE]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FFFFFF] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         {/* Header & Segmented Controls */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-semibold text-[#801824] mb-1.5">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] mb-2 tabular-nums">
               {sectionNumber}. Community Reach
             </p>
             <h2
-              className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]"
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
               style={{ textWrap: 'balance' }}
             >
               Where Our Members &amp; Chapters Are
             </h2>
-            <p className="mt-2 text-sm sm:text-base text-[#5E514C] leading-relaxed">
+            <p className="mt-2.5 text-sm sm:text-base text-[#5E514C] leading-relaxed">
               Countries and U.S. states fill in on the map as volunteers, members, and local chapters join from each area.
             </p>
           </div>
@@ -500,11 +500,12 @@ export const ReachMapSection: React.FC<ReachMapSectionProps> = ({
                     >
                       <span className="truncate">{country}</span>
                       <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-xs shrink-0 ${
-                          isActive ? 'bg-white' : 'bg-[#801824]'
+                        className={`text-[10px] font-mono uppercase tracking-wider shrink-0 ${
+                          isActive ? 'text-white/85' : 'text-[#801824]'
                         }`}
-                      />
+                      >
+                        Active
+                      </span>
                     </button>
                   );
                 })}

@@ -79,16 +79,19 @@ export const PartnershipsAndDonateSection: React.FC<
   return (
     <section
       id="partnerships"
-      className="scroll-mt-36 py-12 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12 sm:space-y-16">
         {/* Partnerships Request Intake */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
           <div className="lg:col-span-5 space-y-5">
-            <p className="text-xs font-semibold text-[#801824]">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] tabular-nums">
               {partnershipsNumber}. Partnerships
             </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
+            <h2
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
+              style={{ textWrap: 'balance' }}
+            >
               Partner With Us
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
@@ -235,10 +238,10 @@ export const PartnershipsAndDonateSection: React.FC<
         {/* Donate Section */}
         <div
           id="donate"
-          className="scroll-mt-36 bg-[#FFF3EB] border border-[#EBD8CE] rounded-xl p-5 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+          className="scroll-mt-32 bg-[#FFF3EB] border border-[#EBD8CE] rounded-xl p-5 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
         >
           <div className="space-y-2 max-w-2xl">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#801824]">
+            <div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-widest text-[#801824] tabular-nums">
               <HeartHandshake className="w-4 h-4" aria-hidden="true" />
               <span>{donateNumber}. Support &amp; Donations</span>
             </div>

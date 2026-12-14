@@ -949,16 +949,19 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     <section
       id="officer-portal"
       data-testid="officer-portal-section"
-      className="scroll-mt-36 py-14 sm:py-20 bg-[#FFF9F6] border-t border-[#EBD8CE]"
+      className="scroll-mt-32 py-14 sm:py-20 bg-[#FFF9F6] border-b border-[#EBD8CE]"
     >
       <span id="founder-view" className="sr-only" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-3xl space-y-2">
-            <p className="text-xs font-semibold text-[#801824]">
+            <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] tabular-nums">
               {sectionNumber}. Officer Portal
             </p>
-            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1D1716]">
+            <h2
+              className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#1D1716]"
+              style={{ textWrap: 'balance' }}
+            >
               Officer Workspace &amp; Review Queue
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
