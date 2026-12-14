@@ -17,6 +17,7 @@ import {
   resolveOfficerAccount,
   resolveOfficerRole,
 } from './rbac';
+import { parseLocationString } from './cardioDomain';
 
 let inMemoryServerSessionToken: string | null = null;
 const VISITOR_ID_STORAGE_KEY = 'ahu_visitor_id_v1';
@@ -476,6 +477,12 @@ export async function registerServerEmailUser(params: {
 
   const preMatch = findPreRegisteredMember(norm);
   const officerMatch = resolveOfficerAccount(norm, DEFAULT_OFFICER_ROSTER);
+  const parsedLoc = parseLocationString(params.location || '');
+  if (!existing && !preMatch && !officerMatch && !parsedLoc.valid) {
+    throw new Error(
+      'Please enter your City, State, and Country (e.g. Dallas, TX, United States) to create a new member account.'
+    );
+  }
   const passwordDigest = await hashLocalPassword(params.password);
   const acc: LocalStaticAccount = {
     id: existing?.id || `loc_${Date.now().toString(36)}`,
@@ -492,7 +499,11 @@ export async function registerServerEmailUser(params: {
     preRegistered: Boolean(preMatch || existing?.preRegistered),
     memberNumber: preMatch?.memberNumber || existing?.memberNumber,
     track: params.track || existing?.track || 'Community Outreach',
-    location: params.location?.trim() || existing?.location || preMatch?.location || '',
+    location:
+      (parsedLoc.valid ? parsedLoc.formatted : '') ||
+      existing?.location ||
+      preMatch?.location ||
+      '',
     createdAtIso: existing?.createdAtIso || new Date().toISOString(),
     lastLoginAtIso: new Date().toISOString(),
   };
@@ -508,6 +519,7 @@ export async function setServerMemberPassword(params: {
   password: string;
   displayName?: string;
   verificationCode?: string;
+  location?: string;
 }): Promise<AppSessionUser> {
   let res: Response | null = null;
   try {
@@ -548,6 +560,12 @@ export async function setServerMemberPassword(params: {
   const preMatch = findPreRegisteredMember(norm);
   const officerMatch = resolveOfficerAccount(norm, DEFAULT_OFFICER_ROSTER);
   const role = resolveOfficerRole(existing?.email || norm, DEFAULT_OFFICER_ROSTER);
+  const parsedLoc = parseLocationString(params.location || '');
+  if (!existing && !preMatch && !officerMatch && !parsedLoc.valid) {
+    throw new Error(
+      'Please enter your City, State, and Country (e.g. Dallas, TX, United States) to create a new member account.'
+    );
+  }
   if (existing?.passwordDigest && role !== 'member') {
     const matched = await verifyLocalPassword(params.password, existing.passwordDigest);
     if (!matched) {
@@ -572,7 +590,11 @@ export async function setServerMemberPassword(params: {
     preRegistered: Boolean(preMatch || existing?.preRegistered),
     memberNumber: preMatch?.memberNumber || existing?.memberNumber,
     track: existing?.track || 'Community Outreach',
-    location: existing?.location || preMatch?.location || '',
+    location:
+      (parsedLoc.valid ? parsedLoc.formatted : '') ||
+      existing?.location ||
+      preMatch?.location ||
+      '',
     createdAtIso: existing?.createdAtIso || new Date().toISOString(),
     lastLoginAtIso: new Date().toISOString(),
   };
@@ -664,6 +686,7 @@ export async function verifyEmailCodeLogin(params: {
   email: string;
   code: string;
   displayName?: string;
+  location?: string;
 }): Promise<AppSessionUser> {
   const res = await fetch('/api/auth/verify-code', {
     method: 'POST',

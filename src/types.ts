@@ -59,6 +59,7 @@ export interface HourLog {
   opportunityTitle: string;
   category: HourCategory;
   hours: number;
+  requestedHours?: number;
   date: string;
   loggedAtIso?: string;
   supervisor: string;
@@ -626,5 +627,14 @@ export interface AdminSignInDiagnosticResult {
   summary: string;
 }
 
-
-
+export interface OfficerMemberContact {
+  id: string;
+  displayName: string;
+  email: string;
+  altEmails: string[];
+  location: string;
+  track?: MemberTrack;
+  role: OfficerRole;
+  signupSource: string;
+  createdAtIso?: string;
+}

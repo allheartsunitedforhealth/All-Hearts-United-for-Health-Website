@@ -67,6 +67,7 @@ import {
   SEED_UPCOMING_EVENTS,
   SEED_VOLUNTEER_TRACKS,
 } from './data/seedCatalog';
+import { FUN_FACT_BANK } from './data/funFactBank';
 import type {
   AppSessionUser,
   ChapterDirectoryEntry,
@@ -143,7 +144,10 @@ export default function App() {
   const [chapters, setChapters] = useState<ChapterDirectoryEntry[]>(SEED_APPROVED_CHAPTERS);
   const [courses, setCourses] = useState<CourseItem[]>(SEED_COURSES);
   const [tracks, setTracks] = useState<VolunteerTrack[]>(SEED_VOLUNTEER_TRACKS);
-  const [funFacts, setFunFacts] = useState<FunFact[]>(SEED_FUN_FACTS);
+  const [funFacts, setFunFacts] = useState<FunFact[]>(() => [
+    ...SEED_FUN_FACTS,
+    ...FUN_FACT_BANK,
+  ]);
   const [upcomingEvents, setUpcomingEvents] = useState<UpcomingEvent[]>(
     SEED_UPCOMING_EVENTS
   );
@@ -366,7 +370,7 @@ export default function App() {
     setTracks(mergeVolunteerTracks(remoteTracks));
 
     const factByText = new Map<string, FunFact>();
-    for (const f of [...SEED_FUN_FACTS, ...remoteFacts, ...serverFacts]) {
+    for (const f of [...SEED_FUN_FACTS, ...FUN_FACT_BANK, ...remoteFacts, ...serverFacts]) {
       const key = f.fact.trim().toLowerCase();
       if (key) factByText.set(key, f);
     }
@@ -1117,6 +1121,7 @@ export default function App() {
           setAuthError(null);
           dismissWelcomeModal();
           void fetchSiteStats().then(setSiteStats).catch(() => {});
+          void refreshReachAndChapters();
         }}
         onRedirectSignIn={handleGoogleRedirectAuth}
         inIframe={isEmbeddedIframe()}

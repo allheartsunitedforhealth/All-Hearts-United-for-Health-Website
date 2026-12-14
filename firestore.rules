@@ -75,7 +75,7 @@ service cloud.firestore {
 
     function isValidHourLog(data) {
       return data.keys().hasAll(['id', 'uid', 'memberName', 'opportunityTitle', 'category', 'hours', 'date', 'supervisor', 'notes', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'uid', 'memberName', 'submitterEmail', 'opportunityTitle', 'category', 'hours', 'date', 'supervisor', 'notes', 'projectUrl', 'submissionText', 'instagramOptIn', 'publicationConsent', 'copyrightTermsAccepted', 'aiVerdict', 'aiFeedback', 'violatedRules', 'attachedFileNames', 'attachmentCount', 'competitionEventId', 'competitionTitle', 'aiOverview', 'automatedFlags', 'suggestedDenialReasons', 'meritsVolunteerHours', 'reviewedByOfficerName', 'reviewedByOfficerEmail', 'reviewedByOfficerRole', 'reviewedAtIso', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'memberName', 'submitterEmail', 'opportunityTitle', 'category', 'hours', 'requestedHours', 'date', 'supervisor', 'notes', 'projectUrl', 'submissionText', 'instagramOptIn', 'publicationConsent', 'copyrightTermsAccepted', 'aiVerdict', 'aiFeedback', 'violatedRules', 'attachedFileNames', 'attachmentCount', 'competitionEventId', 'competitionTitle', 'aiOverview', 'automatedFlags', 'suggestedDenialReasons', 'meritsVolunteerHours', 'reviewedByOfficerName', 'reviewedByOfficerEmail', 'reviewedByOfficerRole', 'reviewedAtIso', 'officerDecisionNote', 'status', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.uid)
         && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
@@ -93,7 +93,8 @@ service cloud.firestore {
           'Social Event Attendance',
           'Cardiac Crusades AED Mapping'
         ]
-        && data.hours is number && data.hours > 0 && data.hours <= 24
+        && data.hours is number && data.hours >= 0 && data.hours <= 2000
+        && (!('requestedHours' in data) || (data.requestedHours is number && data.requestedHours > 0 && data.requestedHours <= 2000))
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.supervisor is string && data.supervisor.size() <= 80
         && data.notes is string && data.notes.size() <= 400
@@ -118,6 +119,7 @@ service cloud.firestore {
         && (!('reviewedByOfficerEmail' in data) || (data.reviewedByOfficerEmail is string && data.reviewedByOfficerEmail.size() <= 120))
         && (!('reviewedByOfficerRole' in data) || (data.reviewedByOfficerRole is string && data.reviewedByOfficerRole.size() <= 60))
         && (!('reviewedAtIso' in data) || (data.reviewedAtIso is string && data.reviewedAtIso.size() <= 40))
+        && (!('officerDecisionNote' in data) || (data.officerDecisionNote is string && data.officerDecisionNote.size() <= 500))
         && data.status in ['pending', 'verified', 'denied']
         && data.createdAt is timestamp;
     }
@@ -271,7 +273,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 100
-        && data.authorEmail is string && data.authorEmail.size() <= 120
+        && data.authorEmail is string && data.authorEmail.size() >= 3 && data.authorEmail.size() <= 120
         && data.category in ['Research-Backed Fun Fact', 'Community Event Idea', 'Volunteer Catalog Addition']
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
         && data.details is string && data.details.size() >= 6 && data.details.size() <= 800
@@ -415,7 +417,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['totalHoursLogged', 'updatedAt']) &&
           incoming().memberCount == existing().memberCount &&
           incoming().totalHoursLogged > existing().totalHoursLogged &&
-          incoming().totalHoursLogged <= existing().totalHoursLogged + 24 &&
+          incoming().totalHoursLogged <= existing().totalHoursLogged + 2000 &&
           exists(/databases/$(database)/documents/members/$(request.auth.uid))
         )
       );
@@ -441,7 +443,7 @@ service cloud.firestore {
           ) || (
             incoming().diff(existing()).affectedKeys().hasOnly(['totalHours', 'updatedAt']) &&
             incoming().totalHours >= 0 &&
-            incoming().totalHours <= existing().totalHours + 24
+            incoming().totalHours <= existing().totalHours + 2000
           )
         );
       allow delete: if isAdmin();
@@ -454,13 +456,14 @@ service cloud.firestore {
       allow create: if isVerifiedUser() && isValidId(logId) && isValidHourLog(incoming())
         && incoming().id == logId
         && incoming().uid == request.auth.uid
+        && incoming().hours > 0
         && incoming().status in ['pending', 'verified', 'denied']
         && incoming().createdAt == request.time;
       allow update: if isAdmin() && isValidId(logId) && isValidHourLog(incoming())
         && incoming().id == existing().id
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'aiVerdict', 'aiFeedback', 'violatedRules', 'aiOverview', 'automatedFlags', 'suggestedDenialReasons', 'meritsVolunteerHours', 'reviewedByOfficerName', 'reviewedByOfficerEmail', 'reviewedByOfficerRole', 'reviewedAtIso']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hours', 'requestedHours', 'officerDecisionNote', 'aiVerdict', 'aiFeedback', 'violatedRules', 'aiOverview', 'automatedFlags', 'suggestedDenialReasons', 'meritsVolunteerHours', 'reviewedByOfficerName', 'reviewedByOfficerEmail', 'reviewedByOfficerRole', 'reviewedAtIso']);
       allow delete: if isVerifiedUser() && isValidId(logId) && (resource.data.uid == request.auth.uid || isAdmin());
     }
 

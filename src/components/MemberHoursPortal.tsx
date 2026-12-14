@@ -11,6 +11,8 @@ import {
   FileText,
   FlaskConical,
   Image as ImageIcon,
+  Lightbulb,
+  Mail,
   MapPin,
   Paperclip,
   Plus,
@@ -43,8 +45,10 @@ import {
   getMilestoneSummary,
   isWebsitePublishOptIn,
   isWritingResearchCategory,
+  MAX_REQUESTED_HOURS_PER_ENTRY,
   MILESTONE_THRESHOLDS,
   PUBLISHING_TERMS_AND_CONDITIONS,
+  RESEARCH_TOPIC_IDEAS,
   validateHourLogInput,
 } from '../utils/cardioDomain';
 import { classifyAndSortEvents } from '../utils/cardioDomain';
@@ -399,7 +403,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
     const current = Number.isFinite(base) && base >= 0 ? base : 0;
     const next = Math.max(
       0.25,
-      Math.min(24, Math.round((current + delta) * 100) / 100)
+      Math.min(MAX_REQUESTED_HOURS_PER_ENTRY, Math.round((current + delta) * 100) / 100)
     );
     setRequestedHours(String(next));
   };
@@ -1033,6 +1037,23 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                         style={{ width: `${stats.goalProgressPercent}%` }}
                       />
                     </div>
+                    {!profile?.location && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#801824]">
+                        <span>Add your City, State, and Country so your chapter region shows on our reach map.</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGoalInput(String(profile?.goalHours || 40));
+                            setTrackInput(profile?.track || 'Community Outreach');
+                            setLocationInput('');
+                            setEditingGoal(true);
+                          }}
+                          className="font-semibold underline underline-offset-4 hover:text-[#63111B]"
+                        >
+                          Add Location
+                        </button>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <form
@@ -1205,6 +1226,26 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                   </span>
                 </div>
 
+                {user && (
+                  <div
+                    data-testid="submitting-as-banner"
+                    className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] flex items-start gap-2.5 text-xs"
+                  >
+                    <Mail className="w-4 h-4 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#1D1716] truncate">
+                        Submitting as: {profile?.displayName || user.displayName || 'Heart Member'} ·{' '}
+                        <span className="font-mono text-[#801824]">
+                          {user.email || profile?.email}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[#5E514C] mt-0.5 leading-relaxed">
+                        Your name and signed-in email are attached automatically so officers know who submitted this and can follow up.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label htmlFor="log-category" className="block text-xs font-semibold text-[#1D1716] mb-1.5">
                     Activity Category &amp; Hour Allotment (10 Categories)
@@ -1277,6 +1318,58 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                   </div>
                 )}
 
+                {isWritingCategory && (
+                  <div
+                    data-testid="research-topic-ideas-panel"
+                    className="p-3.5 bg-[#FFF5F8] border border-[#F5C6D6] rounded-xl space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#801824]">
+                        <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Research &amp; Essay Topic Ideas ({category})</span>
+                      </p>
+                      <span className="text-[11px] text-[#5E514C]">Click to autofill title</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 max-h-56 overflow-y-auto pr-1">
+                      {RESEARCH_TOPIC_IDEAS.filter((t) => t.category === category).map((topic) => (
+                        <div
+                          key={topic.id}
+                          className="p-2.5 bg-white border border-[#EBD8CE] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#1D1716] leading-snug">
+                              {topic.title}
+                            </p>
+                            <p className="text-[11px] text-[#5E514C] mt-0.5 leading-relaxed">
+                              {topic.angle}{' '}
+                              <span className="text-[#801824] font-medium">
+                                Sources: {topic.suggestedSources}
+                              </span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpportunityTitle(topic.title.slice(0, 120));
+                              if (!notes.trim()) {
+                                setNotes(
+                                  `Focus: ${topic.angle} Suggested sources: ${topic.suggestedSources}`.slice(
+                                    0,
+                                    390
+                                  )
+                                );
+                              }
+                            }}
+                            className="shrink-0 px-2.5 py-1.5 bg-[#801824] text-white text-[11px] font-semibold rounded-md hover:bg-[#63111B] transition-colors"
+                          >
+                            Use Topic
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label htmlFor="log-activity" className="block text-xs font-semibold text-[#1D1716] mb-1.5">
                     Project / Submission Title
@@ -1325,7 +1418,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                           type="number"
                           step="0.25"
                           min="0.25"
-                          max="24"
+                          max={MAX_REQUESTED_HOURS_PER_ENTRY}
                           required
                           value={requestedHours}
                           onChange={(e) => {
@@ -1356,7 +1449,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                         </div>
                       </div>
                       <p className="mt-1 text-[11px] text-[#5E514C]">
-                        Standard allotment: <span className="font-mono">{recommendedHours.toFixed(2)} hrs</span>. Type or use the up/down arrows to adjust.
+                        Standard guide: <span className="font-mono">{recommendedHours.toFixed(2)} hrs</span>. Request any hours needed (up to {MAX_REQUESTED_HOURS_PER_ENTRY.toLocaleString()}); Executive Admins and officers decide the final hours awarded.
                       </p>
                     </div>
 
@@ -1833,6 +1926,13 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                             <div className="flex items-center gap-3">
                               <span className="font-mono font-semibold text-[#1D1716] tabular-nums">
                                 {log.status === 'denied' ? '0.00' : log.hours.toFixed(2)} hrs
+                                {log.status === 'verified' &&
+                                  typeof log.requestedHours === 'number' &&
+                                  Math.abs(log.requestedHours - log.hours) > 0.001 && (
+                                    <span className="ml-1 text-[10px] font-normal text-[#5E514C]">
+                                      (req {log.requestedHours.toFixed(2)})
+                                    </span>
+                                  )}
                               </span>
                               {log.status === 'verified' ? (
                                 <span className="text-[#14532D] font-semibold">
@@ -1914,7 +2014,14 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                                 {log.date}
                               </td>
                               <td className="py-3.5 px-4 font-mono font-semibold text-[#1D1716] text-right tabular-nums whitespace-nowrap">
-                                {log.status === 'denied' ? '0.00' : log.hours.toFixed(2)}
+                                <span>{log.status === 'denied' ? '0.00' : log.hours.toFixed(2)}</span>
+                                {log.status === 'verified' &&
+                                  typeof log.requestedHours === 'number' &&
+                                  Math.abs(log.requestedHours - log.hours) > 0.001 && (
+                                    <span className="block text-[10px] font-normal text-[#5E514C]">
+                                      req {log.requestedHours.toFixed(2)}
+                                    </span>
+                                  )}
                               </td>
                               <td className="py-3.5 px-4 text-xs whitespace-nowrap">
                                 {log.status === 'verified' ? (

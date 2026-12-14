@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { AppSessionUser, MemberTrack } from '../types';
 import { findPreRegisteredMemberByEmail } from '../data/preRegisteredMembers';
-import { FOUNDER_NAME } from '../utils/cardioDomain';
+import { FOUNDER_NAME, isValidEmail, parseLocationString } from '../utils/cardioDomain';
 import {
   checkEmailRosterStatus,
   loginServerEmailUser,
@@ -47,6 +47,27 @@ const TRACKS: MemberTrack[] = [
   'General Member',
 ];
 
+function splitLocationParts(raw: string): { city: string; state: string; country: string } {
+  const parts = String(raw || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 3) {
+    return {
+      city: parts[0],
+      state: parts.slice(1, parts.length - 1).join(', '),
+      country: parts[parts.length - 1],
+    };
+  }
+  if (parts.length === 2) {
+    return { city: parts[0], state: parts[1], country: '' };
+  }
+  if (parts.length === 1) {
+    return { city: parts[0], state: '', country: '' };
+  }
+  return { city: '', state: '', country: '' };
+}
+
 export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   isOpen,
   initialMode = 'signup',
@@ -55,8 +76,6 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   onSelectTrack,
   memberLocation,
   onChangeMemberLocation,
-  onSignUpGoogle,
-  onExistingMemberGoogle,
   onServerUserAuthenticated,
   onRedirectSignIn,
   inIframe = false,
@@ -72,6 +91,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
 
+  const [cityInput, setCityInput] = useState('');
+  const [stateInput, setStateInput] = useState('');
+  const [countryInput, setCountryInput] = useState('');
+
   const [codeSentMessage, setCodeSentMessage] = useState<string | null>(null);
   const [oneTimeCode, setOneTimeCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -83,9 +106,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
       label: string;
       hasPasswordAccount?: boolean;
       isOfficerEmail?: boolean;
+      isPreRegisteredMember?: boolean;
+      accountExists?: boolean;
     }
   >(null);
-  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -95,7 +119,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
       setLocalError(null);
       setCodeSentMessage(null);
       setRosterLookupStatus(null);
-      setShowOptionalDetails(false);
+      const parsed = splitLocationParts(memberLocation);
+      setCityInput(parsed.city);
+      setStateInput(parsed.state);
+      setCountryInput(parsed.country);
       fetch('/api/health')
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { emailConfigured?: boolean } | null) => {
@@ -105,7 +132,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
           setEmailCodesEnabled(false);
         });
     }
-  }, [isOpen, initialMode]);
+  }, [isOpen, initialMode, memberLocation]);
 
   useEffect(() => {
     if (!isOpen || !authError) return;
@@ -129,6 +156,22 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   }, [email, isOpen]);
 
   if (!isOpen) return null;
+
+  const updateLocationParts = (nextCity: string, nextState: string, nextCountry: string) => {
+    setCityInput(nextCity);
+    setStateInput(nextState);
+    setCountryInput(nextCountry);
+    const c = nextCity.trim();
+    const s = nextState.trim();
+    const co = nextCountry.trim();
+    if (!c && !s && !co) {
+      onChangeMemberLocation('');
+      return;
+    }
+    const combined = `${c}, ${s}, ${co}`;
+    const parsed = parseLocationString(combined);
+    onChangeMemberLocation(parsed.valid ? parsed.formatted : combined);
+  };
 
   const inspectEmailStatus = async (targetEmail: string) => {
     const trimmed = targetEmail.trim();
@@ -164,6 +207,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
         if (!displayName.trim() && memberName && !memberName.startsWith('Member (')) {
           setDisplayName(memberName);
         }
+        if (preMatch?.location && preMatch.location !== 'Not listed' && !cityInput.trim()) {
+          const splitPre = splitLocationParts(preMatch.location);
+          updateLocationParts(splitPre.city, splitPre.state, splitPre.country);
+        }
         setRosterLookupStatus({
           found: true,
           hasPasswordAccount: false,
@@ -178,6 +225,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
       if (!displayName.trim() && !preMatch.fullName.startsWith('Member (')) {
         setDisplayName(preMatch.fullName);
       }
+      if (preMatch.location && preMatch.location !== 'Not listed' && !cityInput.trim()) {
+        const splitPre = splitLocationParts(preMatch.location);
+        updateLocationParts(splitPre.city, splitPre.state, splitPre.country);
+      }
       setRosterLookupStatus({
         found: true,
         hasPasswordAccount: false,
@@ -187,17 +238,47 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
       setRosterLookupStatus({
         found: false,
         hasPasswordAccount: false,
-        label: 'Ready to join free — enter your name and any 6+ character password below.',
+        label:
+          'New member — enter your full name, city, state/province, country, and a 6+ character password below.',
       });
     }
   };
+
+  const getValidatedLocationOrError = (): { ok: true; formatted: string } | { ok: false; error: string } => {
+    const c = cityInput.trim();
+    const s = stateInput.trim();
+    const co = countryInput.trim();
+    if (!c || !s || co.length < 2) {
+      return {
+        ok: false,
+        error:
+          'Please enter your City, State / Province, and Country (e.g. Dallas, TX, United States) so new members are counted on the map.',
+      };
+    }
+    const parsed = parseLocationString(`${c}, ${s}, ${co}`);
+    if (!parsed.valid) {
+      return {
+        ok: false,
+        error: parsed.error || 'Please enter a valid City, State / Province, and Country.',
+      };
+    }
+    return { ok: true, formatted: parsed.formatted };
+  };
+
+  const isBrandNewVisitor =
+    !rosterLookupStatus?.hasPasswordAccount &&
+    !rosterLookupStatus?.found;
+
+  const showLocationInputs =
+    mode === 'signup' ||
+    Boolean(rosterLookupStatus && !rosterLookupStatus.found && !rosterLookupStatus.hasPasswordAccount);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
     const trimmedEmail = email.trim();
-    if (!trimmedEmail.includes('@')) {
-      setLocalError('Please enter a valid email address.');
+    if (!isValidEmail(trimmedEmail)) {
+      setLocalError('Please enter a valid email address (for example, name@example.com).');
       return;
     }
     if (password.length < 6) {
@@ -207,16 +288,52 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
 
     setLocalBusy(true);
     try {
+      const liveStatus = rosterLookupStatus ?? {
+        found: false,
+        label: '',
+        ...(await checkEmailRosterStatus(trimmedEmail)),
+      };
+      const isKnownRosterAccount = Boolean(
+        liveStatus.hasPasswordAccount ||
+          liveStatus.isPreRegisteredMember ||
+          liveStatus.isOfficerEmail ||
+          liveStatus.accountExists ||
+          liveStatus.found
+      );
+
+      let validatedLocation = '';
+      if (!isKnownRosterAccount) {
+        if (displayName.trim().length < 2) {
+          setLocalError('Please enter your full name to create your member account.');
+          setLocalBusy(false);
+          return;
+        }
+        const locCheck = getValidatedLocationOrError();
+        if (!locCheck.ok) {
+          setMode('signup');
+          setLocalError(locCheck.error);
+          setLocalBusy(false);
+          return;
+        }
+        validatedLocation = locCheck.formatted;
+        onChangeMemberLocation(validatedLocation);
+      } else {
+        const optionalCheck = getValidatedLocationOrError();
+        if (optionalCheck.ok) {
+          validatedLocation = optionalCheck.formatted;
+        }
+      }
+
       let signedUser: AppSessionUser;
       if (mode === 'setup') {
         signedUser = await setServerMemberPassword({
           email: trimmedEmail,
           password,
           displayName: displayName.trim() || undefined,
+          location: validatedLocation || undefined,
         });
       } else {
-        const liveStatus = rosterLookupStatus ?? (await checkEmailRosterStatus(trimmedEmail));
-        const shouldRegister = mode === 'signup' || liveStatus?.hasPasswordAccount === false;
+        const shouldRegister = mode === 'signup' || liveStatus.hasPasswordAccount === false;
 
         if (shouldRegister) {
           signedUser = await registerServerEmailUser({
@@ -224,7 +341,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
             password,
             displayName: displayName.trim() || undefined,
             track: selectedTrack,
-            location: memberLocation,
+            location: validatedLocation || undefined,
           });
         } else {
           try {
@@ -238,6 +355,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                 email: trimmedEmail,
                 password,
                 displayName: displayName.trim() || undefined,
+                location: validatedLocation || undefined,
               });
             } else {
               throw loginErr;
@@ -250,7 +368,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
         email: signedUser.email || trimmedEmail,
         displayName: signedUser.displayName || displayName.trim() || undefined,
         signupSource: 'self_registered',
-        location: memberLocation,
+        location: validatedLocation || memberLocation,
         track: selectedTrack,
       });
 
@@ -271,8 +389,8 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
     setLocalError(null);
     setCodeSentMessage(null);
     const trimmed = email.trim();
-    if (!trimmed.includes('@')) {
-      setLocalError('Enter your email address first so we can send your 6-digit code.');
+    if (!isValidEmail(trimmed)) {
+      setLocalError('Enter a valid email address first so we can send your 6-digit code.');
       return;
     }
     setLocalBusy(true);
@@ -291,22 +409,50 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
     setLocalError(null);
     const trimmed = email.trim();
     const cleanCode = oneTimeCode.trim();
-    if (!trimmed.includes('@') || cleanCode.length < 6) {
-      setLocalError('Enter your email and the 6-digit code from your inbox.');
+    if (!isValidEmail(trimmed) || cleanCode.length < 6) {
+      setLocalError('Enter your valid email and the 6-digit code from your inbox.');
       return;
     }
     setLocalBusy(true);
     try {
+      const liveStatus = rosterLookupStatus ?? (await checkEmailRosterStatus(trimmed));
+      const isKnownRoster = Boolean(
+        liveStatus?.accountExists ||
+          liveStatus?.hasPasswordAccount ||
+          liveStatus?.isPreRegisteredMember ||
+          liveStatus?.isOfficerEmail
+      );
+      let validatedLocation = '';
+      if (!isKnownRoster) {
+        if (displayName.trim().length < 2) {
+          setLocalError('Please enter your full name to complete your new member sign-up.');
+          setLocalBusy(false);
+          return;
+        }
+        const locCheck = getValidatedLocationOrError();
+        if (!locCheck.ok) {
+          setLocalError(locCheck.error);
+          setLocalBusy(false);
+          return;
+        }
+        validatedLocation = locCheck.formatted;
+        onChangeMemberLocation(validatedLocation);
+      } else {
+        const optionalCheck = getValidatedLocationOrError();
+        if (optionalCheck.ok) validatedLocation = optionalCheck.formatted;
+      }
+
       const signedUser = await verifyEmailCodeLogin({
         email: trimmed,
         code: cleanCode,
         displayName: displayName.trim() || undefined,
+        location: validatedLocation || undefined,
       });
       await syncMemberSignupToFirestore({
         email: signedUser.email || trimmed,
         displayName: signedUser.displayName || displayName.trim() || undefined,
         signupSource: 'self_registered',
-        location: memberLocation,
+        location: validatedLocation || memberLocation,
         track: selectedTrack,
       });
       onServerUserAuthenticated?.(signedUser);
@@ -334,14 +480,14 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
             <div className="flex items-start gap-3">
               <BrandLogo className="w-10 h-10 sm:w-12 sm:h-12 mt-0.5 shrink-0" />
               <div className="min-w-0">
-                <p className="text-[11px] sm:text-xs font-medium tracking-widest uppercase text-[#801824] mb-1">
-                  All Hearts United · Free Membership · Founder {FOUNDER_NAME}
+                <p className="text-xs font-semibold text-[#801824] mb-0.5">
+                  All Hearts United · Founder {FOUNDER_NAME}
                 </p>
                 <h2
                   id="welcome-modal-title"
                   className="font-serif text-xl sm:text-3xl font-semibold text-[#1D1716] leading-tight"
                 >
-                  Join Free &amp; Sign In
+                  Join &amp; Sign In
                 </h2>
               </div>
             </div>
@@ -356,11 +502,11 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
           </div>
 
           <p className="text-sm text-[#5E514C] leading-relaxed mb-4">
-            Joining is <strong className="text-[#801824]">100% free — no fees ever</strong>. Join{' '}
-            <span className="font-mono font-semibold text-[#1D1716] tabular-nums">
+            Joining is <strong className="text-[#801824]">100% free</strong>. Join{' '}
+            <span className="font-semibold text-[#1D1716] tabular-nums">
               {memberCount.toLocaleString()}
             </span>{' '}
-            members advancing heart health literacy &amp; outreach. Officers and existing roster members sign in directly without any invite code.
+            members expanding heart health outreach and student research.
           </p>
 
           {/* Segmented mode switch */}
@@ -384,7 +530,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   : 'text-[#5E514C] hover:text-[#1D1716]'
               }`}
             >
-              New Member Sign Up Free
+              New Member Sign Up
             </button>
             <button
               type="button"
@@ -401,7 +547,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   : 'text-[#5E514C] hover:text-[#1D1716]'
               }`}
             >
-              Existing Member / Officer Sign In
+              Existing Member / Officer
             </button>
             <button
               type="button"
@@ -418,17 +564,17 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   : 'text-[#5E514C] hover:text-[#1D1716]'
               }`}
             >
-              Returning Member? Set / Reset Password
+              Set / Reset Password
             </button>
           </div>
 
           {mode === 'setup' && (
             <div className="mb-4 p-3 rounded-xl bg-[#FFF5F8] border border-[#F5C6D6] text-xs text-[#6E4452] space-y-1">
               <p className="font-semibold text-[#801824]">
-                Never created a password before or returning from our member spreadsheet?
+                Never created a password before or returning from our member sheet?
               </p>
               <p>
-                Enter your email and choose any 6+ character password below to activate your login immediately and sign right in. No old password or invite code required.
+                Enter your email and choose any 6+ character password below to activate your login immediately.
               </p>
             </div>
           )}
@@ -465,61 +611,6 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
             </div>
           )}
 
-          {mode === 'signup' && (
-            <div className="mb-3">
-              <button
-                type="button"
-                onClick={() => setShowOptionalDetails((prev) => !prev)}
-                className="text-xs font-semibold text-[#801824] hover:underline underline-offset-2"
-              >
-                {showOptionalDetails
-                  ? '− Hide optional track & city'
-                  : '+ Add focus track & city (optional)'}
-              </button>
-              {showOptionalDetails && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2.5">
-                  <div>
-                    <label
-                      htmlFor="welcome-track-select"
-                      className="block text-xs font-semibold text-[#1D1716] mb-1"
-                    >
-                      Primary cardiovascular focus
-                    </label>
-                    <select
-                      id="welcome-track-select"
-                      value={selectedTrack}
-                      onChange={(e) => onSelectTrack(e.target.value as MemberTrack)}
-                      className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
-                    >
-                      {TRACKS.map((track) => (
-                        <option key={track} value={track}>
-                          {track}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="welcome-location-input"
-                      className="block text-xs font-semibold text-[#1D1716] mb-1"
-                    >
-                      Location (City, State, Country)
-                    </label>
-                    <input
-                      id="welcome-location-input"
-                      type="text"
-                      value={memberLocation}
-                      onChange={(e) => onChangeMemberLocation(e.target.value)}
-                      placeholder="Dallas, TX, United States"
-                      className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Email + Password / Setup / 6-Digit Code Form */}
           {authMethod === 'password' ? (
             <form
@@ -529,7 +620,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="flex-1">
                   <label htmlFor="auth-email-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                    Email Address
+                    Email Address *
                   </label>
                   <div className="flex gap-1.5">
                     <input
@@ -563,28 +654,106 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   rosterLookupStatus?.hasPasswordAccount === false) && (
                   <div className="sm:w-44">
                     <label htmlFor="auth-name-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                      Full Name {mode === 'setup' ? '(optional)' : ''}
+                      Full Name {isBrandNewVisitor ? '*' : '(optional)'}
                     </label>
                     <input
                       id="auth-name-input"
                       type="text"
+                      required={mode === 'signup' && isBrandNewVisitor}
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Your name"
+                      placeholder="Your full name"
                       className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
                     />
                   </div>
                 )}
               </div>
 
+              {/* Mandatory City / State / Country for new members */}
+              {showLocationInputs && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#1D1716]">
+                      Your Location (Required for New Members) *
+                    </p>
+                    <span className="text-[11px] text-[#5E514C]">City · State · Country</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="welcome-city-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                        City *
+                      </label>
+                      <input
+                        id="welcome-city-input"
+                        type="text"
+                        required={isBrandNewVisitor}
+                        value={cityInput}
+                        onChange={(e) => updateLocationParts(e.target.value, stateInput, countryInput)}
+                        placeholder="Dallas"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="welcome-state-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                        State / Province *
+                      </label>
+                      <input
+                        id="welcome-state-input"
+                        type="text"
+                        required={isBrandNewVisitor}
+                        value={stateInput}
+                        onChange={(e) => updateLocationParts(cityInput, e.target.value, countryInput)}
+                        placeholder="TX"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="welcome-country-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                        Country *
+                      </label>
+                      <input
+                        id="welcome-country-input"
+                        type="text"
+                        required={isBrandNewVisitor}
+                        value={countryInput}
+                        onChange={(e) => updateLocationParts(cityInput, stateInput, e.target.value)}
+                        placeholder="United States"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="welcome-track-select"
+                      className="block text-[11px] font-medium text-[#5E514C] mb-1"
+                    >
+                      Primary focus track
+                    </label>
+                    <select
+                      id="welcome-track-select"
+                      value={selectedTrack}
+                      onChange={(e) => onSelectTrack(e.target.value as MemberTrack)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                    >
+                      {TRACKS.map((track) => (
+                        <option key={track} value={track}>
+                          {track}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label htmlFor="auth-password-input" className="block text-xs font-semibold text-[#1D1716]">
                     {mode === 'setup'
-                      ? 'Set New Password (6+ characters)'
+                      ? 'Set New Password (6+ characters) *'
                       : mode === 'signup' || rosterLookupStatus?.hasPasswordAccount === false
-                        ? 'Create Password (6+ characters)'
-                        : 'Password (6+ characters)'}
+                        ? 'Create Password (6+ characters) *'
+                        : 'Password (6+ characters) *'}
                   </label>
                   {mode === 'existing' && (
                     <button
@@ -634,7 +803,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   : mode === 'setup'
                     ? 'Save Password & Sign In'
                     : mode === 'signup'
-                      ? 'Create Free Account & Sign In'
+                      ? 'Create Account & Sign In'
                       : rosterLookupStatus?.hasPasswordAccount === false
                         ? 'Set Password & Sign In'
                         : 'Sign In with Email & Password'}
@@ -648,14 +817,18 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="flex-1">
                   <label htmlFor="code-email-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                    Member or Officer Email
+                    Member or Officer Email *
                   </label>
                   <input
                     id="code-email-input"
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setRosterLookupStatus(null);
+                    }}
+                    onBlur={() => void inspectEmailStatus(email)}
                     placeholder="you@example.com"
                     className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
                   />
@@ -679,7 +852,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label htmlFor="code-value-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                    6-Digit Verification Code
+                    6-Digit Verification Code *
                   </label>
                   <input
                     id="code-value-input"
@@ -694,7 +867,7 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                 </div>
                 <div>
                   <label htmlFor="code-name-input" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                    Full Name (optional for new members)
+                    Full Name {isBrandNewVisitor ? '*' : '(optional)'}
                   </label>
                   <input
                     id="code-name-input"
@@ -706,6 +879,50 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                   />
                 </div>
               </div>
+
+              {!rosterLookupStatus?.found && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label htmlFor="code-city-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                      City *
+                    </label>
+                    <input
+                      id="code-city-input"
+                      type="text"
+                      value={cityInput}
+                      onChange={(e) => updateLocationParts(e.target.value, stateInput, countryInput)}
+                      placeholder="Dallas"
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="code-state-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                      State / Province *
+                    </label>
+                    <input
+                      id="code-state-input"
+                      type="text"
+                      value={stateInput}
+                      onChange={(e) => updateLocationParts(cityInput, e.target.value, countryInput)}
+                      placeholder="TX"
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="code-country-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                      Country *
+                    </label>
+                    <input
+                      id="code-country-input"
+                      type="text"
+                      value={countryInput}
+                      onChange={(e) => updateLocationParts(cityInput, stateInput, e.target.value)}
+                      placeholder="United States"
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                    />
+                  </div>
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -725,11 +942,11 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
             </div>
             <div className="flex items-start gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Counts your city/state/country in our reach map.</span>
+              <span>Your city, state, and country count on our reach map.</span>
             </div>
             <div className="flex items-start gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#801824] shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Works immediately without popup/domain blockers.</span>
+              <span>No membership fees or invite codes required.</span>
             </div>
           </div>
 

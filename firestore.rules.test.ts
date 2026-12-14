@@ -103,6 +103,17 @@ test('firestore.rules enforces non-PII split-collection rules for visitor_sessio
   assert.ok(!joinValidator.includes("'email'"));
 });
 
-
-
-
+test('firestore.rules supports flexible requested/awarded hours up to 2000 and required suggestion email', () => {
+  assert.ok(rules.includes("'requestedHours'"));
+  assert.ok(rules.includes("'officerDecisionNote'"));
+  assert.ok(rules.includes('data.hours <= 2000'));
+  assert.ok(rules.includes('data.requestedHours <= 2000'));
+  assert.ok(rules.includes('existing().totalHoursLogged + 2000'));
+  assert.ok(rules.includes('existing().totalHours + 2000'));
+  assert.ok(
+    rules.includes(
+      "affectedKeys().hasOnly(['status', 'hours', 'requestedHours', 'officerDecisionNote', 'aiVerdict', 'aiFeedback', 'violatedRules', 'aiOverview', 'automatedFlags', 'suggestedDenialReasons', 'meritsVolunteerHours', 'reviewedByOfficerName', 'reviewedByOfficerEmail', 'reviewedByOfficerRole', 'reviewedAtIso'])"
+    )
+  );
+  assert.ok(rules.includes('data.authorEmail.size() >= 3'));
+});

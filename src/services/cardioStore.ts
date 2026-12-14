@@ -46,6 +46,7 @@ import type {
   NotificationChannel,
   OfficerAccountConfig,
   OfficerAuditLog,
+  OfficerMemberContact,
   PartnershipRequest,
   PreRegisteredMember,
   PublishedWork,
@@ -983,10 +984,16 @@ export async function createHourLogEntry(params: {
         aiUnavailable?: boolean;
         error?: string;
       };
+      if (!isNonJsonBackendFallback(res) && !errJson.aiUnavailable && errJson.error && (res.status === 400 || res.status === 401)) {
+        throw new Error(errJson.error);
+      }
       aiUnavailable = true;
       aiError = errJson.error || 'Submission could not be processed.';
     }
   } catch (err) {
+    if (err instanceof Error && (err.message.includes('valid email') || err.message.includes('Positive') || err.message.includes('sign in'))) {
+      throw err;
+    }
     aiUnavailable = true;
     aiError =
       err instanceof Error ? err.message : 'Unable to reach project review server.';
@@ -1007,6 +1014,7 @@ export async function createHourLogEntry(params: {
     opportunityTitle: params.opportunityTitle.trim().slice(0, 120),
     category: params.category,
     hours: roundHours(params.hours),
+    requestedHours: roundHours(params.hours),
     date: params.date,
     supervisor: params.supervisor.trim().slice(0, 80),
     notes: params.notes.trim().slice(0, 400),
@@ -1058,6 +1066,7 @@ export async function createHourLogEntry(params: {
       opportunityTitle: params.opportunityTitle.trim().slice(0, 120),
       category: params.category,
       hours: roundHours(params.hours),
+      requestedHours: roundHours(params.hours),
       date: params.date,
       supervisor: params.supervisor.trim().slice(0, 80),
       notes: params.notes.trim().slice(0, 400),
@@ -3968,6 +3977,7 @@ export interface OfficerDashboardPayload {
   analytics: AnalyticsRetentionSummary | null;
   newMembersJoined?: AdminMemberAccountEntry[];
   joinOverrides?: Record<string, AdminJoinOverride>;
+  memberContacts?: OfficerMemberContact[];
 }
 
 export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPayload> {
@@ -4098,6 +4108,7 @@ export async function submitOfficerReviewDecision(params: {
   submissionId: string;
   decision: 'verified' | 'denied';
   reason?: string;
+  awardedHours?: number;
 }): Promise<{ submission?: HourLog; audit?: OfficerAuditLog }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/officer/review-decision', {
@@ -4115,6 +4126,39 @@ export async function submitOfficerReviewDecision(params: {
   if (!res.ok) {
     throw new Error(json.error || 'Could not record officer decision.');
   }
+
+  if (
+    json.submission &&
+    auth.currentUser?.emailVerified &&
+    isFounderAdminEmail(auth.currentUser.email)
+  ) {
+    try {
+      const sub = json.submission;
+      await updateDoc(doc(db, 'hour_logs', params.submissionId), {
+        status: sub.status,
+        hours: sub.hours,
+        ...(typeof sub.requestedHours === 'number'
+          ? { requestedHours: sub.requestedHours }
+          : {}),
+        ...(sub.officerDecisionNote
+          ? { officerDecisionNote: sub.officerDecisionNote }
+          : {}),
+        ...(sub.reviewedByOfficerName
+          ? { reviewedByOfficerName: sub.reviewedByOfficerName }
+          : {}),
+        ...(sub.reviewedByOfficerEmail
+          ? { reviewedByOfficerEmail: sub.reviewedByOfficerEmail }
+          : {}),
+        ...(sub.reviewedByOfficerRole
+          ? { reviewedByOfficerRole: sub.reviewedByOfficerRole }
+          : {}),
+        ...(sub.reviewedAtIso ? { reviewedAtIso: sub.reviewedAtIso } : {}),
+      });
+    } catch {
+      // Server JSON record is already persisted even if doc doesn't live in Firestore
+    }
+  }
+
   return { submission: json.submission, audit: json.audit };
 }
 

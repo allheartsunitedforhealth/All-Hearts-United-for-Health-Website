@@ -611,6 +611,14 @@ export function getMillisecondsUntilNextMidnight(now: Date, timeZone: string): n
 
 export function selectDailyFunFact(facts: FunFact[], isoDate: string): FunFact | null {
   if (!facts || facts.length === 0) return null;
+
+  // Prefer the most recent custom/officer-promoted fact pinned to today's activeDate
+  for (let i = facts.length - 1; i >= 0; i--) {
+    const f = facts[i];
+    if (f.activeDate === isoDate && !f.id.startsWith('bank_fact_')) {
+      return f;
+    }
+  }
   const exactMatch = facts.find((f) => f.activeDate === isoDate);
   if (exactMatch) return exactMatch;
 
@@ -1533,6 +1541,135 @@ export function canPublishHourLogWork(log: Pick<
   return hasText || hasUrl;
 }
 
+export const MAX_REQUESTED_HOURS_PER_ENTRY = 2000;
+
+export interface ResearchTopicIdea {
+  id: string;
+  category:
+    | 'Short Research Article'
+    | 'Long Research Essay'
+    | 'Personal Story Essay'
+    | 'Cardiovascular Disease Impact Statement';
+  title: string;
+  angle: string;
+  suggestedSources: string;
+}
+
+export const RESEARCH_TOPIC_IDEAS: ResearchTopicIdea[] = [
+  {
+    id: 'topic_short_sleep_bp',
+    category: 'Short Research Article',
+    title: 'How Teen Sleep Deprivation Elevates Systolic Blood Pressure',
+    angle: 'Compare school-night sleep under 7 hours with sympathetic nervous system activation and adolescent blood pressure trends.',
+    suggestedSources: 'AHA Youth Guidelines, CDC Youth Risk Behavior Survey, PubMed',
+  },
+  {
+    id: 'topic_short_aed_schools',
+    category: 'Short Research Article',
+    title: 'Minutes Matter: School AED Placement & Survival in Sudden Cardiac Arrest',
+    angle: 'Summarize bystander CPR + AED response windows inside high school gyms and athletic fields.',
+    suggestedSources: 'AHA Emergency Cardiovascular Care, Project ADAM, Sudden Cardiac Arrest Foundation',
+  },
+  {
+    id: 'topic_short_ultra_processed',
+    category: 'Short Research Article',
+    title: 'Hidden Sodium and Sugar in Teen Energy Drinks & Cardiac Stress',
+    angle: 'Examine caffeine, added sugar, and vascular endothelium effects in youth consuming energy beverages.',
+    suggestedSources: 'NIH NHLBI, American College of Cardiology, Journal of the AHA',
+  },
+  {
+    id: 'topic_short_vaping_endothelial',
+    category: 'Short Research Article',
+    title: 'E-Cigarettes and Endothelial Dysfunction in Young Adults',
+    angle: 'Break down nicotine-induced arterial stiffness and early oxidative stress markers before age 25.',
+    suggestedSources: 'AHA Tobacco Center, Circulation Research, Surgeon General Report',
+  },
+  {
+    id: 'topic_long_rural_access',
+    category: 'Long Research Essay',
+    title: 'Preventive Cardiology Deserts: Rural & Underserved Hypertension Screening Gaps',
+    angle: 'Analyze barriers to cuff access, telemedicine follow-up, and community health worker blood pressure programs.',
+    suggestedSources: 'CDC MMWR, Million Hearts Initiative, AHA Rural Health Presidential Advisory',
+  },
+  {
+    id: 'topic_long_womens_mi',
+    category: 'Long Research Essay',
+    title: 'Atypical Myocardial Infarction Symptoms in Women & Diagnostic Delays',
+    angle: 'Explore why non-chest-pain symptoms go under-triaged and how clinical guidelines are closing the gap.',
+    suggestedSources: 'Go Red for Women, JAMA Cardiology, ACC/AHA Chest Pain Guidelines',
+  },
+  {
+    id: 'topic_long_fh_genetics',
+    category: 'Long Research Essay',
+    title: 'Cascade Screening for Familial Hypercholesterolemia Before Age 20',
+    angle: 'Evaluate universal pediatric lipid screening vs. selective family-history testing for preventing premature CAD.',
+    suggestedSources: 'Family Heart Foundation, NHLBI Pediatric Lipid Guidelines, NEJM',
+  },
+  {
+    id: 'topic_long_wearables_afib',
+    category: 'Long Research Essay',
+    title: 'Smartwatch Photoplethysmography vs. 12-Lead ECG in Arrhythmia Detection',
+    angle: 'Compare false-positive screening anxiety against early atrial fibrillation capture in ambulatory populations.',
+    suggestedSources: 'Apple Heart Study, Stanford Medicine, European Heart Journal',
+  },
+  {
+    id: 'topic_story_family_cpr',
+    category: 'Personal Story Essay',
+    title: 'Watching Someone I Love Recover: Why Prevention Started at My Dinner Table',
+    angle: 'Reflect on how a grandparent’s cardiac event changed your family’s habits, grocery choices, or CPR training.',
+    suggestedSources: 'First-person reflection + one evidence-based AHA lifestyle recommendation',
+  },
+  {
+    id: 'topic_story_athlete_screening',
+    category: 'Personal Story Essay',
+    title: 'Standing on the Sidelines: Teaching Student Athletes to Recognize Warning Signs',
+    angle: 'Share what you noticed organizing campus heart-health talks or AED awareness for teammates and coaches.',
+    suggestedSources: 'Personal community observation + bystander CPR steps',
+  },
+  {
+    id: 'topic_story_cards_hospital',
+    category: 'Personal Story Essay',
+    title: 'What Writing 50 Hospital Recovery Cards Taught Me About Patient Isolation',
+    angle: 'Connect your volunteering experience crafting get-well cards with cardiac rehab emotional recovery research.',
+    suggestedSources: 'AHA Cardiac Rehabilitation resources + personal volunteering reflection',
+  },
+  {
+    id: 'topic_story_first_language',
+    category: 'Personal Story Essay',
+    title: 'Translating Blood Pressure Readings for My Family: Culture, Food, and Trust',
+    angle: 'Reflect on helping parents or elders understand sodium labels, medications, and clinic appointments in plain terms.',
+    suggestedSources: 'Lived family experience + AHA bilingual patient education tips',
+  },
+  {
+    id: 'topic_impact_cpr_policy',
+    category: 'Cardiovascular Disease Impact Statement',
+    title: 'Why Mandatory Hands-Only CPR Training Should Be a Graduation Requirement Everywhere',
+    angle: 'Make a concise policy and community case using bystander CPR survival rates and student-led training models.',
+    suggestedSources: 'AHA Nation of Lifesavers, state graduation statute statistics',
+  },
+  {
+    id: 'topic_impact_youth_mental',
+    category: 'Cardiovascular Disease Impact Statement',
+    title: 'The Mind-Heart Connection: Addressing Chronic Youth Stress as Cardiovascular Prevention',
+    angle: 'Connect mental wellbeing, cortisol dysregulation, and early lifelong heart protection in school communities.',
+    suggestedSources: 'AHA Psychological Health & Heart-Brain Scientific Statement',
+  },
+  {
+    id: 'topic_impact_community_bp',
+    category: 'Cardiovascular Disease Impact Statement',
+    title: 'Bringing Free Blood Pressure Literacy to Schools, Libraries, and Faith Centers',
+    angle: 'Outline how youth volunteers can partner with nurses and local clinics to catch silent hypertension early.',
+    suggestedSources: 'AHA Target:BP, community health equity frameworks',
+  },
+  {
+    id: 'topic_impact_nutrition_access',
+    category: 'Cardiovascular Disease Impact Statement',
+    title: 'Affordable Heart-Healthy Food Access Starts With Local Produce Incentives',
+    angle: 'Argue how school gardens, food pantry fiber staples, and produce prescriptions reduce cardiometabolic risk.',
+    suggestedSources: 'AHA Food Is Medicine Initiative, USDA SNAP-Ed outcomes',
+  },
+];
+
 export function validateHourLogInput(input: {
   opportunityTitle: string;
   category?: HourCategory;
@@ -1549,8 +1686,8 @@ export function validateHourLogInput(input: {
   if (input.opportunityTitle.trim().length < 2 || input.opportunityTitle.trim().length > 120) {
     return 'Please enter an activity title (2–120 characters).';
   }
-  if (!Number.isFinite(input.hours) || input.hours <= 0 || input.hours > 24) {
-    return 'Hours per entry must be greater than 0 and at most 24.';
+  if (!Number.isFinite(input.hours) || input.hours <= 0 || input.hours > MAX_REQUESTED_HOURS_PER_ENTRY) {
+    return `Hours per entry must be greater than 0 and at most ${MAX_REQUESTED_HOURS_PER_ENTRY.toLocaleString()}.`;
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
     return 'Please choose a valid date (YYYY-MM-DD).';
@@ -1668,8 +1805,8 @@ export function validateSuggestionInput(input: {
   if (input.authorName.trim().length < 2 || input.authorName.trim().length > 100) {
     return 'Please enter your name (2–100 characters).';
   }
-  if (input.authorEmail.trim().length > 0 && !isValidEmail(input.authorEmail)) {
-    return 'Please enter a valid email or leave it blank.';
+  if (!isValidEmail(input.authorEmail)) {
+    return 'Please enter a valid email address so our team knows who to follow up with.';
   }
   if (input.title.trim().length < 3 || input.title.trim().length > 140) {
     return 'Please enter a concise title (3–140 characters).';

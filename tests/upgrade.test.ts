@@ -184,7 +184,8 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(legacyLoginCheck.status, 404);
     assert.equal(legacyLoginCheck.json?.needsActivation, true);
 
-    const legacyActivate = await api('/api/auth/register', {
+    // Brand-new members MUST provide City, State, and Country on registration or set-password
+    const missingLocationRegister = await api('/api/auth/register', {
       method: 'POST',
       body: {
         email: 'legacy.google.member@example.com',
@@ -192,7 +193,69 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
         password: 'short6',
       },
     });
+    assert.equal(missingLocationRegister.status, 400);
+    assert.match(String(missingLocationRegister.json?.error || ''), /City,\s*State,\s*and Country/i);
+
+    const incompleteLocationRegister = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'legacy.google.member@example.com',
+        displayName: 'Legacy Google Member',
+        password: 'short6',
+        location: 'Dallas, TX',
+      },
+    });
+    assert.equal(incompleteLocationRegister.status, 400);
+
+    const missingLocationSetPassword = await api('/api/auth/set-password', {
+      method: 'POST',
+      body: {
+        email: 'brand.new.setpass@example.com',
+        displayName: 'Brand New SetPass',
+        password: 'Password123',
+        location: 'Toronto, ON',
+      },
+    });
+    assert.equal(missingLocationSetPassword.status, 400);
+    assert.match(String(missingLocationSetPassword.json?.error || ''), /City,\s*State,\s*and Country/i);
+
+    const validSetPasswordNewMember = await api('/api/auth/set-password', {
+      method: 'POST',
+      body: {
+        email: 'brand.new.setpass@example.com',
+        displayName: 'Brand New SetPass',
+        password: 'Password123',
+        location: 'Toronto, ON, Canada',
+      },
+    });
+    assert.equal(validSetPasswordNewMember.status, 200);
+    const setPassToken = String(validSetPasswordNewMember.json?.sessionToken || '');
+    const setPassProfile = await api('/api/member/profile', { token: setPassToken });
+    assert.equal(setPassProfile.status, 200);
+    assert.equal(
+      (setPassProfile.json?.profile as { location?: string }).location,
+      'Toronto, ON, Canada'
+    );
+
+    const legacyActivate = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'legacy.google.member@example.com',
+        displayName: 'Legacy Google Member',
+        password: 'short6',
+        location: 'Dallas, TX, United States',
+      },
+    });
     assert.equal(legacyActivate.status, 200);
+    const legacyToken = String(legacyActivate.json?.sessionToken || '');
+    const legacyProfile = await api('/api/member/profile', { token: legacyToken });
+    assert.equal(legacyProfile.status, 200);
+    assert.equal(
+      (legacyProfile.json?.profile as { location?: string }).location,
+      'Dallas, TX, USA'
+    );
+    assert.equal((legacyProfile.json?.profile as { state?: string }).state, 'TX');
+    assert.equal((legacyProfile.json?.profile as { country?: string }).country, 'USA');
 
     // 3. Officers (Rithvik, Pari, Nikhil, Vini, Yuvi) ALL sign up directly with NO invite code required
     const rithvikReg = await api('/api/auth/register', {
@@ -948,6 +1011,96 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     });
     assert.equal(viniSelfTest.status, 200);
     assert.equal(viniSelfTest.json?.recipientEmail, 'viniha1.sutariya@gmail.com');
+
+    // 14. Email required on public intake forms, >24 requested hours, Exec/Officer awardedHours adjustments, & Member Emails Directory
+    const missingSugEmail = await api('/api/notify', {
+      method: 'POST',
+      body: {
+        channel: 'Community Suggestions',
+        subject: '[Community Event Idea] Missing Email',
+        senderName: 'Anon Member',
+        senderEmail: '',
+        summary: 'Attempt without email',
+        fields: { category: 'Community Event Idea', title: 'Missing Email Test', details: 'Should reject cleanly' },
+      },
+    });
+    assert.equal(missingSugEmail.status, 400);
+
+    const missingSignupEmail = await api('/api/notify', {
+      method: 'POST',
+      body: {
+        channel: 'Volunteer & Research Sign-ups',
+        subject: '[Volunteer Sign-Up] Missing Email',
+        senderName: 'Anon Signup',
+        senderEmail: 'not-an-email',
+        summary: 'Attempt without valid email',
+        fields: { location: 'Allen, TX, USA' },
+      },
+    });
+    assert.equal(missingSignupEmail.status, 400);
+
+    // Member requests > 24 hours (45 hours); submitter identity + email auto-attached
+    const highHoursSubRes = await api('/api/review-submission', {
+      method: 'POST',
+      token: memberToken,
+      body: {
+        opportunityTitle: 'Multi-Week Rural Heart Screening Meta-Analysis',
+        category: 'Long Research Essay',
+        claimedHours: 45,
+        submissionText:
+          'Extended cardiovascular disparities literature review citing AHA and NHLBI cohort studies across rural counties. '.repeat(
+            10
+          ),
+        publicationConsent: 'internal_only',
+      },
+    });
+    assert.equal(highHoursSubRes.status, 200);
+    const highHoursSub = highHoursSubRes.json?.submission as {
+      id: string;
+      hours: number;
+      requestedHours?: number;
+      submitterEmail?: string;
+      memberEmail?: string;
+      status: string;
+    };
+    assert.equal(highHoursSub.status, 'pending');
+    assert.equal(highHoursSub.hours, 45);
+    assert.equal(highHoursSub.requestedHours, 45);
+    assert.equal(highHoursSub.submitterEmail, 'alexandra_dunlap@icloud.com');
+    assert.equal(highHoursSub.memberEmail, 'alexandra_dunlap@icloud.com');
+
+    // Executive Admin decides awardedHours: 32.5 while preserving requestedHours: 45
+    const execDecideHours = await api('/api/officer/review-decision', {
+      method: 'POST',
+      token: rithvikToken,
+      body: {
+        submissionId: highHoursSub.id,
+        decision: 'verified',
+        awardedHours: 32.5,
+        reason: 'Strong multi-week synthesis; awarding 32.5 verified hours.',
+      },
+    });
+    assert.equal(execDecideHours.status, 200);
+    const decidedSub = execDecideHours.json?.submission as {
+      status: string;
+      hours: number;
+      requestedHours?: number;
+      submitterEmail?: string;
+    };
+    assert.equal(decidedSub.status, 'verified');
+    assert.equal(decidedSub.hours, 32.5);
+    assert.equal(decidedSub.requestedHours, 45);
+    assert.equal(decidedSub.submitterEmail, 'alexandra_dunlap@icloud.com');
+
+    // Authorized officers receive searchable memberContacts with emails; regular members do not
+    const memberBlockedDash = await api('/api/officer/dashboard-data', { token: memberToken });
+    assert.equal(memberBlockedDash.status, 403);
+
+    const nikhilDashContacts = await api('/api/officer/dashboard-data', { token: nikhilToken });
+    assert.equal(nikhilDashContacts.status, 200);
+    const contacts = (nikhilDashContacts.json?.memberContacts as Array<{ email: string }>) || [];
+    assert.ok(contacts.some((c) => c.email === 'alexandra_dunlap@icloud.com'));
+    assert.ok(contacts.some((c) => c.email === 'creative.member@example.org'));
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));

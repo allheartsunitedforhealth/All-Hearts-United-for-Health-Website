@@ -161,11 +161,12 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
               </div>
               <div>
                 <label htmlFor="sugg-email" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                  Email (optional, for credit/follow-up)
+                  Email Address (required so officers can follow up) *
                 </label>
                 <input
                   id="sugg-email"
                   type="email"
+                  required
                   value={authorEmail}
                   onChange={(e) => setAuthorEmail(e.target.value)}
                   placeholder="jane.doe@example.com"

@@ -6,6 +6,8 @@ import {
   CalendarCheck,
   CheckCircle2,
   Clock,
+  Copy,
+  Download,
   FileCheck2,
   Image as ImageIcon,
   KeyRound,
@@ -32,6 +34,7 @@ import type {
   EventTypeTag,
   HourLog,
   MemberTrack,
+  OfficerMemberContact,
   UpcomingEvent,
   UpcomingEventStatus,
 } from '../types';
@@ -72,6 +75,7 @@ import {
   sanitizeId,
 } from '../utils/cardioDomain';
 import { EMAIL_TEMPLATE_CATALOG } from '../utils/emailTemplates';
+import { FUN_FACT_BANK_SIZE } from '../data/funFactBank';
 
 interface OfficerPortalSectionProps {
   sectionNumber?: string;
@@ -89,6 +93,7 @@ type OfficerPortalTab =
   | 'suggestions'
   | 'events'
   | 'attendance'
+  | 'directory'
   | 'emails'
   | 'audit'
   | 'executive';
@@ -140,8 +145,11 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  // Per-submission denial note overrides
+  // Per-submission denial note and awarded-hours overrides
   const [denialReasonDrafts, setDenialReasonDrafts] = useState<Record<string, string>>({});
+  const [awardedHoursDrafts, setAwardedHoursDrafts] = useState<Record<string, string>>({});
+  // Member outreach email directory search
+  const [directorySearch, setDirectorySearch] = useState('');
   // Highlighted submission id from deep email link (?submission=<id>)
   const [highlightedSubId, setHighlightedSubId] = useState<string | null>(null);
 
@@ -244,6 +252,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
       setActiveTab((prev) => {
         if (prev === 'executive' && payload.capabilities.canAccessExecutiveAdmin) return 'executive';
         if (prev === 'events' && payload.capabilities.canCreateOrManageEvents) return 'events';
+        if (prev === 'directory') return 'directory';
         if (prev === 'emails') return 'emails';
         if (prev === 'research' && payload.capabilities.canAccessResearchPublishing) return 'research';
         if (prev === 'fun_facts' && payload.capabilities.canAccessFunFactPortal) return 'fun_facts';
@@ -320,6 +329,28 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   }, [data]);
 
   const handleDecision = async (sub: HourLog, decision: 'verified' | 'denied') => {
+    const rawHoursDraft = awardedHoursDrafts[sub.id];
+    const resolvedAwardedHours =
+      rawHoursDraft !== undefined && rawHoursDraft.trim() !== ''
+        ? Number(rawHoursDraft)
+        : sub.hours;
+
+    if (
+      decision === 'verified' &&
+      (!Number.isFinite(resolvedAwardedHours) ||
+        resolvedAwardedHours < 0 ||
+        resolvedAwardedHours > 2000)
+    ) {
+      setStatusMessage(
+        'Please enter a valid number of hours to award between 0 and 2,000.'
+      );
+      return;
+    }
+
+    const roundedAwarded = Math.round(resolvedAwardedHours * 100) / 100;
+    const requestedVal =
+      typeof sub.requestedHours === 'number' ? sub.requestedHours : sub.hours;
+
     setActionBusyId(sub.id);
     setStatusMessage(null);
     try {
@@ -332,17 +363,35 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
         submissionId: sub.id,
         decision,
         reason,
+        awardedHours: decision === 'verified' ? roundedAwarded : undefined,
       });
+      const emailSuffix = sub.submitterEmail || sub.memberEmail ? ` (${sub.submitterEmail || sub.memberEmail})` : '';
       setStatusMessage(
         decision === 'verified'
-          ? `Granted +${sub.hours.toFixed(2)} hours for "${sub.opportunityTitle}" and notified ${sub.memberName}.`
-          : `Denied "${sub.opportunityTitle}" and emailed feedback to ${sub.memberName}.`
+          ? `Awarded +${roundedAwarded.toFixed(2)} hours${
+              Math.abs(roundedAwarded - requestedVal) > 0.001
+                ? ` (requested ${requestedVal.toFixed(2)})`
+                : ''
+            } for "${sub.opportunityTitle}" and notified ${sub.memberName}${emailSuffix}.`
+          : `Denied "${sub.opportunityTitle}" and emailed feedback to ${sub.memberName}${emailSuffix}.`
       );
       await loadPortal();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Decision could not be recorded.');
     } finally {
       setActionBusyId(null);
+    }
+  };
+
+  const handleCopyText = async (value: string, successLabel: string) => {
+    if (!value.trim()) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+      }
+      setStatusMessage(successLabel);
+    } catch {
+      setStatusMessage(value);
     }
   };
 
@@ -808,6 +857,90 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const funFactSuggestions =
     data?.suggestions.filter((s) => s.category === 'Research-Backed Fun Fact') || [];
 
+  const allContacts: OfficerMemberContact[] = React.useMemo(() => {
+    const byEmail = new Map<string, OfficerMemberContact>();
+    const addContact = (c: OfficerMemberContact) => {
+      const em = (c.email || '').trim();
+      if (!em.includes('@')) return;
+      const key = em.toLowerCase();
+      if (!byEmail.has(key)) {
+        byEmail.set(key, c);
+      }
+    };
+    for (const c of data?.memberContacts || []) addContact(c);
+    for (const m of data?.newMembersJoined || []) {
+      addContact({
+        id: m.id,
+        displayName: m.displayName,
+        email: m.email,
+        altEmails: m.altEmails || [],
+        location: m.location || '',
+        track: m.track,
+        role: m.role,
+        signupSource: m.signupSource,
+        createdAtIso: m.createdAtIso,
+      });
+    }
+    for (const a of accountsData?.accounts || []) {
+      addContact({
+        id: a.id,
+        displayName: a.displayName,
+        email: a.email,
+        altEmails: a.altEmails || [],
+        location: a.location || '',
+        track: a.track,
+        role: a.role,
+        signupSource: a.signupSource,
+        createdAtIso: a.createdAtIso,
+      });
+    }
+    return Array.from(byEmail.values());
+  }, [data?.memberContacts, data?.newMembersJoined, accountsData?.accounts]);
+
+  const filteredDirectoryContacts = React.useMemo(() => {
+    const q = directorySearch.trim().toLowerCase();
+    if (!q) return allContacts;
+    return allContacts.filter(
+      (c) =>
+        c.displayName.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.altEmails.some((alt) => alt.toLowerCase().includes(q)) ||
+        c.location.toLowerCase().includes(q) ||
+        (c.track || '').toLowerCase().includes(q) ||
+        formatSignupSourceLabel(c.signupSource).toLowerCase().includes(q)
+    );
+  }, [allContacts, directorySearch]);
+
+  const handleExportContactsCsv = () => {
+    const safeCell = (raw: string) => {
+      const clean = String(raw || '').replace(/"/g, '""');
+      const guarded = /^[=+\-@]/.test(clean) ? `'${clean}` : clean;
+      return `"${guarded}"`;
+    };
+    const header = ['Name', 'Email', 'Location', 'Track', 'Role', 'Source', 'Date Joined'];
+    const rows = filteredDirectoryContacts.map((c) =>
+      [
+        c.displayName,
+        c.email,
+        c.location,
+        c.track || '',
+        getOfficerRoleDisplayLabel(c.role),
+        formatSignupSourceLabel(c.signupSource),
+        c.createdAtIso ? c.createdAtIso.slice(0, 10) : '',
+      ]
+        .map(safeCell)
+        .join(',')
+    );
+    const csvContent = [header.map(safeCell).join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ahu-member-emails-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (!isOfficer) {
     return null;
   }
@@ -986,6 +1119,20 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
 
                   <button
                     type="button"
+                    data-testid="officer-tab-directory"
+                    onClick={() => setActiveTab('directory')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border ${
+                      activeTab === 'directory'
+                        ? 'bg-[#801824] text-white border-[#801824]'
+                        : 'bg-white text-[#1D1716] border-[#EBD8CE] hover:bg-[#FDF2EC]'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Member Emails ({allContacts.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
                     data-testid="officer-tab-emails"
                     onClick={() => setActiveTab('emails')}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border ${
@@ -1040,126 +1187,187 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                         </p>
                       ) : (
                         <div className="space-y-4">
-                          {researchSubmissions.map((sub) => (
-                            <article
-                              key={sub.id}
-                              className={`p-4 rounded-xl border space-y-3 ${
-                                highlightedSubId === sub.id
-                                  ? 'bg-[#FFF0E7] border-[#801824]'
-                                  : 'bg-[#FFF9F6] border-[#EBD8CE]'
-                              }`}
-                            >
-                              <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div className="space-y-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="font-semibold text-sm text-[#1D1716]">
-                                      {sub.opportunityTitle}
-                                    </span>
-                                    <span className="px-2 py-0.5 bg-white border border-[#EBD8CE] rounded text-[11px] font-mono text-[#801824]">
-                                      {sub.category} · {sub.hours.toFixed(2)} hrs
-                                    </span>
-                                    {sub.competitionTitle && (
-                                      <span className="px-2 py-0.5 bg-[#FFF5F8] border border-[#C93262]/40 rounded text-[11px] font-semibold text-[#801824]">
-                                        Competition: {sub.competitionTitle}
+                          {researchSubmissions.map((sub) => {
+                            const subEmail = (sub.submitterEmail || sub.memberEmail || '').trim();
+                            const reqHours =
+                              typeof sub.requestedHours === 'number' ? sub.requestedHours : sub.hours;
+                            const draftVal = awardedHoursDrafts[sub.id] ?? String(sub.hours);
+                            return (
+                              <article
+                                key={sub.id}
+                                className={`p-4 rounded-xl border space-y-3 ${
+                                  highlightedSubId === sub.id
+                                    ? 'bg-[#FFF0E7] border-[#801824]'
+                                    : 'bg-[#FFF9F6] border-[#EBD8CE]'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                  <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-semibold text-sm text-[#1D1716]">
+                                        {sub.opportunityTitle}
                                       </span>
-                                    )}
+                                      <span className="px-2 py-0.5 bg-white border border-[#EBD8CE] rounded text-[11px] font-mono text-[#801824]">
+                                        {sub.category} · Requested {reqHours.toFixed(2)} hrs
+                                        {sub.status === 'verified' && Math.abs(sub.hours - reqHours) > 0.001
+                                          ? ` · Awarded ${sub.hours.toFixed(2)} hrs`
+                                          : ''}
+                                      </span>
+                                      {sub.competitionTitle && (
+                                        <span className="px-2 py-0.5 bg-[#FFF5F8] border border-[#C93262]/40 rounded text-[11px] font-semibold text-[#801824]">
+                                          Competition: {sub.competitionTitle}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-[#5E514C] flex flex-wrap items-center gap-1.5">
+                                      <span>
+                                        By <strong>{sub.memberName}</strong>
+                                      </span>
+                                      {subEmail ? (
+                                        <span className="inline-flex items-center gap-1">
+                                          (
+                                          <a
+                                            href={`mailto:${subEmail}`}
+                                            className="font-mono text-[#801824] underline underline-offset-2"
+                                          >
+                                            {subEmail}
+                                          </a>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleCopyText(subEmail, `Copied ${subEmail}`)
+                                            }
+                                            title="Copy email address"
+                                            className="p-0.5 text-[#5E514C] hover:text-[#801824]"
+                                          >
+                                            <Copy className="w-3 h-3" aria-hidden="true" />
+                                          </button>
+                                          )
+                                        </span>
+                                      ) : (
+                                        <span>(no email on record)</span>
+                                      )}
+                                      <span>
+                                        · Status: <strong className="uppercase">{sub.status}</strong>
+                                        {sub.reviewedByOfficerName ? ` by ${sub.reviewedByOfficerName}` : ''}
+                                      </span>
+                                    </p>
                                   </div>
-                                  <p className="text-xs text-[#5E514C]">
-                                    By <strong>{sub.memberName}</strong> ({sub.submitterEmail}) · Status:{' '}
-                                    <strong className="uppercase">{sub.status}</strong>
-                                    {sub.reviewedByOfficerName ? ` by ${sub.reviewedByOfficerName}` : ''}
-                                  </p>
-                                </div>
-                                {sub.meritsVolunteerHours !== undefined && (
-                                  <span
-                                    className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
-                                      sub.meritsVolunteerHours
-                                        ? 'bg-[#14532D]/10 text-[#14532D]'
-                                        : 'bg-[#801824]/10 text-[#801824]'
-                                    }`}
-                                  >
-                                    {sub.meritsVolunteerHours
-                                      ? 'AI: Merits Volunteer Hours'
-                                      : 'AI Flag: Review Denial Reasons'}
-                                  </span>
-                                )}
-                              </div>
-
-                              {sub.aiOverview && (
-                                <p className="text-xs text-[#1D1716] bg-white border border-[#EBD8CE] rounded-lg p-3 leading-relaxed">
-                                  <strong>AI Overview:</strong> {sub.aiOverview}
-                                </p>
-                              )}
-
-                              {((sub.automatedFlags && sub.automatedFlags.length > 0) ||
-                                (sub.suggestedDenialReasons && sub.suggestedDenialReasons.length > 0)) && (
-                                <div className="p-3 bg-[#FFF0E7] border border-[#F7B99B] rounded-lg text-xs text-[#801824] space-y-1">
-                                  <p className="font-semibold flex items-center gap-1.5">
-                                    <AlertTriangle className="w-3.5 h-3.5" />
-                                    <span>Automated Flags &amp; Suggested Reasons to Deny (Final Decision Yours):</span>
-                                  </p>
-                                  <ul className="list-disc pl-5 space-y-0.5 text-[#1D1716]">
-                                    {[...(sub.automatedFlags || []), ...(sub.suggestedDenialReasons || [])].map(
-                                      (flag, idx) => (
-                                        <li key={idx}>{flag}</li>
-                                      )
-                                    )}
-                                  </ul>
-                                </div>
-                              )}
-
-                              {sub.submissionText && (
-                                <details className="text-xs">
-                                  <summary className="cursor-pointer font-semibold text-[#801824]">
-                                    Read Submitted Text ({sub.submissionText.length} chars)
-                                  </summary>
-                                  <div className="mt-2 p-3 bg-white border border-[#EBD8CE] rounded-lg whitespace-pre-line text-[#1D1716] max-h-60 overflow-y-auto">
-                                    {sub.submissionText}
-                                  </div>
-                                </details>
-                              )}
-
-                              <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-[#EBD8CE]">
-                                <input
-                                  type="text"
-                                  value={denialReasonDrafts[sub.id] ?? ''}
-                                  onChange={(e) =>
-                                    setDenialReasonDrafts((prev) => ({ ...prev, [sub.id]: e.target.value }))
-                                  }
-                                  placeholder="Optional officer note / denial reason..."
-                                  className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#EBD8CE] rounded-lg"
-                                />
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={actionBusyId === sub.id}
-                                    onClick={() => void handleDecision(sub, 'verified')}
-                                    className="px-3.5 py-2 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90 disabled:opacity-60"
-                                  >
-                                    Grant Hours
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={actionBusyId === sub.id}
-                                    onClick={() => void handleDecision(sub, 'denied')}
-                                    className="px-3.5 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
-                                  >
-                                    Deny Hours
-                                  </button>
-                                  {sub.copyrightTermsAccepted && sub.publicationConsent && sub.publicationConsent !== 'internal_only' && (
-                                    <button
-                                      type="button"
-                                      disabled={actionBusyId === `pub_${sub.id}`}
-                                      onClick={() => void handlePublish(sub.id)}
-                                      className="px-3.5 py-2 bg-white border border-[#801824] text-[#801824] text-xs font-semibold rounded-lg hover:bg-[#FFF0E7]"
+                                  {sub.meritsVolunteerHours !== undefined && (
+                                    <span
+                                      className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                                        sub.meritsVolunteerHours
+                                          ? 'bg-[#14532D]/10 text-[#14532D]'
+                                          : 'bg-[#801824]/10 text-[#801824]'
+                                      }`}
                                     >
-                                      Publish to Slide Archive
-                                    </button>
+                                      {sub.meritsVolunteerHours
+                                        ? 'AI: Merits Volunteer Hours'
+                                        : 'AI Flag: Review Denial Reasons'}
+                                    </span>
                                   )}
                                 </div>
-                              </div>
-                            </article>
-                          ))}
+
+                                {sub.aiOverview && (
+                                  <p className="text-xs text-[#1D1716] bg-white border border-[#EBD8CE] rounded-lg p-3 leading-relaxed">
+                                    <strong>AI Overview:</strong> {sub.aiOverview}
+                                  </p>
+                                )}
+
+                                {((sub.automatedFlags && sub.automatedFlags.length > 0) ||
+                                  (sub.suggestedDenialReasons && sub.suggestedDenialReasons.length > 0)) && (
+                                  <div className="p-3 bg-[#FFF0E7] border border-[#F7B99B] rounded-lg text-xs text-[#801824] space-y-1">
+                                    <p className="font-semibold flex items-center gap-1.5">
+                                      <AlertTriangle className="w-3.5 h-3.5" />
+                                      <span>Automated Flags &amp; Suggested Reasons to Deny (Final Decision Yours):</span>
+                                    </p>
+                                    <ul className="list-disc pl-5 space-y-0.5 text-[#1D1716]">
+                                      {[...(sub.automatedFlags || []), ...(sub.suggestedDenialReasons || [])].map(
+                                        (flag, idx) => (
+                                          <li key={idx}>{flag}</li>
+                                        )
+                                      )}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {sub.submissionText && (
+                                  <details className="text-xs">
+                                    <summary className="cursor-pointer font-semibold text-[#801824]">
+                                      Read Submitted Text ({sub.submissionText.length} chars)
+                                    </summary>
+                                    <div className="mt-2 p-3 bg-white border border-[#EBD8CE] rounded-lg whitespace-pre-line text-[#1D1716] max-h-60 overflow-y-auto">
+                                      {sub.submissionText}
+                                    </div>
+                                  </details>
+                                )}
+
+                                <div className="flex flex-col md:flex-row md:items-center gap-2 pt-2 border-t border-[#EBD8CE]">
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <label
+                                      htmlFor={`award-res-${sub.id}`}
+                                      className="text-[11px] font-semibold text-[#1D1716] whitespace-nowrap"
+                                    >
+                                      Hours to Give:
+                                    </label>
+                                    <input
+                                      id={`award-res-${sub.id}`}
+                                      data-testid={`awarded-hours-input-${sub.id}`}
+                                      type="number"
+                                      min="0"
+                                      max="2000"
+                                      step="0.25"
+                                      value={draftVal}
+                                      onChange={(e) =>
+                                        setAwardedHoursDrafts((prev) => ({
+                                          ...prev,
+                                          [sub.id]: e.target.value,
+                                        }))
+                                      }
+                                      className="w-24 px-2.5 py-1.5 text-xs font-mono bg-white border border-[#EBD8CE] rounded-lg tabular-nums"
+                                    />
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={denialReasonDrafts[sub.id] ?? ''}
+                                    onChange={(e) =>
+                                      setDenialReasonDrafts((prev) => ({ ...prev, [sub.id]: e.target.value }))
+                                    }
+                                    placeholder="Optional officer note / denial reason..."
+                                    className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                                  />
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={actionBusyId === sub.id}
+                                      onClick={() => void handleDecision(sub, 'verified')}
+                                      className="px-3.5 py-2 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90 disabled:opacity-60"
+                                    >
+                                      Grant Hours
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={actionBusyId === sub.id}
+                                      onClick={() => void handleDecision(sub, 'denied')}
+                                      className="px-3.5 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                                    >
+                                      Deny Hours
+                                    </button>
+                                    {sub.copyrightTermsAccepted && sub.publicationConsent && sub.publicationConsent !== 'internal_only' && (
+                                      <button
+                                        type="button"
+                                        disabled={actionBusyId === `pub_${sub.id}`}
+                                        onClick={() => void handlePublish(sub.id)}
+                                        className="px-3.5 py-2 bg-white border border-[#801824] text-[#801824] text-xs font-semibold rounded-lg hover:bg-[#FFF0E7]"
+                                      >
+                                        Publish to Slide Archive
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1203,6 +1411,13 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                       <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
                         Add Directly to Daily Heart Fun Facts
                       </h3>
+                      <p className="text-[11px] text-[#5E514C]">
+                        Rotates automatically every day across{' '}
+                        <strong className="text-[#801824]">
+                          {FUN_FACT_BANK_SIZE.toLocaleString()}+
+                        </strong>{' '}
+                        built-in cardiovascular facts—publishing a fact here pins your custom submission for today.
+                      </p>
                       <div>
                         <label htmlFor="ofc-fact-text" className="block text-xs font-semibold mb-1">
                           Fact Statement
@@ -1265,7 +1480,25 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                           {funFactSuggestions.map((sug) => (
                             <div key={sug.id} className="p-3.5 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl space-y-2 text-xs">
                               <div className="flex items-start justify-between gap-2">
-                                <p className="font-semibold text-[#1D1716]">{sug.title}</p>
+                                <div>
+                                  <p className="font-semibold text-[#1D1716]">{sug.title}</p>
+                                  <p className="text-[11px] text-[#5E514C]">
+                                    From <strong>{sug.authorName}</strong>
+                                    {sug.authorEmail ? (
+                                      <>
+                                        {' '}
+                                        (
+                                        <a
+                                          href={`mailto:${sug.authorEmail}`}
+                                          className="font-mono text-[#801824] underline underline-offset-2"
+                                        >
+                                          {sug.authorEmail}
+                                        </a>
+                                        )
+                                      </>
+                                    ) : null}
+                                  </p>
+                                </div>
                                 <span className="px-2 py-0.5 bg-white border border-[#EBD8CE] rounded uppercase text-[10px] font-mono">
                                   {sug.status}
                                 </span>
@@ -1308,92 +1541,154 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                       </p>
                     ) : (
                       <div className="space-y-4">
-                        {generalSubmissions.map((sub) => (
-                          <article
-                            key={sub.id}
-                            className={`p-4 rounded-xl border space-y-3 ${
-                              highlightedSubId === sub.id
-                                ? 'bg-[#FFF0E7] border-[#801824]'
-                                : 'bg-[#FFF9F6] border-[#EBD8CE]'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <div>
-                                <p className="font-semibold text-sm text-[#1D1716]">
-                                  {sub.opportunityTitle}{' '}
-                                  <span className="font-mono text-xs text-[#801824]">
-                                    ({sub.hours.toFixed(2)} hrs · {sub.category})
-                                  </span>
-                                </p>
-                                <p className="text-xs text-[#5E514C]">
-                                  By <strong>{sub.memberName}</strong> ({sub.submitterEmail}) · Status:{' '}
-                                  <strong className="uppercase">{sub.status}</strong>
-                                  {sub.reviewedByOfficerName ? ` by ${sub.reviewedByOfficerName}` : ''}
-                                </p>
+                        {generalSubmissions.map((sub) => {
+                          const subEmail = (sub.submitterEmail || sub.memberEmail || '').trim();
+                          const reqHours =
+                            typeof sub.requestedHours === 'number' ? sub.requestedHours : sub.hours;
+                          const draftVal = awardedHoursDrafts[sub.id] ?? String(sub.hours);
+                          return (
+                            <article
+                              key={sub.id}
+                              className={`p-4 rounded-xl border space-y-3 ${
+                                highlightedSubId === sub.id
+                                  ? 'bg-[#FFF0E7] border-[#801824]'
+                                  : 'bg-[#FFF9F6] border-[#EBD8CE]'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div>
+                                  <p className="font-semibold text-sm text-[#1D1716]">
+                                    {sub.opportunityTitle}{' '}
+                                    <span className="font-mono text-xs text-[#801824]">
+                                      (Requested {reqHours.toFixed(2)} hrs
+                                      {sub.status === 'verified' && Math.abs(sub.hours - reqHours) > 0.001
+                                        ? ` · Awarded ${sub.hours.toFixed(2)} hrs`
+                                        : ''}{' '}
+                                      · {sub.category})
+                                    </span>
+                                  </p>
+                                  <p className="text-xs text-[#5E514C] flex flex-wrap items-center gap-1.5">
+                                    <span>
+                                      By <strong>{sub.memberName}</strong>
+                                    </span>
+                                    {subEmail ? (
+                                      <span className="inline-flex items-center gap-1">
+                                        (
+                                        <a
+                                          href={`mailto:${subEmail}`}
+                                          className="font-mono text-[#801824] underline underline-offset-2"
+                                        >
+                                          {subEmail}
+                                        </a>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleCopyText(subEmail, `Copied ${subEmail}`)
+                                          }
+                                          title="Copy email address"
+                                          className="p-0.5 text-[#5E514C] hover:text-[#801824]"
+                                        >
+                                          <Copy className="w-3 h-3" aria-hidden="true" />
+                                        </button>
+                                        )
+                                      </span>
+                                    ) : (
+                                      <span>(no email on record)</span>
+                                    )}
+                                    <span>
+                                      · Status: <strong className="uppercase">{sub.status}</strong>
+                                      {sub.reviewedByOfficerName ? ` by ${sub.reviewedByOfficerName}` : ''}
+                                    </span>
+                                  </p>
+                                </div>
+                                {sub.projectUrl && (
+                                  <a
+                                    href={sub.projectUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs font-semibold text-[#801824] underline"
+                                  >
+                                    Open Link
+                                  </a>
+                                )}
                               </div>
-                              {sub.projectUrl && (
-                                <a
-                                  href={sub.projectUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-xs font-semibold text-[#801824] underline"
-                                >
-                                  Open Link
-                                </a>
+
+                              {sub.aiOverview && (
+                                <p className="text-xs text-[#1D1716] bg-white border border-[#EBD8CE] rounded-lg p-3">
+                                  <strong>AI Pre-Check:</strong> {sub.aiOverview}
+                                </p>
                               )}
-                            </div>
 
-                            {sub.aiOverview && (
-                              <p className="text-xs text-[#1D1716] bg-white border border-[#EBD8CE] rounded-lg p-3">
-                                <strong>AI Pre-Check:</strong> {sub.aiOverview}
-                              </p>
-                            )}
+                              {((sub.automatedFlags && sub.automatedFlags.length > 0) ||
+                                (sub.suggestedDenialReasons && sub.suggestedDenialReasons.length > 0)) && (
+                                <div className="p-3 bg-[#FFF0E7] border border-[#F7B99B] rounded-lg text-xs text-[#801824] space-y-1">
+                                  <p className="font-semibold">AI Flags &amp; Suggested Denial Reasons:</p>
+                                  <ul className="list-disc pl-5 text-[#1D1716]">
+                                    {[...(sub.automatedFlags || []), ...(sub.suggestedDenialReasons || [])].map(
+                                      (f, idx) => (
+                                        <li key={idx}>{f}</li>
+                                      )
+                                    )}
+                                  </ul>
+                                </div>
+                              )}
 
-                            {((sub.automatedFlags && sub.automatedFlags.length > 0) ||
-                              (sub.suggestedDenialReasons && sub.suggestedDenialReasons.length > 0)) && (
-                              <div className="p-3 bg-[#FFF0E7] border border-[#F7B99B] rounded-lg text-xs text-[#801824] space-y-1">
-                                <p className="font-semibold">AI Flags &amp; Suggested Denial Reasons:</p>
-                                <ul className="list-disc pl-5 text-[#1D1716]">
-                                  {[...(sub.automatedFlags || []), ...(sub.suggestedDenialReasons || [])].map(
-                                    (f, idx) => (
-                                      <li key={idx}>{f}</li>
-                                    )
-                                  )}
-                                </ul>
+                              <div className="flex flex-col md:flex-row md:items-center gap-2 pt-2 border-t border-[#EBD8CE]">
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <label
+                                    htmlFor={`award-vol-${sub.id}`}
+                                    className="text-[11px] font-semibold text-[#1D1716] whitespace-nowrap"
+                                  >
+                                    Hours to Give:
+                                  </label>
+                                  <input
+                                    id={`award-vol-${sub.id}`}
+                                    data-testid={`awarded-hours-input-${sub.id}`}
+                                    type="number"
+                                    min="0"
+                                    max="2000"
+                                    step="0.25"
+                                    value={draftVal}
+                                    onChange={(e) =>
+                                      setAwardedHoursDrafts((prev) => ({
+                                        ...prev,
+                                        [sub.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-24 px-2.5 py-1.5 text-xs font-mono bg-white border border-[#EBD8CE] rounded-lg tabular-nums"
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={denialReasonDrafts[sub.id] ?? ''}
+                                  onChange={(e) =>
+                                    setDenialReasonDrafts((prev) => ({ ...prev, [sub.id]: e.target.value }))
+                                  }
+                                  placeholder="Optional officer note / reason..."
+                                  className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#EBD8CE] rounded-lg"
+                                />
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={actionBusyId === sub.id}
+                                    onClick={() => void handleDecision(sub, 'verified')}
+                                    className="px-3.5 py-2 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90"
+                                  >
+                                    Approve Hours
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={actionBusyId === sub.id}
+                                    onClick={() => void handleDecision(sub, 'denied')}
+                                    className="px-3.5 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
+                                  >
+                                    Deny Request
+                                  </button>
+                                </div>
                               </div>
-                            )}
-
-                            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-[#EBD8CE]">
-                              <input
-                                type="text"
-                                value={denialReasonDrafts[sub.id] ?? ''}
-                                onChange={(e) =>
-                                  setDenialReasonDrafts((prev) => ({ ...prev, [sub.id]: e.target.value }))
-                                }
-                                placeholder="Optional officer note / reason..."
-                                className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#EBD8CE] rounded-lg"
-                              />
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={actionBusyId === sub.id}
-                                  onClick={() => void handleDecision(sub, 'verified')}
-                                  className="px-3.5 py-2 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90"
-                                >
-                                  Approve Hours
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={actionBusyId === sub.id}
-                                  onClick={() => void handleDecision(sub, 'denied')}
-                                  className="px-3.5 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
-                                >
-                                  Deny Request
-                                </button>
-                              </div>
-                            </div>
-                          </article>
-                        ))}
+                            </article>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -1415,8 +1710,18 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                               <div>
                                 <p className="font-semibold text-sm text-[#1D1716]">{sug.title}</p>
                                 <p className="text-[#5E514C]">
-                                  {sug.category} · From <strong>{sug.authorName}</strong> ({sug.authorEmail || 'no email'}) · Status:{' '}
-                                  <strong className="uppercase">{sug.status}</strong>
+                                  {sug.category} · From <strong>{sug.authorName}</strong> (
+                                  {sug.authorEmail ? (
+                                    <a
+                                      href={`mailto:${sug.authorEmail}`}
+                                      className="font-mono text-[#801824] underline underline-offset-2"
+                                    >
+                                      {sug.authorEmail}
+                                    </a>
+                                  ) : (
+                                    'no email'
+                                  )}
+                                  ) · Status: <strong className="uppercase">{sug.status}</strong>
                                 </p>
                               </div>
                               <div className="flex flex-wrap gap-1.5">
@@ -1727,8 +2032,21 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                   <div>
                                     <p className="font-semibold text-[#1D1716]">{idea.title}</p>
                                     <p className="text-[11px] text-[#5E514C]">
-                                      From <strong>{idea.authorName}</strong> ·{' '}
-                                      <span className="uppercase font-mono">{idea.status}</span>
+                                      From <strong>{idea.authorName}</strong>
+                                      {idea.authorEmail ? (
+                                        <>
+                                          {' '}
+                                          (
+                                          <a
+                                            href={`mailto:${idea.authorEmail}`}
+                                            className="font-mono text-[#801824] underline underline-offset-2"
+                                          >
+                                            {idea.authorEmail}
+                                          </a>
+                                          )
+                                        </>
+                                      ) : null}{' '}
+                                      · <span className="uppercase font-mono">{idea.status}</span>
                                     </p>
                                   </div>
                                 </div>
@@ -2034,6 +2352,126 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                   </div>
                 )}
 
+                {/* TAB: MEMBER EMAILS & OUTREACH DIRECTORY (All Officers) */}
+                {activeTab === 'directory' && (
+                  <div
+                    data-testid="officer-member-emails-directory"
+                    className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-4"
+                  >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#1D1716]">
+                          Member Emails &amp; Outreach Directory ({allContacts.length})
+                        </h3>
+                        <p className="text-xs text-[#5E514C]">
+                          Every member, volunteer, suggestion author, and event RSVP email on file so officers always know who to reach out to.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(
+                              filteredDirectoryContacts.map((c) => c.email).join(', '),
+                              `Copied ${filteredDirectoryContacts.length} member email(s) to clipboard!`
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+                        >
+                          <Copy className="w-3.5 h-3.5 text-[#801824]" />
+                          <span>Copy Emails ({filteredDirectoryContacts.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportContactsCsv}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Export CSV</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="relative flex-1 max-w-md">
+                        <Search className="w-3.5 h-3.5 text-[#5E514C] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={directorySearch}
+                          onChange={(e) => setDirectorySearch(e.target.value)}
+                          placeholder="Search by name, email, location, track, or source..."
+                          className="w-full pl-8 pr-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                        />
+                      </div>
+                      <span className="text-[11px] font-mono text-[#5E514C]">
+                        Showing {filteredDirectoryContacts.length} of {allContacts.length}
+                      </span>
+                    </div>
+
+                    {filteredDirectoryContacts.length === 0 ? (
+                      <p className="text-xs text-[#5E514C]">No matching member emails found.</p>
+                    ) : (
+                      <div className="overflow-x-auto max-h-96 border border-[#EBD8CE] rounded-xl">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="sticky top-0 bg-[#FFF9F6] border-b border-[#EBD8CE] text-[11px] uppercase text-[#5E514C]">
+                            <tr>
+                              <th className="py-2.5 px-3">Name</th>
+                              <th className="py-2.5 px-3">Email</th>
+                              <th className="py-2.5 px-3">Location &amp; Track</th>
+                              <th className="py-2.5 px-3">Source</th>
+                              <th className="py-2.5 px-3">Joined</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EBD8CE]">
+                            {filteredDirectoryContacts.map((contact) => (
+                              <tr key={`${contact.id}-${contact.email}`} className="hover:bg-[#FFF9F6]/60">
+                                <td className="py-2.5 px-3 font-semibold text-[#1D1716]">
+                                  {contact.displayName}
+                                  {contact.role !== 'member' && (
+                                    <span className="ml-1.5 text-[10px] font-mono text-[#801824]">
+                                      ({getOfficerRoleDisplayLabel(contact.role)})
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <a
+                                      href={`mailto:${contact.email}`}
+                                      className="font-mono text-[#801824] underline underline-offset-2"
+                                    >
+                                      {contact.email}
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleCopyText(contact.email, `Copied ${contact.email}`)
+                                      }
+                                      title="Copy email"
+                                      className="p-0.5 text-[#5E514C] hover:text-[#801824]"
+                                    >
+                                      <Copy className="w-3 h-3" aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] text-[#5E514C]">
+                                  {contact.location || 'Not listed'}
+                                  {contact.track ? ` · ${contact.track}` : ''}
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] text-[#5E514C]">
+                                  {formatSignupSourceLabel(contact.signupSource)}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-[#5E514C] whitespace-nowrap">
+                                  {contact.createdAtIso ? formatJoinDateLabel(contact.createdAtIso) : 'Pre-Loaded'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* TAB: AUDIT LOG (All Officers) */}
                 {activeTab === 'audit' && (
                   <div className="bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-4">
@@ -2279,7 +2717,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                 <p className="flex justify-between">
                                   <span>Published Works / Fun Facts:</span>
                                   <strong className="font-mono">
-                                    {data.publishedWorks.length} / {data.funFacts.length}
+                                    {data.publishedWorks.length} / {(data.funFacts.length + FUN_FACT_BANK_SIZE).toLocaleString()}
                                   </strong>
                                 </p>
                                 <p className="flex justify-between">
@@ -2469,12 +2907,27 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-[#EBD8CE]">
-                              {data.newMembersJoined.map((member) => (
+                              {data.newMembersJoined.map((member) => {
+                                const resolvedEmail =
+                                  member.email ||
+                                  allContacts.find(
+                                    (c) =>
+                                      c.displayName.toLowerCase() ===
+                                        member.displayName.toLowerCase() &&
+                                      c.email.includes('@')
+                                  )?.email ||
+                                  '';
+                                return (
                                 <tr key={member.id} className="hover:bg-[#FFF9F6]/60">
                                   <td className="py-2.5 px-3">
                                     <p className="font-semibold text-[#1D1716]">{member.displayName}</p>
-                                    {member.email ? (
-                                      <p className="text-[11px] text-[#5E514C] font-mono">{member.email}</p>
+                                    {resolvedEmail ? (
+                                      <a
+                                        href={`mailto:${resolvedEmail}`}
+                                        className="text-[11px] text-[#801824] font-mono underline underline-offset-2"
+                                      >
+                                        {resolvedEmail}
+                                      </a>
                                     ) : (
                                       <p className="text-[11px] text-[#5E514C]">Cloud-synced member (verified)</p>
                                     )}
@@ -2494,8 +2947,8 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                       onClick={() =>
                                         setEditingUser({
                                           id: member.id,
-                                          originalEmail: member.email || undefined,
-                                          email: member.email || '',
+                                          originalEmail: resolvedEmail || member.email || undefined,
+                                          email: resolvedEmail || member.email || '',
                                           displayName: member.displayName,
                                           location: member.location || '',
                                           joinedDate: member.createdAtIso
@@ -2513,7 +2966,8 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                     </button>
                                   </td>
                                 </tr>
-                              ))}
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -2715,11 +3169,16 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-[#EBD8CE]">
-                                {accountsData.accounts.slice(0, 60).map((acc) => (
+                                {accountsData.accounts.map((acc) => (
                                   <tr key={acc.id} className="hover:bg-[#FFF9F6]/60">
                                     <td className="py-2 px-3">
                                       <p className="font-semibold text-[#1D1716]">{acc.displayName}</p>
-                                      <p className="text-[11px] text-[#5E514C] font-mono">{acc.email}</p>
+                                      <a
+                                        href={`mailto:${acc.email}`}
+                                        className="text-[11px] text-[#801824] font-mono underline underline-offset-2"
+                                      >
+                                        {acc.email}
+                                      </a>
                                     </td>
                                     <td className="py-2 px-3 font-mono text-[11px] text-[#5E514C] whitespace-nowrap">
                                       {acc.preRegistered ? 'Roster Seeded' : formatJoinDateLabel(acc.createdAtIso)}

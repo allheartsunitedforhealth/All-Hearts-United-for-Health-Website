@@ -26,6 +26,7 @@ import type {
   OfficerAccountConfig,
   OfficerAuditAction,
   OfficerAuditLog,
+  OfficerMemberContact,
   OfficerRole,
   PublishedWork,
   ServerMemberProfileRecord,
@@ -795,6 +796,16 @@ export function registerEmailPasswordUser(params: {
 
   const preReg = findPreRegisteredMember(normalized);
   const officerEntry = resolveOfficerAccount(normalized, state.officerRoster);
+  const parsedLoc = parseLocationString(params.location || '');
+  if (!existing && !preReg && !officerEntry && !parsedLoc.valid) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Please enter your City, State, and Country (e.g. Dallas, TX, United States) to create a new member account.',
+    };
+  }
+
   const nowIso = new Date().toISOString();
   const resolvedName =
     String(params.displayName || '').trim().slice(0, 80) ||
@@ -804,7 +815,6 @@ export function registerEmailPasswordUser(params: {
     normalized.split('@')[0] ||
     'Heart Member';
 
-  const parsedLoc = parseLocationString(params.location || '');
   const resolvedLocation =
     (parsedLoc.valid ? parsedLoc.formatted : '') ||
     existing?.location ||
@@ -847,6 +857,7 @@ export function setMemberPasswordUser(params: {
   password: string;
   displayName?: string;
   verificationCode?: string;
+  location?: string;
 }):
   | { ok: true; user: AppSessionUser; sessionToken: string }
   | { ok: false; status: number; error: string } {
@@ -863,6 +874,16 @@ export function setMemberPasswordUser(params: {
   const preReg = findPreRegisteredMember(normalized);
   const officerEntry = resolveOfficerAccount(normalized, state.officerRoster);
   const resolvedRole = resolveOfficerRole(existing?.email || normalized, state.officerRoster);
+  const parsedLoc = parseLocationString(params.location || '');
+
+  if (!existing && !preReg && !officerEntry && !parsedLoc.valid) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Please enter your City, State, and Country (e.g. Dallas, TX, United States) to create a new member account.',
+    };
+  }
 
   // Protect already-activated officer accounts from unauthenticated password overwrite unless verified
   if (existing?.passwordHash && resolvedRole !== 'member') {
@@ -901,10 +922,11 @@ export function setMemberPasswordUser(params: {
     memberNumber: preReg?.memberNumber || existing?.memberNumber,
     track: existing?.track || 'Community Outreach',
     location:
+      (parsedLoc.valid ? parsedLoc.formatted : '') ||
       existing?.location ||
       (preReg?.location && preReg.location !== 'Not listed' ? preReg.location : ''),
-    state: existing?.state || preReg?.state || '',
-    country: existing?.country || preReg?.country || '',
+    state: (parsedLoc.valid ? parsedLoc.state : '') || existing?.state || preReg?.state || '',
+    country: (parsedLoc.valid ? parsedLoc.country : '') || existing?.country || preReg?.country || '',
     goalHours: existing?.goalHours || 40,
     signupSource: existing?.signupSource || (preReg ? 'tab3_roster' : 'self_registered'),
     authProvider: 'email_password',
@@ -1287,7 +1309,7 @@ export function getAdminMemberAccountsSummary(searchQuery = ''): {
 
   return {
     summary,
-    accounts: filtered.slice(0, 300),
+    accounts: filtered.slice(0, 2000),
   };
 }
 
@@ -1322,6 +1344,113 @@ export function getNewMembersJoinedList(limit = 200): AdminMemberAccountEntry[] 
 export function getJoinOverridesMap(): Record<string, AdminJoinOverride> {
   const state = ensureLoaded();
   return { ...(state.joinOverrides || {}) };
+}
+
+export function getAllOfficerReachableContacts(): OfficerMemberContact[] {
+  const state = ensureLoaded();
+  seedPreRegisteredAccounts(state);
+  const byEmail = new Map<string, OfficerMemberContact>();
+
+  const upsertContact = (candidate: {
+    id: string;
+    displayName: string;
+    email: string;
+    altEmails?: string[];
+    location?: string;
+    track?: MemberTrack;
+    role?: OfficerRole;
+    signupSource: string;
+    createdAtIso?: string;
+  }) => {
+    const normEmail = normalizeMemberEmail(candidate.email) || normalizeOfficerEmail(candidate.email);
+    if (!isValidEmailAddress(normEmail)) return;
+    const key = normEmail.toLowerCase();
+    const existing = byEmail.get(key);
+    const resolvedRole = candidate.role || resolveOfficerRole(normEmail, state.officerRoster);
+    const cleanName = String(candidate.displayName || '').trim().slice(0, 80);
+
+    if (!existing) {
+      byEmail.set(key, {
+        id: candidate.id,
+        displayName: cleanName || normEmail.split('@')[0] || 'Community Member',
+        email: normEmail,
+        altEmails: Array.from(new Set((candidate.altEmails || []).map((a) => a.trim()).filter(Boolean))),
+        location: String(candidate.location || '').trim(),
+        track: candidate.track,
+        role: resolvedRole,
+        signupSource: candidate.signupSource,
+        createdAtIso: candidate.createdAtIso || '',
+      });
+      return;
+    }
+
+    byEmail.set(key, {
+      ...existing,
+      displayName:
+        existing.displayName && existing.displayName !== 'Community Member' && !existing.displayName.includes('@')
+          ? existing.displayName
+          : cleanName || existing.displayName,
+      altEmails: Array.from(new Set([...existing.altEmails, ...(candidate.altEmails || [])])),
+      location: existing.location || String(candidate.location || '').trim(),
+      track: existing.track || candidate.track,
+      createdAtIso: existing.createdAtIso || candidate.createdAtIso || '',
+    });
+  };
+
+  for (const u of Object.values(state.users)) {
+    upsertContact({
+      id: u.id,
+      displayName: u.displayName,
+      email: u.email,
+      altEmails: u.altEmails,
+      location: u.location,
+      track: u.track || 'Community Outreach',
+      role: resolveOfficerRole(u.email, state.officerRoster),
+      signupSource: u.signupSource || (u.preRegistered ? 'tab3_roster' : 'self_registered'),
+      createdAtIso: u.createdAtIso,
+    });
+  }
+
+  for (const sub of Object.values(state.submissions)) {
+    const email = sub.memberEmail || sub.submitterEmail || '';
+    if (!email) continue;
+    upsertContact({
+      id: `subc_${sub.id}`,
+      displayName: sub.memberName || 'Member',
+      email,
+      signupSource: 'submission',
+      createdAtIso: sub.loggedAtIso || (sub.date ? `${sub.date}T12:00:00.000Z` : ''),
+    });
+  }
+
+  for (const sug of Object.values(state.suggestions)) {
+    if (!sug.authorEmail) continue;
+    upsertContact({
+      id: `sugc_${sug.id}`,
+      displayName: sug.authorName || 'Community Member',
+      email: sug.authorEmail,
+      signupSource: 'suggestion',
+      createdAtIso: sug.submittedAtIso || (typeof sug.createdAt === 'string' ? sug.createdAt : ''),
+    });
+  }
+
+  for (const rsvp of Object.values(state.eventRsvps)) {
+    if (!rsvp.memberEmail) continue;
+    upsertContact({
+      id: `rsvpc_${rsvp.id}`,
+      displayName: rsvp.memberName || 'Event Attendee',
+      email: rsvp.memberEmail,
+      signupSource: 'event_rsvp',
+      createdAtIso: rsvp.createdAtIso || '',
+    });
+  }
+
+  return Array.from(byEmail.values()).sort((a, b) => {
+    const aRecent = a.signupSource !== 'tab3_roster' ? 1 : 0;
+    const bRecent = b.signupSource !== 'tab3_roster' ? 1 : 0;
+    if (aRecent !== bRecent) return bRecent - aRecent;
+    return (b.createdAtIso || '').localeCompare(a.createdAtIso || '') || a.displayName.localeCompare(b.displayName);
+  });
 }
 
 export function adminUpdateUserRecord(
@@ -1730,10 +1859,26 @@ export function loginOrActivateWithEmailCode(params: {
   email: string;
   code: string;
   displayName?: string;
+  location?: string;
 }):
   | { ok: true; user: AppSessionUser; sessionToken: string }
   | { ok: false; status: number; error: string } {
   const email = normalizeOfficerEmail(params.email);
+  const state = ensureLoaded();
+  const existing = findStoredUserByEmail(email);
+  const preReg = findPreRegisteredMember(email);
+  const officerEntry = resolveOfficerAccount(email, state.officerRoster);
+  const parsedLoc = parseLocationString(params.location || '');
+
+  if (!existing && !preReg && !officerEntry && !parsedLoc.valid) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Please enter your City, State, and Country (e.g. Dallas, TX, United States) to complete your new member sign-up.',
+    };
+  }
+
   if (!consumeEmailVerificationCode(email, params.code)) {
     return {
       ok: false,
@@ -1742,10 +1887,6 @@ export function loginOrActivateWithEmailCode(params: {
     };
   }
 
-  const state = ensureLoaded();
-  const existing = findStoredUserByEmail(email);
-  const preReg = findPreRegisteredMember(email);
-  const officerEntry = resolveOfficerAccount(email, state.officerRoster);
   const nowIso = new Date().toISOString();
 
   if (existing) {
@@ -1753,6 +1894,11 @@ export function loginOrActivateWithEmailCode(params: {
     existing.lastLoginAtIso = nowIso;
     if (params.displayName?.trim() && !existing.displayName) {
       existing.displayName = params.displayName.trim().slice(0, 80);
+    }
+    if (!existing.location && parsedLoc.valid) {
+      existing.location = parsedLoc.formatted;
+      existing.state = parsedLoc.state;
+      existing.country = parsedLoc.country;
     }
     state.users[existing.id] = existing;
     saveState(state);
@@ -1777,6 +1923,11 @@ export function loginOrActivateWithEmailCode(params: {
     emailVerified: true,
     preRegistered: Boolean(preReg),
     memberNumber: preReg?.memberNumber,
+    location:
+      (parsedLoc.valid ? parsedLoc.formatted : '') ||
+      (preReg?.location && preReg.location !== 'Not listed' ? preReg.location : ''),
+    state: (parsedLoc.valid ? parsedLoc.state : '') || preReg?.state || '',
+    country: (parsedLoc.valid ? parsedLoc.country : '') || preReg?.country || '',
     authProvider: 'email_code',
     createdAtIso: nowIso,
     lastLoginAtIso: nowIso,
@@ -1862,6 +2013,7 @@ export function applySubmissionOfficerDecision(params: {
   officerEmail: string;
   officerRole: OfficerRole;
   reason?: string;
+  awardedHours?: number;
   source: OfficerAuditLog['source'];
 }): { submission: HourLog; audit: OfficerAuditLog } | null {
   const state = ensureLoaded();
@@ -1870,9 +2022,26 @@ export function applySubmissionOfficerDecision(params: {
 
   const nowIso = new Date().toISOString();
   const cleanReason = String(params.reason || '').trim().slice(0, 500);
+  const originalRequested =
+    typeof sub.requestedHours === 'number' && Number.isFinite(sub.requestedHours)
+      ? sub.requestedHours
+      : sub.hours;
+
+  let nextHours = sub.hours;
+  if (
+    params.decision === 'verified' &&
+    typeof params.awardedHours === 'number' &&
+    Number.isFinite(params.awardedHours) &&
+    params.awardedHours >= 0 &&
+    params.awardedHours <= 2000
+  ) {
+    nextHours = Math.round(params.awardedHours * 100) / 100;
+  }
 
   const updated: HourLog = {
     ...sub,
+    hours: nextHours,
+    requestedHours: originalRequested,
     status: params.decision,
     reviewedByOfficerName: params.officerName,
     reviewedByOfficerEmail: normalizeOfficerEmail(params.officerEmail),
@@ -1889,6 +2058,10 @@ export function applySubmissionOfficerDecision(params: {
 
   const action: OfficerAuditAction =
     params.decision === 'verified' ? 'approved_hours' : 'denied_hours';
+  const hoursNote =
+    Math.abs(originalRequested - updated.hours) > 0.001
+      ? `Awarded ${updated.hours.toFixed(2)} hrs / Requested ${originalRequested.toFixed(2)} hrs`
+      : `${updated.hours.toFixed(2)} hrs`;
 
   const audit = appendAuditLog({
     officerName: params.officerName,
@@ -1897,7 +2070,7 @@ export function applySubmissionOfficerDecision(params: {
     action,
     targetType: 'submission',
     targetId: updated.id,
-    targetTitle: `${updated.opportunityTitle} (${updated.category}, ${updated.hours.toFixed(2)} hrs)`,
+    targetTitle: `${updated.opportunityTitle} (${updated.category}, ${hoursNote})`,
     memberName: updated.memberName,
     memberEmail: updated.memberEmail,
     reason: cleanReason || (params.decision === 'verified' ? 'Officer approved hours' : 'Officer denied request'),

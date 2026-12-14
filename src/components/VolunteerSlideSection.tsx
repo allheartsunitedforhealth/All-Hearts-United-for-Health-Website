@@ -8,6 +8,7 @@ import {
   Edit3,
   HeartPulse,
   Image as ImageIcon,
+  Lightbulb,
   ListOrdered,
   Mail,
   Plus,
@@ -25,6 +26,7 @@ import { uploadFounderMediaFile } from '../services/cardioStore';
 import {
   ACTIVITY_ALLOTMENTS,
   ADMIN_EMAIL,
+  RESEARCH_TOPIC_IDEAS,
   sanitizeId,
   validateVolunteerSignupInput,
 } from '../utils/cardioDomain';
@@ -718,6 +720,31 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                       </p>
                     </div>
                   )}
+                  {activeTrack.category === 'Research' && (() => {
+                    const matchedTopics = RESEARCH_TOPIC_IDEAS.filter(
+                      (t) => t.category === activeTrack.title || t.category === focusedActivity
+                    );
+                    const topicsToShow = (matchedTopics.length > 0 ? matchedTopics : RESEARCH_TOPIC_IDEAS).slice(0, 4);
+                    return (
+                      <div
+                        data-testid="playbook-research-topics"
+                        className="p-3.5 rounded-xl bg-[#FFF5F8] border border-[#F5C6D6] space-y-2 text-xs"
+                      >
+                        <p className="inline-flex items-center gap-1.5 font-semibold text-[#801824]">
+                          <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Starter Research Topic Ideas</span>
+                        </p>
+                        <ul className="space-y-1.5 text-[#1D1716]">
+                          {topicsToShow.map((topic) => (
+                            <li key={topic.id} className="leading-snug">
+                              <span className="font-semibold">{topic.title}</span>
+                              <span className="text-[#5E514C]"> — {topic.angle}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
                   {onSelectProjectCategory && (
                     <div className="pt-1">
                       <a

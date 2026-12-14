@@ -57,6 +57,7 @@ import {
   ensureMemberAccountFromSignup,
   findStoredUserByEmail,
   getAdminMemberAccountsSummary,
+  getAllOfficerReachableContacts,
   getAllSubmissions,
   getArcadeLeaderboard,
   getAuditLogs,
@@ -464,6 +465,8 @@ function buildOfficerActionEmailHtml(params: {
   const badgeColor = merits ? '#14532D' : '#801824';
   const badgeBg = merits ? '#ECFDF5' : '#FFF1F2';
 
+  const submitterEmailSafe = escapeHtml(sub.memberEmail || sub.submitterEmail || '');
+
   return `
 <div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:680px;margin:0 auto;background:#FFF9F6;border:1px solid #EBD8CE;border-radius:12px;padding:24px;color:#1D1716;">
   <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">
@@ -471,7 +474,7 @@ function buildOfficerActionEmailHtml(params: {
   </p>
   <h2 style="margin:0 0 10px 0;font-size:21px;color:#1D1716;">${escapeHtml(sub.opportunityTitle)}</h2>
   <p style="margin:0 0 14px 0;font-size:13px;color:#5E514C;">
-    Submitted by <b>${escapeHtml(sub.memberName)}</b> (${escapeHtml(sub.memberEmail || sub.submitterEmail || '')}) · Category: <b>${escapeHtml(sub.category)}</b> · Requested: <b>${sub.hours.toFixed(2)} hrs</b>
+    Submitted by <b>${escapeHtml(sub.memberName)}</b> (<a href="mailto:${submitterEmailSafe}" style="color:#801824;font-weight:600;">${submitterEmailSafe}</a>) · Category: <b>${escapeHtml(sub.category)}</b> · Requested: <b>${sub.hours.toFixed(2)} hrs</b> (Adjust final awarded hours in the Officer Portal)
     ${sub.competitionTitle ? `<br/>Competition Entry: <b style="color:#801824;">${escapeHtml(sub.competitionTitle)}</b>` : ''}
   </p>
 
@@ -755,6 +758,7 @@ export async function createAppServer(): Promise<express.Express> {
       email: String(req.body?.email || ''),
       code: String(req.body?.code || ''),
       displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
+      location: typeof req.body?.location === 'string' ? req.body.location : undefined,
     });
     if (!result.ok) {
       const failResult = result as { ok: false; status: number; error: string };
@@ -804,6 +808,7 @@ export async function createAppServer(): Promise<express.Express> {
       displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
       verificationCode:
         typeof req.body?.verificationCode === 'string' ? req.body.verificationCode : undefined,
+      location: typeof req.body?.location === 'string' ? req.body.location : undefined,
     });
     if (!result.ok) {
       const failResult = result as { ok: false; status: number; error: string };
@@ -1043,6 +1048,18 @@ export async function createAppServer(): Promise<express.Express> {
       const safeFields =
         typeof fields === 'object' && fields !== null ? (fields as Record<string, unknown>) : {};
 
+      if (
+        (safeChannel === 'Community Suggestions' ||
+          safeChannel === 'Volunteer & Research Sign-ups') &&
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeSenderEmail)
+      ) {
+        res.status(400).json({
+          ok: false,
+          error: 'Please enter a valid email address so our team knows who to follow up with.',
+        });
+        return;
+      }
+
       const roster = getOfficerRoster();
       let recipientTargets: string[] = [RECIPIENT_EMAIL];
 
@@ -1199,10 +1216,10 @@ export async function createAppServer(): Promise<express.Express> {
 
   app.post('/api/review-submission', async (req, res) => {
     const user = await authenticateRequest(req);
-    if (!user || !user.email) {
+    if (!user || !user.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email.trim())) {
       res.status(401).json({
         ok: false,
-        error: 'Please sign in (Email/Password, Verification Code, or Google) to submit projects.',
+        error: 'Please sign in with a valid email address (Email/Password, Verification Code, or Google) to submit projects.',
       });
       return;
     }
@@ -1255,10 +1272,10 @@ export async function createAppServer(): Promise<express.Express> {
     const competitionEventId = String(body.competitionEventId || '').trim().slice(0, 80) || undefined;
     const competitionTitle = String(body.competitionTitle || '').trim().slice(0, 140) || undefined;
 
-    if (opportunityTitle.length < 2 || !category || claimedHours <= 0 || claimedHours > 24) {
+    if (opportunityTitle.length < 2 || !category || claimedHours <= 0 || claimedHours > 2000) {
       res.status(400).json({
         ok: false,
-        error: 'Valid title, category, and positive hour allotment (<= 24) are required.',
+        error: 'Valid title, category, and positive hour request (up to 2,000) are required.',
       });
       return;
     }
@@ -1494,6 +1511,7 @@ export async function createAppServer(): Promise<express.Express> {
       opportunityTitle,
       category,
       hours: claimedHours,
+      requestedHours: claimedHours,
       date: nowIso.slice(0, 10),
       loggedAtIso: nowIso,
       supervisor: supervisor || 'Officer Team Review',
@@ -1711,6 +1729,7 @@ export async function createAppServer(): Promise<express.Express> {
       analytics: isExecutive ? computeRetentionAnalytics() : null,
       newMembersJoined: isExecutive ? getNewMembersJoinedList(200) : [],
       joinOverrides: isExecutive ? getJoinOverridesMap() : {},
+      memberContacts: getAllOfficerReachableContacts(),
     });
   });
 
@@ -1743,12 +1762,27 @@ export async function createAppServer(): Promise<express.Express> {
       return;
     }
 
+    const rawAwardedHours = req.body?.awardedHours;
+    let parsedAwardedHours: number | undefined;
+    if (rawAwardedHours !== undefined && rawAwardedHours !== null && rawAwardedHours !== '') {
+      const n = Number(rawAwardedHours);
+      if (!Number.isFinite(n) || n < 0 || n > 2000) {
+        res.status(400).json({
+          ok: false,
+          error: 'Awarded hours must be between 0 and 2,000.',
+        });
+        return;
+      }
+      parsedAwardedHours = Math.round(n * 100) / 100;
+    }
+
     const updated = applySubmissionOfficerDecision({
       submissionId,
       decision,
       officerName: user.displayName,
       officerEmail: user.email,
       officerRole: user.role,
+      awardedHours: decision === 'verified' ? parsedAwardedHours : undefined,
       reason:
         reason ||
         (decision === 'verified'
@@ -1761,6 +1795,10 @@ export async function createAppServer(): Promise<express.Express> {
     if (updated && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(outcomeEmailTarget)) {
       const sub = updated.submission;
       const approved = sub.status === 'verified';
+      const requestedDiffNote =
+        typeof sub.requestedHours === 'number' && Math.abs(sub.requestedHours - sub.hours) > 0.001
+          ? ` (requested ${sub.requestedHours.toFixed(2)} hrs; final awarded amount set by officer review)`
+          : '';
       const notifyHtml = buildServerReviewEmailHtml({
         approved,
         memberName: sub.memberName,
@@ -1770,7 +1808,7 @@ export async function createAppServer(): Promise<express.Express> {
         summary: reason || sub.aiOverview || 'Officer decision recorded.',
         violatedRules: approved ? [] : sub.suggestedDenialReasons || sub.automatedFlags || [],
         personalizedBody: approved
-          ? `Hi ${sub.memberName},\n\n${user.displayName} verified +${sub.hours.toFixed(2)} volunteer hours for "${sub.opportunityTitle}".`
+          ? `Hi ${sub.memberName},\n\n${user.displayName} verified +${sub.hours.toFixed(2)} volunteer hours${requestedDiffNote} for "${sub.opportunityTitle}".`
           : `Hi ${sub.memberName},\n\n${user.displayName} reviewed "${sub.opportunityTitle}" and marked it for revision.${reason ? `\n\nOfficer note: ${reason}` : ''}`,
       });
       sendWebsiteEmail({
@@ -1778,7 +1816,7 @@ export async function createAppServer(): Promise<express.Express> {
         subject: approved
           ? `[Hours Verified · +${sub.hours.toFixed(2)} hrs] "${sub.opportunityTitle}"`
           : `[Revision Needed] "${sub.opportunityTitle}"`,
-        text: reason || (approved ? 'Hours verified.' : 'Please revise and resubmit.'),
+        text: reason || (approved ? `Verified +${sub.hours.toFixed(2)} hrs${requestedDiffNote}.` : 'Please revise and resubmit.'),
         html: notifyHtml,
         replyTo: RECIPIENT_EMAIL,
       }).catch((err) => console.warn('Member outcome email skipped:', err));

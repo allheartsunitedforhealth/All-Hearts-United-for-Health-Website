@@ -23,8 +23,10 @@ import {
   inferTimeZoneFromLocation,
   isFounderAdminEmail,
   isWritingResearchCategory,
+  MAX_REQUESTED_HOURS_PER_ENTRY,
   parseLocationString,
   PUBLISHING_TERMS_AND_CONDITIONS,
+  RESEARCH_TOPIC_IDEAS,
   resolvePublishedAuthorCredit,
   resolveUserTimeZone,
   runWebsiteSystemTestSuite,
@@ -35,6 +37,7 @@ import {
   validatePartnershipInput,
   validateSuggestionInput,
   validateVolunteerSignupInput,
+  WRITING_RESEARCH_CATEGORIES,
 } from './cardioDomain';
 import {
   findPreRegisteredMemberByEmail,
@@ -43,6 +46,7 @@ import {
   parseBulkRosterText,
   PRE_REGISTERED_MEMBERS,
 } from '../data/preRegisteredMembers';
+import { FUN_FACT_BANK, FUN_FACT_BANK_SIZE } from '../data/funFactBank';
 import type { FunFact, HourLog, MemberProfile, UpcomingEvent } from '../types';
 
 test('BASELINE_HOURS_LOGGED starts at 0 until members log verified service', () => {
@@ -847,4 +851,107 @@ test('research & writing publication requires explicit copyright Terms & Conditi
   );
 });
 
+test('validateHourLogInput allows >24 requested hours up to MAX_REQUESTED_HOURS_PER_ENTRY, validateSuggestionInput requires email, and RESEARCH_TOPIC_IDEAS covers all writing categories', () => {
+  assert.equal(
+    validateHourLogInput({
+      opportunityTitle: 'Multi-Week Research Literature Synthesis',
+      category: 'Long Research Essay',
+      hours: 45,
+      date: '2026-12-10',
+      supervisor: 'Research Lead',
+      notes: 'Extended data synthesis',
+      submissionText: 'Comprehensive multi-week synthesis of pediatric hypertension studies...',
+      publicationConsent: 'internal_only',
+    }),
+    null
+  );
+
+  assert.ok(
+    validateHourLogInput({
+      opportunityTitle: 'Excessive Hours Check',
+      hours: MAX_REQUESTED_HOURS_PER_ENTRY + 1,
+      date: '2026-12-10',
+      supervisor: 'Lead',
+      notes: '',
+    }) !== null
+  );
+
+  assert.ok(
+    validateSuggestionInput({
+      authorName: 'Jane Doe',
+      authorEmail: 'invalid-email',
+      category: 'Research-Backed Fun Fact',
+      title: 'Sleep and blood pressure',
+      details: 'Consistent sleep reduces nocturnal blood pressure dipping disruptions.',
+      researchCitation: 'AHA 2026',
+    }) !== null
+  );
+
+  assert.equal(
+    validateSuggestionInput({
+      authorName: 'Jane Doe',
+      authorEmail: 'jane@example.org',
+      category: 'Community Event Idea',
+      title: 'CPR Relay Workshop',
+      details: 'Hands-only CPR practice relay with local EMTs and students.',
+      researchCitation: '',
+    }),
+    null
+  );
+
+  for (const cat of WRITING_RESEARCH_CATEGORIES) {
+    const matches = RESEARCH_TOPIC_IDEAS.filter((t) => t.category === cat);
+    assert.ok(matches.length >= 2, `Expected topic ideas for ${cat}`);
+    for (const idea of matches) {
+      assert.ok(idea.title.length >= 5);
+      assert.ok(idea.angle.length >= 15);
+      assert.ok(idea.suggestedSources.length >= 5);
+    }
+  }
+});
+
+test('FUN_FACT_BANK contains 5,000+ unique cardiovascular facts with zero repeats across 5,000 consecutive days', () => {
+  assert.ok(FUN_FACT_BANK_SIZE >= 5000, `Expected >= 5000 facts, got ${FUN_FACT_BANK_SIZE}`);
+  assert.equal(FUN_FACT_BANK.length, FUN_FACT_BANK_SIZE);
+
+  const uniqueTexts = new Set<string>();
+  const categories = new Set<string>();
+  for (const item of FUN_FACT_BANK) {
+    assert.ok(item.fact.length >= 25 && item.fact.length <= 480);
+    assert.ok(item.sourceCitation.length >= 5);
+    assert.ok(item.category.length >= 3);
+    uniqueTexts.add(item.fact.trim().toLowerCase());
+    categories.add(item.category);
+  }
+  assert.equal(uniqueTexts.size, FUN_FACT_BANK.length);
+  assert.ok(categories.size >= 8);
+
+  const seenDayIds = new Set<string>();
+  const seenDayFacts = new Set<string>();
+  const baseMs = Date.UTC(2026, 11, 13);
+  for (let d = 0; d < 5000; d++) {
+    const isoDate = new Date(baseMs + d * 86_400_000).toISOString().slice(0, 10);
+    const chosen = selectDailyFunFact(FUN_FACT_BANK, isoDate);
+    assert.ok(chosen !== null);
+    assert.ok(!seenDayIds.has(chosen.id), `Repeated fact ID on day ${d} (${isoDate})`);
+    assert.ok(!seenDayFacts.has(chosen.fact), `Repeated fact text on day ${d} (${isoDate})`);
+    seenDayIds.add(chosen.id);
+    seenDayFacts.add(chosen.fact);
+  }
+  assert.equal(seenDayFacts.size, 5000);
+
+  // Officer-promoted custom fact pinned to today overrides bank cleanly
+  const promoted: FunFact = {
+    id: 'fact_custom_today',
+    fact: 'Custom chapter-submitted cardiovascular discovery verified by officers for today.',
+    sourceCitation: 'AHA 2026',
+    category: 'Community Research',
+    activeDate: '2026-12-13',
+    isFeatured: true,
+  };
+  const todayOverride = selectDailyFunFact([...FUN_FACT_BANK, promoted], '2026-12-13');
+  assert.equal(todayOverride?.id, 'fact_custom_today');
+  const nextDayBank = selectDailyFunFact([...FUN_FACT_BANK, promoted], '2026-12-14');
+  assert.ok(nextDayBank && nextDayBank.id !== 'fact_custom_today');
+});
 

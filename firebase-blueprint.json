@@ -135,6 +135,9 @@
         "hours": {
           "type": "number"
         },
+        "requestedHours": {
+          "type": "number"
+        },
         "date": {
           "type": "string",
           "minLength": 10,
@@ -226,6 +229,10 @@
         "reviewedAtIso": {
           "type": "string",
           "maxLength": 40
+        },
+        "officerDecisionNote": {
+          "type": "string",
+          "maxLength": 500
         },
         "status": {
           "type": "string",
@@ -806,6 +813,7 @@
         },
         "authorEmail": {
           "type": "string",
+          "minLength": 3,
           "maxLength": 120
         },
         "category": {
