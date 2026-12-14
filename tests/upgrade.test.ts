@@ -1206,6 +1206,8 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
   assert.equal(officerIdx, reachMapIdx + 1);
   assert.ok(officerIdx < eventsIdx);
   assert.equal(memberPortalIdx, volunteerIdx + 1);
+  const suggestionsSec = officerSections.find((s) => s.id === 'fun-facts-suggestions');
+  assert.equal(suggestionsSec?.label, 'Fun Facts & Suggestions');
 });
 
 

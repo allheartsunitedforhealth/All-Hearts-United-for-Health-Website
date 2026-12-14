@@ -19,7 +19,7 @@ export const ORDERED_TOC_SECTIONS: TocSection[] = [
   { id: 'published-works', number: '10', label: 'Published Works' },
   { id: 'courses', number: '11', label: 'Courses' },
   { id: 'games-leaderboard', number: '12', label: 'Arcade' },
-  { id: 'fun-facts-suggestions', number: '13', label: 'Suggestions' },
+  { id: 'fun-facts-suggestions', number: '13', label: 'Fun Facts & Suggestions' },
 ];
 
 export function getVisibleTocSections(isOfficer: boolean): TocSection[] {
@@ -98,7 +98,7 @@ export const PageTableOfContents: React.FC<PageTableOfContentsProps> = ({
       aria-label="Page table of contents"
       className="sticky top-16 z-30 bg-[#FFFFFF]/95 backdrop-blur-sm border-b border-[#EBD8CE]"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto no-scrollbar snap-x">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-0.5 overflow-x-auto md:overflow-x-visible md:flex-wrap no-scrollbar snap-x">
         <span className="font-mono text-[11px] uppercase tracking-widest text-[#7A6B66] whitespace-nowrap shrink-0 pr-2 mr-1 border-r border-[#EBD8CE]">
           Index
         </span>
@@ -110,7 +110,7 @@ export const PageTableOfContents: React.FC<PageTableOfContentsProps> = ({
               href={`#${sec.id}`}
               onClick={() => setActiveId(sec.id)}
               aria-current={isActive ? 'location' : undefined}
-              className={`snap-start inline-flex items-center gap-1.5 px-2.5 py-2 text-xs border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`snap-start inline-flex items-center gap-1 px-1.5 xl:px-2 py-2 text-xs border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 isActive
                   ? 'border-[#801824] text-[#801824] font-semibold bg-[#FFF9F6]'
                   : 'border-transparent text-[#5E514C] hover:text-[#1D1716] hover:bg-[#FAF5F2]'

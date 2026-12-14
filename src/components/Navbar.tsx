@@ -52,7 +52,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-5 text-sm font-medium text-[#5E514C]"
+          className="hidden lg:flex items-center gap-4 text-sm font-medium text-[#5E514C]"
         >
           <a
             href="#reach-map"
@@ -96,7 +96,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             href="#fun-facts-suggestions"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Suggestions
+            Fun Facts &amp; Suggestions
           </a>
         </nav>
 
@@ -137,7 +137,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             aria-expanded={mobileMenuOpen}
             aria-controls="mobile-nav-drawer"
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className="md:hidden inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg border border-[#EBD8CE] bg-white text-xs font-semibold text-[#1D1716] hover:bg-[#FDF2EC] transition-colors"
+            className="lg:hidden inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg border border-[#EBD8CE] bg-white text-xs font-semibold text-[#1D1716] hover:bg-[#FDF2EC] transition-colors"
           >
             {mobileMenuOpen ? (
               <X className="w-4 h-4" aria-hidden="true" />
@@ -153,7 +153,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <nav
           id="mobile-nav-drawer"
           aria-label="Mobile navigation"
-          className="md:hidden border-t border-[#EBD8CE] bg-[#FFFFFF] px-4 py-3 space-y-2 shadow-lg"
+          className="lg:hidden border-t border-[#EBD8CE] bg-[#FFFFFF] px-4 py-3 space-y-2 shadow-lg"
         >
           <div className="grid grid-cols-2 gap-2">
             {(isOfficer
