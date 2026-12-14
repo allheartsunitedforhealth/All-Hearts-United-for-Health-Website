@@ -33,6 +33,7 @@ import {
 import {
   EMAIL_TEMPLATE_CATALOG,
   isActivityRemoteAnytime,
+  REMOTE_ANYTIME_ACTIVITIES,
 } from '../utils/emailTemplates';
 
 interface VolunteerSlideSectionProps {
@@ -67,6 +68,7 @@ interface VolunteerSlideSectionProps {
 const TASK_TO_TRACK_MAP: Record<HourCategory, string> = {
   'Digital Graphic Design': 'track_digital_design',
   'Social Media Post / Short Video': 'track_social_video',
+  'PSA / Short Video Content': 'track_psa_short_video',
   'Short Research Article': 'track_short_research',
   'Long Research Essay': 'track_long_research',
   'Personal Story Essay': 'track_personal_story',
@@ -476,7 +478,7 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
             <div className="flex items-center gap-2">
               <ListOrdered className="w-4 h-4 text-[#801824]" aria-hidden="true" />
               <h3 className="font-serif text-lg font-semibold text-[#1D1716]">
-                Volunteer &amp; Research Index (10 Activities)
+                Volunteer &amp; Research Index ({ACTIVITY_ALLOTMENTS.length} Activities)
               </h3>
             </div>
             <p className="text-xs text-[#5E514C]">
@@ -970,7 +972,7 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
               {/* Remote Flexibility & Email Cadence Callout */}
               <div className="p-3.5 rounded-xl bg-[#FFF0E7] border border-[#F7B99B] space-y-2 text-xs">
                 <p className="font-semibold text-[#1D1716]">
-                  9 of 10 Activities Work 100% Remotely · No Time Constraints
+                  {REMOTE_ANYTIME_ACTIVITIES.length} of {ACTIVITY_ALLOTMENTS.length} Activities Work 100% Remotely · No Time Constraints
                 </p>
                 <p className="text-[#5E514C] leading-relaxed">
                   Everything besides scheduled Social Events (making cards, graphics, research articles, and AED mapping) can be done on your own time. We send <strong>biweekly opportunity reminders</strong> matched to your picks (every 2 weeks), plus <strong>Monday &amp; Thursday countdown emails to everyone</strong> whenever we host an event.
@@ -1022,7 +1024,7 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                       No Preference — Keep me open to any opportunity
                     </p>
                     <p className="text-[11px] text-[#5E514C]">
-                      Receive biweekly ideas across all 9 anytime remote activities plus Mon/Thu event alerts.
+                      Receive biweekly ideas across all {REMOTE_ANYTIME_ACTIVITIES.length} anytime remote activities plus Mon/Thu event alerts.
                     </p>
                   </div>
                 </label>

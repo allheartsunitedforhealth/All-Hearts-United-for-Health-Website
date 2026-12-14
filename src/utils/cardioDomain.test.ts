@@ -22,6 +22,7 @@ import {
   getMillisecondsUntilNextMidnight,
   inferTimeZoneFromLocation,
   isFounderAdminEmail,
+  isVisualSocialCategory,
   isWritingResearchCategory,
   MAX_REQUESTED_HOURS_PER_ENTRY,
   parseLocationString,
@@ -32,6 +33,7 @@ import {
   runWebsiteSystemTestSuite,
   selectDailyFunFact,
   SOCIAL_LINKS,
+  SOCIAL_MEDIA_RELEASE_TERMS,
   validateChapterApplicationInput,
   validateHourLogInput,
   validatePartnershipInput,
@@ -157,8 +159,10 @@ test('timezone helpers flip date cleanly at 12:00 AM local time and infer signed
 });
 
 test('calculateAllottedHours computes fixed, per-card, per-AED, and duration allotments accurately', () => {
-  assert.equal(ACTIVITY_ALLOTMENTS.length, 10);
+  assert.equal(ACTIVITY_ALLOTMENTS.length, 11);
   assert.equal(calculateAllottedHours('Digital Graphic Design', 1), 1);
+  assert.equal(calculateAllottedHours('PSA / Short Video Content', 1), 1);
+  assert.equal(calculateAllottedHours('PSA / Short Video Content', 2), 2);
   assert.equal(calculateAllottedHours('Short Research Article', 1), 2);
   assert.equal(calculateAllottedHours('Long Research Essay', 1), 3);
   assert.equal(calculateAllottedHours('Physical Get-Well Card Creation', 6), 2);
@@ -849,6 +853,40 @@ test('research & writing publication requires explicit copyright Terms & Conditi
     }),
     true
   );
+
+  // Visual / Social / PSA categories require Copyright & Likeness Release when opting into Instagram/YouTube/TikTok
+  assert.equal(isVisualSocialCategory('PSA / Short Video Content'), true);
+  assert.equal(isVisualSocialCategory('Digital Graphic Design'), true);
+  assert.equal(isVisualSocialCategory('Social Media Post / Short Video'), true);
+  assert.equal(isVisualSocialCategory('Short Research Article'), false);
+  assert.ok(SOCIAL_MEDIA_RELEASE_TERMS.title.includes('Instagram, YouTube & TikTok'));
+  assert.ok(SOCIAL_MEDIA_RELEASE_TERMS.clauses.some((term) => term.includes('Instagram')));
+
+  const missingSocialRelease = validateHourLogInput({
+    opportunityTitle: 'Faceless Hands-Only CPR PSA',
+    category: 'PSA / Short Video Content',
+    hours: 2,
+    date: '2026-12-13',
+    supervisor: '',
+    notes: 'Faceless voiceover explainer (2 min)',
+    projectUrl: 'https://drive.google.com/file/d/example/view',
+    instagramOptIn: true,
+    copyrightTermsAccepted: false,
+  });
+  assert.ok(missingSocialRelease && missingSocialRelease.includes('Instagram, YouTube, and TikTok'));
+
+  const acceptedSocialRelease = validateHourLogInput({
+    opportunityTitle: 'Faceless Hands-Only CPR PSA',
+    category: 'PSA / Short Video Content',
+    hours: 2,
+    date: '2026-12-13',
+    supervisor: '',
+    notes: 'Faceless voiceover explainer (2 min)',
+    projectUrl: 'https://drive.google.com/file/d/example/view',
+    instagramOptIn: true,
+    copyrightTermsAccepted: true,
+  });
+  assert.equal(acceptedSocialRelease, null);
 });
 
 test('validateHourLogInput allows >24 requested hours up to MAX_REQUESTED_HOURS_PER_ENTRY, validateSuggestionInput requires email, and RESEARCH_TOPIC_IDEAS covers all writing categories', () => {

@@ -66,8 +66,8 @@ export const LEGAL_POLICY_SECTIONS: LegalPolicySection[] = [
         body: 'Approved volunteer hours reflect internal community participation records maintained by All Hearts United for Health. We do not guarantee that any school, school district, National Honor Society, university, employer, court, or certifying organization will accept hours logged through this platform. Volunteers are responsible for confirming external eligibility rules before submitting work.',
       },
       {
-        heading: '3. Content Licensing, Copyright & Published Works',
-        body: 'You retain ownership of original work you create, except that you grant All Hearts United for Health a non-exclusive license to review, verify, and store your submission for program administration. Public posting in "Published Works" occurs only when you explicitly opt in and accept the copyright publication terms. You represent and warrant that all submitted materials are original or properly licensed and do not infringe third-party copyrights, trademarks, or privacy rights. For takedown requests, email allheartsunited.official@gmail.com.',
+        heading: '3. Content Licensing, Copyright, Socials & Published Works',
+        body: 'You retain ownership of original work you create, except that you grant All Hearts United for Health a non-exclusive license to review, verify, and store your submission for program administration. Public posting in "Published Works" or on our official social media channels (Instagram, YouTube, and TikTok) occurs only when you explicitly opt in and accept the corresponding copyright and likeness release terms. For all graphics, social posts, and face or faceless PSA/short videos, you represent and warrant that all text, visuals, voiceovers, and audio are 100% original or royalty-free/properly licensed (no copyrighted music, watermarked stock media, or unauthorized third-party faces/minors) and that you consent (with parent/guardian consent if under 18) to any voice or likeness featured. For takedown requests, email allheartsunited.official@gmail.com.',
       },
       {
         heading: '4. Chapters, Events & Physical Card Delivery',
@@ -145,7 +145,7 @@ export const LEGAL_POLICY_SECTIONS: LegalPolicySection[] = [
       },
       {
         heading: '4. Third-Party Links & Services',
-        body: 'This platform integrates cloud hosting/database services (such as Firebase) and links to external platforms (such as Instagram, TikTok, or educational references). We are not responsible for the privacy practices or content of third-party websites.',
+        body: 'This platform integrates cloud hosting/database services (such as Firebase) and links to external platforms (such as Instagram, YouTube, TikTok, or educational references). We are not responsible for the privacy practices or content of third-party websites.',
       },
     ],
   },

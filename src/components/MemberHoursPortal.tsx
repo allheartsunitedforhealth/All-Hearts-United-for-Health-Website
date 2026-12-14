@@ -43,12 +43,14 @@ import {
   calculateAllottedHours,
   calculateVolunteerStats,
   getMilestoneSummary,
+  isVisualSocialCategory as checkVisualSocialCategory,
   isWebsitePublishOptIn,
   isWritingResearchCategory,
   MAX_REQUESTED_HOURS_PER_ENTRY,
   MILESTONE_THRESHOLDS,
   PUBLISHING_TERMS_AND_CONDITIONS,
   RESEARCH_TOPIC_IDEAS,
+  SOCIAL_MEDIA_RELEASE_TERMS,
   validateHourLogInput,
 } from '../utils/cardioDomain';
 import { classifyAndSortEvents } from '../utils/cardioDomain';
@@ -147,6 +149,7 @@ const PREVIEW_ROWS = [
 const CATEGORY_TO_TRACK_ID: Record<HourCategory, string> = {
   'Digital Graphic Design': 'track_digital_design',
   'Social Media Post / Short Video': 'track_social_video',
+  'PSA / Short Video Content': 'track_psa_short_video',
   'Short Research Article': 'track_short_research',
   'Long Research Essay': 'track_long_research',
   'Personal Story Essay': 'track_personal_story',
@@ -355,13 +358,15 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
     [stats.verifiedHours]
   );
 
-  const isVisualSocialCategory =
-    category === 'Digital Graphic Design' ||
-    category === 'Social Media Post / Short Video';
+  const isVisualSocialCategory = checkVisualSocialCategory(category);
+  const isPsaVideoCategory = category === 'PSA / Short Video Content';
 
   const isWritingCategory = isWritingResearchCategory(category);
   const optedInToWebsitePublish =
     isWritingCategory && isWebsitePublishOptIn(publicationConsent);
+  const optedInToSocialFeature = isVisualSocialCategory && instagramOptIn;
+  const requiresCopyrightAcceptance =
+    optedInToWebsitePublish || optedInToSocialFeature;
 
   const isSocialEventCategory = category === 'Social Event Attendance';
   const isPhysicalCardsCategory = category === 'Physical Get-Well Card Creation';
@@ -374,13 +379,17 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
     setCategory(nextCategory);
     onSelectCategory?.(nextCategory);
     setFormError(null);
+    setInstagramOptIn(false);
+    setCopyrightTermsAccepted(false);
     const spec = ACTIVITY_ALLOTMENTS.find((a) => a.category === nextCategory);
     const nextQty =
-      spec?.mode === 'per_unit'
-        ? spec.unitsPerHour || 1
-        : spec?.mode === 'duration'
-          ? 1.5
-          : 1;
+      nextCategory === 'PSA / Short Video Content'
+        ? 1
+        : spec?.mode === 'per_unit'
+          ? spec.unitsPerHour || 1
+          : spec?.mode === 'duration'
+            ? 1.5
+            : 1;
     setQuantityOrDuration(String(nextQty));
     setRequestedHours(String(calculateAllottedHours(nextCategory, nextQty)));
     if (scrollToForm && typeof document !== 'undefined') {
@@ -477,8 +486,9 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
       projectUrl,
       submissionText: effectiveSubmissionText,
       hasProofImage: proofImages.length > 0,
+      instagramOptIn: optedInToSocialFeature,
       publicationConsent: isWritingCategory ? publicationConsent : '',
-      copyrightTermsAccepted: optedInToWebsitePublish
+      copyrightTermsAccepted: requiresCopyrightAcceptance
         ? copyrightTermsAccepted
         : false,
     });
@@ -523,9 +533,9 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
           submissionText: effectiveSubmissionText,
           notes,
           supervisor,
-          instagramOptIn: isVisualSocialCategory ? instagramOptIn : false,
+          instagramOptIn: optedInToSocialFeature,
           publicationConsent: isWritingCategory ? publicationConsent : '',
-          copyrightTermsAccepted: optedInToWebsitePublish
+          copyrightTermsAccepted: requiresCopyrightAcceptance
             ? copyrightTermsAccepted
             : false,
           imageBase64: imagesPayload[0]?.base64,
@@ -560,9 +570,9 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
         notes,
         projectUrl,
         submissionText: effectiveSubmissionText,
-        instagramOptIn: isVisualSocialCategory ? instagramOptIn : false,
+        instagramOptIn: optedInToSocialFeature,
         publicationConsent: isWritingCategory ? publicationConsent : '',
-        copyrightTermsAccepted: optedInToWebsitePublish
+        copyrightTermsAccepted: requiresCopyrightAcceptance
           ? copyrightTermsAccepted
           : false,
         competitionEventId: matchedComp?.id || undefined,
@@ -1251,7 +1261,7 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
 
                 <div>
                   <label htmlFor="log-category" className="block text-xs font-semibold text-[#1D1716] mb-1.5">
-                    Activity Category &amp; Hour Allotment (10 Categories)
+                    Activity Category &amp; Hour Allotment ({ACTIVITY_ALLOTMENTS.length} Categories)
                   </label>
                   <select
                     id="log-category"
@@ -1407,12 +1417,60 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                     </div>
                   )}
 
+                  {isPsaVideoCategory && (
+                    <div
+                      data-testid="psa-video-length-guide"
+                      className="p-3.5 bg-[#FFF5F8] border border-[#F5C6D6] rounded-xl space-y-2.5 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-[#801824]">
+                          PSA / Short Video Format &amp; Length (Face or Faceless · 1–2 Hours)
+                        </p>
+                        <p className="text-[#5E514C] mt-0.5 leading-relaxed">
+                          Both <strong>with face</strong> (on-camera speaker/skit) and <strong>faceless</strong> (voiceover, captions, animations, Canva/CapCut slides, or B-roll) videos qualify. Select your length tier below:
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuantityOrDuration('1');
+                            setRequestedHours('1');
+                          }}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                            numericRequestedHours <= 1
+                              ? 'bg-[#801824] text-white border-[#801824]'
+                              : 'bg-white text-[#1D1716] border-[#EBD8CE] hover:bg-[#FFF9F6]'
+                          }`}
+                        >
+                          Short PSA (&lt;60 sec) · 1.00 hr
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuantityOrDuration('2');
+                            setRequestedHours('2');
+                          }}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                            numericRequestedHours >= 2
+                              ? 'bg-[#801824] text-white border-[#801824]'
+                              : 'bg-white text-[#1D1716] border-[#EBD8CE] hover:bg-[#FFF9F6]'
+                          }`}
+                        >
+                          Full Scripted PSA (60s–3 min) · 2.00 hrs
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                     <div>
                       <label htmlFor="log-requested-hours" className="block text-xs font-semibold text-[#1D1716] mb-1.5">
-                        {activeAllotment.mode === 'duration'
-                          ? 'Requested Hours (Event Duration)'
-                          : 'Requested Hours'}
+                        {isPsaVideoCategory
+                          ? 'Requested Hours (1–2 hrs by video length)'
+                          : activeAllotment.mode === 'duration'
+                            ? 'Requested Hours (Event Duration)'
+                            : 'Requested Hours'}
                       </label>
                       <div className="flex items-stretch gap-1.5">
                         <input
@@ -1498,8 +1556,8 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                     placeholder={
                       category.includes('Research')
                         ? 'Paste your essay/article text with in-text citations and APA 7th reference list...'
-                        : category.includes('Social')
-                          ? 'Paste your hook, full caption draft (#AHUHealth @allheartsunited_official), and source citations...'
+                        : category.includes('Social Media') || category.includes('PSA')
+                          ? 'Paste your hook, script/voiceover text, caption draft, audio/music source credit, and AHA/CDC/NIH citations...'
                           : category.includes('AED')
                             ? 'List exact public venue name, street address, floor/landmark location, and cabinet notes...'
                             : 'Paste your written reflection, card messages, medical source citation(s), or summary...'
@@ -1670,17 +1728,64 @@ export const MemberHoursPortal: React.FC<MemberHoursPortalProps> = ({
                 </div>
 
                 {isVisualSocialCategory && (
-                  <label className="flex items-start gap-2.5 text-xs text-[#1D1716] cursor-pointer p-3 bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg">
-                    <input
-                      type="checkbox"
-                      checked={instagramOptIn}
-                      onChange={(e) => setInstagramOptIn(e.target.checked)}
-                      className="mt-0.5 accent-[#801824]"
-                    />
-                    <span>
-                      <strong>Instagram Feature Opt-In:</strong> Consider this graphic/post for a feature on our official Instagram (@allheartsunited_official).
-                    </span>
-                  </label>
+                  <div className="p-4 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl space-y-3">
+                    <label
+                      htmlFor="log-socials-opt-in"
+                      className="flex items-start gap-2.5 text-xs text-[#1D1716] cursor-pointer"
+                    >
+                      <input
+                        id="log-socials-opt-in"
+                        type="checkbox"
+                        checked={instagramOptIn}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setInstagramOptIn(checked);
+                          if (!checked) {
+                            setCopyrightTermsAccepted(false);
+                          }
+                        }}
+                        className="mt-0.5 accent-[#801824]"
+                      />
+                      <span>
+                        <strong>Official Socials Feature Opt-In (Instagram, YouTube &amp; TikTok):</strong>{' '}
+                        Allow All Hearts United for Health to consider this graphic, post, or PSA/short video (with face or faceless) for our official Instagram (<span className="font-mono">@allheartsunited_official</span>), YouTube, and TikTok (<span className="font-mono">@allheartsunited</span>).
+                      </span>
+                    </label>
+
+                    {instagramOptIn && (
+                      <div
+                        data-testid="social-copyright-terms-box"
+                        className="p-3.5 bg-white border border-[#801824]/35 rounded-xl space-y-2.5 text-xs"
+                      >
+                        <p className="font-semibold text-[#801824]">
+                          {SOCIAL_MEDIA_RELEASE_TERMS.title}
+                        </p>
+                        <p className="text-[#1D1716] leading-relaxed bg-[#FFF0E7] p-2.5 rounded-lg border border-[#F7B99B]">
+                          {SOCIAL_MEDIA_RELEASE_TERMS.legalRuleNotice}
+                        </p>
+                        <ul className="list-disc pl-4 space-y-1.5 text-[11px] text-[#5E514C] leading-relaxed">
+                          {SOCIAL_MEDIA_RELEASE_TERMS.clauses.map((clause, idx) => (
+                            <li key={idx}>{clause}</li>
+                          ))}
+                        </ul>
+                        <label
+                          htmlFor="log-social-copyright-terms"
+                          className="flex items-start gap-2.5 pt-1 text-xs font-semibold text-[#1D1716] cursor-pointer"
+                        >
+                          <input
+                            id="log-social-copyright-terms"
+                            type="checkbox"
+                            checked={copyrightTermsAccepted}
+                            onChange={(e) => setCopyrightTermsAccepted(e.target.checked)}
+                            className="mt-0.5 accent-[#801824]"
+                          />
+                          <span>
+                            I confirm this graphic/video uses only original or royalty-free visuals &amp; audio (no copyrighted songs or watermarked clips), grant All Hearts United a non-exclusive license to post it on Instagram, YouTube, and TikTok, and consent (with parent/guardian permission if under 18) to any voice or likeness featured.
+                          </span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {isWritingCategory && (

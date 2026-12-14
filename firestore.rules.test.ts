@@ -37,7 +37,8 @@ test('firestore.rules enforces split-collection atomicity and locked pending sta
   assert.ok(rules.includes('existsAfter(/databases/$(database)/documents/chapter_applications/$(chapterId))'));
 });
 
-test('firestore.rules supports all 10 hour categories and AI review channels securely', () => {
+test('firestore.rules supports all 11 hour categories and AI review channels securely', () => {
+  assert.ok(rules.includes("'PSA / Short Video Content'"));
   assert.ok(rules.includes("'Digital Get-Well Card Creation'"));
   assert.ok(rules.includes("'denied'"));
   assert.ok(rules.includes("'Project Review Feedback'"));
@@ -116,4 +117,13 @@ test('firestore.rules supports flexible requested/awarded hours up to 2000 and r
     )
   );
   assert.ok(rules.includes('data.authorEmail.size() >= 3'));
+});
+
+test('firestore.rules enforces copyrightTermsAccepted == true when opting into multi-platform socials and allows 11 signup activities', () => {
+  assert.ok(
+    rules.includes(
+      "(!(('instagramOptIn' in data) && data.instagramOptIn == true) || (('copyrightTermsAccepted' in data) && data.copyrightTermsAccepted == true))"
+    )
+  );
+  assert.ok(rules.includes('isValidStringList(data.selectedActivities, 11)'));
 });

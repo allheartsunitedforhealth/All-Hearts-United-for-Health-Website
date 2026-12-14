@@ -12,11 +12,12 @@ import {
 } from './emailTemplates';
 import { ACTIVITY_ALLOTMENTS } from './cardioDomain';
 
-test('isActivityRemoteAnytime identifies 9 remote/anytime activities vs Social Event Attendance', () => {
+test('isActivityRemoteAnytime identifies 10 remote/anytime activities vs Social Event Attendance', () => {
   assert.equal(isActivityRemoteAnytime('Social Event Attendance'), false);
   assert.equal(isActivityRemoteAnytime('Physical Get-Well Card Creation'), true);
   assert.equal(isActivityRemoteAnytime('Short Research Article'), true);
   assert.equal(isActivityRemoteAnytime('Digital Graphic Design'), true);
+  assert.equal(isActivityRemoteAnytime('PSA / Short Video Content'), true);
   assert.equal(isActivityRemoteAnytime('Cardiac Crusades AED Mapping'), true);
   assert.equal(REMOTE_ANYTIME_ACTIVITIES.length, ACTIVITY_ALLOTMENTS.length - 1);
   assert.ok(
@@ -79,7 +80,7 @@ test('buildEventReminderBlastEmail handles Monday & Thursday cadence blasts with
   assert.ok(monday.subject.includes('[Monday Event Reminder'));
   assert.ok(monday.htmlBody.includes('RSVP for Event'));
   assert.ok(monday.htmlBody.includes('View Event Flyer'));
-  assert.ok(monday.htmlBody.includes('9 of our other 10 activities work 100% remotely'));
+  assert.ok(monday.htmlBody.includes('10 of our other 11 activities work 100% remotely'));
 
   const thursdayNoLinks = buildEventReminderBlastEmail({
     memberName: 'Jane Doe',
@@ -114,7 +115,7 @@ test('unified signup welcome & founder alert emails capture multi-select, noPref
 
   assert.equal(welcome.recipient, 'samira@example.com');
   assert.ok(welcome.plainTextBody.includes('Digital Graphic Design, Long Research Essay'));
-  assert.ok(welcome.plainTextBody.includes('9 of 10 activities work 100% remotely'));
+  assert.ok(welcome.plainTextBody.includes('10 of 11 activities work 100% remotely'));
   assert.equal(
     welcome.resolvedVariables['{{availability}}'],
     'Remote / Anytime (No Time Constraints)'

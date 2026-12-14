@@ -7,6 +7,7 @@ export type MemberTrack =
 export type HourCategory =
   | 'Digital Graphic Design'
   | 'Social Media Post / Short Video'
+  | 'PSA / Short Video Content'
   | 'Short Research Article'
   | 'Long Research Essay'
   | 'Personal Story Essay'

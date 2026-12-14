@@ -84,6 +84,7 @@ service cloud.firestore {
         && data.category in [
           'Digital Graphic Design',
           'Social Media Post / Short Video',
+          'PSA / Short Video Content',
           'Short Research Article',
           'Long Research Essay',
           'Personal Story Essay',
@@ -104,6 +105,7 @@ service cloud.firestore {
         && (!('publicationConsent' in data) || data.publicationConsent in ['', 'anonymous', 'first_name', 'full_name', 'internal_only'])
         && (!('copyrightTermsAccepted' in data) || data.copyrightTermsAccepted is bool)
         && (!(('publicationConsent' in data) && data.publicationConsent in ['anonymous', 'first_name', 'full_name']) || (('copyrightTermsAccepted' in data) && data.copyrightTermsAccepted == true))
+        && (!(('instagramOptIn' in data) && data.instagramOptIn == true) || (('copyrightTermsAccepted' in data) && data.copyrightTermsAccepted == true))
         && (!('aiVerdict' in data) || data.aiVerdict in ['approved', 'denied', 'manual_pending'])
         && (!('aiFeedback' in data) || (data.aiFeedback is string && data.aiFeedback.size() <= 1500))
         && (!('violatedRules' in data) || isValidStringList(data.violatedRules, 15))
@@ -181,10 +183,11 @@ service cloud.firestore {
         && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 200
         && data.trackTitle is string && data.trackTitle.size() >= 2 && data.trackTitle.size() <= 400
         && (!('selectedActivities' in data) || (
-          isValidStringList(data.selectedActivities, 10) &&
+          isValidStringList(data.selectedActivities, 11) &&
           data.selectedActivities.hasOnly([
             'Digital Graphic Design',
             'Social Media Post / Short Video',
+            'PSA / Short Video Content',
             'Short Research Article',
             'Long Research Essay',
             'Personal Story Essay',

@@ -24,6 +24,7 @@ import type {
   SuggestionCategory,
   UpcomingEvent,
 } from './src/types.ts';
+import { isVisualSocialCategory } from './src/utils/cardioDomain.ts';
 import {
   canAccessExecutiveAdmin,
   canAccessFunFactPortal,
@@ -476,6 +477,11 @@ function buildOfficerActionEmailHtml(params: {
   <p style="margin:0 0 14px 0;font-size:13px;color:#5E514C;">
     Submitted by <b>${escapeHtml(sub.memberName)}</b> (<a href="mailto:${submitterEmailSafe}" style="color:#801824;font-weight:600;">${submitterEmailSafe}</a>) · Category: <b>${escapeHtml(sub.category)}</b> · Requested: <b>${sub.hours.toFixed(2)} hrs</b> (Adjust final awarded hours in the Officer Portal)
     ${sub.competitionTitle ? `<br/>Competition Entry: <b style="color:#801824;">${escapeHtml(sub.competitionTitle)}</b>` : ''}
+    ${
+      sub.instagramOptIn
+        ? `<br/>Official Socials Opt-In (Instagram, YouTube &amp; TikTok): <b style="color:${sub.copyrightTermsAccepted ? '#14532D' : '#801824'};">${sub.copyrightTermsAccepted ? 'Yes · Copyright & Likeness Release Accepted' : 'Opted in (Release missing)'}</b>`
+        : ''
+    }
   </p>
 
   <div style="background:${badgeBg};border:1px solid ${badgeColor};border-radius:10px;padding:14px 16px;margin-bottom:14px;">
@@ -599,6 +605,11 @@ async function sendAutomatedSubmissionEmails(params: {
       `Member: ${submission.memberName} (${submission.memberEmail || submission.submitterEmail || ''})`,
       `Category: ${submission.category} | Requested Hours: ${submission.hours.toFixed(2)}`,
       ...(submission.competitionTitle ? [`Competition: ${submission.competitionTitle}`] : []),
+      ...(submission.instagramOptIn
+        ? [
+            `Official Socials Opt-In (IG/YT/TT): Yes (Copyright & Likeness Release Accepted: ${submission.copyrightTermsAccepted ? 'Yes' : 'No'})`,
+          ]
+        : []),
       '',
       `AI Evaluation (Merits Hours: ${submission.meritsVolunteerHours !== false ? 'Yes' : 'Flagged'}):`,
       submission.aiOverview || submission.aiFeedback || '',
@@ -1280,6 +1291,17 @@ export async function createAppServer(): Promise<express.Express> {
       return;
     }
 
+    const instagramOptIn = Boolean(body.instagramOptIn);
+    const copyrightTermsAccepted = Boolean(body.copyrightTermsAccepted);
+    if (instagramOptIn && isVisualSocialCategory(category) && !copyrightTermsAccepted) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Please read and accept the Social Media Copyright & Likeness Release Terms to allow featuring your graphic or video on Instagram, YouTube, and TikTok.',
+      });
+      return;
+    }
+
     const validImages: Array<{ mimeType: string; data: string }> = [];
     const incomingImages = Array.isArray(body.images) ? body.images.slice(0, 8) : [];
     for (const img of incomingImages) {
@@ -1327,6 +1349,8 @@ export async function createAppServer(): Promise<express.Express> {
       projectUrl,
       attachedImagesCount: validImages.length,
       attachedPdfsCount: validPdfs.length,
+      instagramOptIn,
+      copyrightTermsAccepted,
     });
 
     const tutorials = Array.isArray(body.trackTutorials)
@@ -1361,13 +1385,14 @@ export async function createAppServer(): Promise<express.Express> {
           ``,
           `Submission Metadata:`,
           `- Volunteer Name: ${memberName}`,
-          `- Category: ${category}`,
+          `- Category: ${category}${category === 'PSA / Short Video Content' ? ' (with-face or faceless welcomed; 1–2 hrs typical depending on video length)' : ''}`,
           `- Title / Work Completed: ${opportunityTitle}`,
           `- Claimed Hours: ${claimedHours.toFixed(2)} (Quantity/Duration input: ${Number(body.quantityOrDuration) || 1})`,
           ...(competitionTitle ? [`- Submitting for Competition: ${competitionTitle}`] : []),
           `- Project / Design / Evidence Link: ${projectUrl || '(none provided)'}`,
           `- Verifier / Coordinator: ${supervisor || '(none provided)'}`,
-          `- Publication Consent: ${body.publicationConsent || '(not specified)'} (Copyright Terms Accepted: ${body.copyrightTermsAccepted ? 'Yes' : 'No'})`,
+          `- Official Socials Feature Opt-In (Instagram, YouTube & TikTok): ${instagramOptIn ? 'Yes' : 'No'} (Copyright & Likeness Release Accepted: ${copyrightTermsAccepted ? 'Yes' : 'No'})`,
+          `- Publication Consent: ${body.publicationConsent || '(not specified)'} (Copyright Terms Accepted: ${copyrightTermsAccepted ? 'Yes' : 'No'})`,
           `- Additional Notes: ${notes || '(none)'}`,
           `- Proof Photos Attached: ${validImages.length}`,
           `- PDF Deliverables Attached: ${validPdfs.length} (${validPdfs.map((p) => p.name).join(', ') || 'none'})`,

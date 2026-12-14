@@ -122,6 +122,7 @@
           "enum": [
             "Digital Graphic Design",
             "Social Media Post / Short Video",
+            "PSA / Short Video Content",
             "Short Research Article",
             "Long Research Essay",
             "Personal Story Essay",
@@ -169,7 +170,7 @@
         },
         "copyrightTermsAccepted": {
           "type": "boolean",
-          "description": "Explicit author acceptance of nonprofit research publishing & copyright license terms."
+          "description": "Explicit author/creator acceptance of nonprofit research publishing or multi-platform social media (Instagram, YouTube, TikTok) copyright & likeness release terms."
         },
         "aiVerdict": {
           "type": "string",
@@ -481,7 +482,7 @@
         },
         "selectedActivities": {
           "type": "array",
-          "description": "Multiple selected volunteer & research activities (max 10)."
+          "description": "Multiple selected volunteer & research activities (max 11)."
         },
         "noPreference": {
           "type": "boolean"

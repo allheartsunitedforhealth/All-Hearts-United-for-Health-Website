@@ -180,7 +180,7 @@ export function buildBiweeklyOpportunityEmail(
       '{{recipientEmail}}': recipientEmail,
       '{{noPreference}}': isNoPref ? 'true (All Opportunities)' : 'false',
       '{{selectedActivities}}': focusSummary,
-      '{{remoteAnytimeNote}}': '9 of 10 activities work 100% remotely with no time constraints (besides Social Event Attendance)',
+      '{{remoteAnytimeNote}}': `${REMOTE_ANYTIME_ACTIVITIES.length} of ${ACTIVITY_ALLOTMENTS.length} activities work 100% remotely with no time constraints (besides Social Event Attendance)`,
       '{{customOpportunityHighlight}}': customNote || '(None added)',
       '{{cycleLabel}}': cycleLabel,
       '{{physicalCardsMailingNote}}': includesPhysicalCards ? 'Included' : 'Omitted (cards not selected)',
@@ -250,7 +250,7 @@ export function buildEventReminderBlastEmail(
   </div>
   ${actionLinksHtml ? `<div style="margin-bottom:14px;">${actionLinksHtml}</div>` : ''}
   <p style="margin:0 0 12px 0;font-size:12px;line-height:1.55;color:#5E514C;">
-    <b>Earning Hours:</b> Attending earns volunteer hours for the full event duration—take a clear photo of the event (venue, slides, sign-in table, or virtual meeting screen; you do not have to be in the photo) to upload in the Member Portal. Can't make this date? Remember 9 of our other 10 activities work 100% remotely with no time constraints!
+    <b>Earning Hours:</b> Attending earns volunteer hours for the full event duration—take a clear photo of the event (venue, slides, sign-in table, or virtual meeting screen; you do not have to be in the photo) to upload in the Member Portal. Can't make this date? Remember ${REMOTE_ANYTIME_ACTIVITIES.length} of our other ${ACTIVITY_ALLOTMENTS.length} activities work 100% remotely with no time constraints!
   </p>
   <p style="margin:0;font-size:12px;color:#5E514C;">
     See you soon,<br/>
@@ -272,7 +272,7 @@ export function buildEventReminderBlastEmail(
     ...(params.rsvpUrl ? ['', `RSVP: ${params.rsvpUrl}`] : []),
     ...(params.flyerLink ? [`Flyer: ${params.flyerLink}`] : []),
     '',
-    'Hours Tip: Upload a photo of the event room, slides, or virtual screen (face optional) after attending. Can’t make this event? 9 of 10 other activities work remotely with no time constraints!',
+    `Hours Tip: Upload a photo of the event room, slides, or virtual screen (face optional) after attending. Can’t make this event? ${REMOTE_ANYTIME_ACTIVITIES.length} of ${ACTIVITY_ALLOTMENTS.length} other activities work remotely with no time constraints!`,
     `${FOUNDER_NAME} — ${ORG_FULL_NAME} (${ADMIN_EMAIL})`,
   ].join('\n');
 
@@ -337,11 +337,11 @@ export function buildUnifiedSignupWelcomeEmail(
   <div style="background:#FFFFFF;border:1px solid #EBD8CE;padding:14px 16px;border-radius:8px;margin-bottom:14px;font-size:13px;line-height:1.6;">
     <p style="margin:0 0 6px 0;"><b>Selected Activities:</b> ${escapeHtml(activitiesLabel)}</p>
     <p style="margin:0 0 6px 0;"><b>Location Recorded:</b> ${escapeHtml(params.location)}</p>
-    <p style="margin:0 0 6px 0;"><b>Schedule &amp; Remote Flexibility:</b> 9 of 10 activities work 100% remotely with no time constraints (${escapeHtml(params.availability || 'Anytime / Remote')}).</p>
+    <p style="margin:0 0 6px 0;"><b>Schedule &amp; Remote Flexibility:</b> ${REMOTE_ANYTIME_ACTIVITIES.length} of ${ACTIVITY_ALLOTMENTS.length} activities work 100% remotely with no time constraints (${escapeHtml(params.availability || 'Anytime / Remote')}).</p>
     <p style="margin:0;"><b>Email Updates:</b> ${escapeHtml(cadenceLines.join(' · '))}</p>
   </div>
   <p style="margin:0 0 12px 0;font-size:13px;line-height:1.6;color:#5E514C;">
-    Ready to start? Browse the 10-slide Volunteer &amp; Research Playbook on our website (making get-well cards, Canva graphics, research essays, or AED mapping) and submit finished work inside the Member Portal anytime!
+    Ready to start? Browse the ${ACTIVITY_ALLOTMENTS.length}-slide Volunteer &amp; Research Playbook on our website (making get-well cards, Canva graphics, PSA videos, research essays, or AED mapping) and submit finished work inside the Member Portal anytime!
   </p>
   <p style="margin:0;font-size:12px;color:#5E514C;">
     Warmly,<br/>
@@ -355,7 +355,7 @@ export function buildUnifiedSignupWelcomeEmail(
     `Welcome to ${ORG_FULL_NAME}! Your free Volunteer & Research sign-up is confirmed.`,
     `Selected Activities: ${activitiesLabel}`,
     `Location: ${params.location}`,
-    `Flexibility: 9 of 10 activities work 100% remotely with no time constraints (${params.availability || 'Anytime / Remote'}).`,
+    `Flexibility: ${REMOTE_ANYTIME_ACTIVITIES.length} of ${ACTIVITY_ALLOTMENTS.length} activities work 100% remotely with no time constraints (${params.availability || 'Anytime / Remote'}).`,
     `Email Cadence: ${cadenceLines.join(' | ')}`,
     '',
     `Start anytime using the Playbook and Member Project Portal!`,
@@ -550,15 +550,15 @@ export const EMAIL_TEMPLATE_CATALOG: EmailCatalogDefinition[] = [
     audience: 'Opted-in Members & Volunteers',
     cadence: 'Every 2 weeks (Biweekly)',
     triggerCondition:
-      'Sent every 2 weeks based on the member’s selected activities (or all 9 remote/anytime activities if "No Preference" is selected). Reminds members that almost everything besides social events works remotely with no time constraints.',
+      `Sent every 2 weeks based on the member’s selected activities (or all ${REMOTE_ANYTIME_ACTIVITIES.length} remote/anytime activities if "No Preference" is selected). Reminds members that almost everything besides social events works remotely with no time constraints.`,
     variables: [
       { key: '{{memberName}}', description: 'Volunteer / member full name', exampleValue: 'Jane Doe' },
       { key: '{{recipientEmail}}', description: 'Member email address', exampleValue: 'jane.doe@example.com' },
-      { key: '{{noPreference}}', description: 'Whether member picked No Preference (includes all 9 remote tracks)', exampleValue: 'false' },
+      { key: '{{noPreference}}', description: `Whether member picked No Preference (includes all ${REMOTE_ANYTIME_ACTIVITIES.length} remote tracks)`, exampleValue: 'false' },
       { key: '{{selectedActivities}}', description: 'Multi-select activity list or No Preference label', exampleValue: 'Physical Get-Well Card Creation, Short Research Article' },
       { key: '{{customOpportunityHighlight}}', description: 'Optional founder announcement for this biweekly cycle', exampleValue: 'Spring Hospital Card Drive' },
       { key: '{{physicalCardsMailingNote}}', description: 'Auto-injected when Physical Cards or No Preference is active (P.O. Box in progress + local hospital drop-off note)', exampleValue: 'Included' },
-      { key: '{{remoteAnytimeNote}}', description: 'Explains 9 of 10 tasks work remotely anytime with no deadlines', exampleValue: '9/10 remote anytime' },
+      { key: '{{remoteAnytimeNote}}', description: `Explains ${REMOTE_ANYTIME_ACTIVITIES.length} of ${ACTIVITY_ALLOTMENTS.length} tasks work remotely anytime with no deadlines`, exampleValue: `${REMOTE_ANYTIME_ACTIVITIES.length}/${ACTIVITY_ALLOTMENTS.length} remote anytime` },
     ],
     scenarios: [
       {
@@ -719,7 +719,7 @@ export const EMAIL_TEMPLATE_CATALOG: EmailCatalogDefinition[] = [
     variables: [
       { key: '{{memberName}}', description: 'Member display name', exampleValue: 'Jane Doe' },
       { key: '{{opportunityTitle}}', description: 'Submitted project title', exampleValue: 'Hypertension Prevention Infographic' },
-      { key: '{{category}}', description: 'One of the 10 activity categories', exampleValue: 'Digital Graphic Design' },
+      { key: '{{category}}', description: `One of the ${ACTIVITY_ALLOTMENTS.length} activity categories`, exampleValue: 'Digital Graphic Design' },
       { key: '{{hours}}', description: 'Credited service hours', exampleValue: '1.00' },
       { key: '{{aiFeedback}}', description: 'Personalized Gemini approval summary', exampleValue: 'Met all guidelines' },
     ],

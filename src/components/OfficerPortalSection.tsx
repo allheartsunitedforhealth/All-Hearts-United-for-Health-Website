@@ -1616,6 +1616,20 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                                 )}
                               </div>
 
+                              {sub.instagramOptIn && (
+                                <p className="text-xs font-medium px-3 py-1.5 rounded-lg border bg-white border-[#EBD8CE]">
+                                  {sub.copyrightTermsAccepted ? (
+                                    <span className="text-[#14532D]">
+                                      ✓ Official Socials Feature Opt-In (Instagram, YouTube, TikTok) · Copyright &amp; Likeness Release Accepted
+                                    </span>
+                                  ) : (
+                                    <span className="text-[#801824]">
+                                      Socials Opt-In requested without Copyright Release — review rights before reposting on IG/YT/TT.
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+
                               {sub.aiOverview && (
                                 <p className="text-xs text-[#1D1716] bg-white border border-[#EBD8CE] rounded-lg p-3">
                                   <strong>AI Pre-Check:</strong> {sub.aiOverview}

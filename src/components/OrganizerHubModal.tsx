@@ -126,6 +126,7 @@ export type AdminTab =
 const CATEGORY_TO_TRACK_ID: Record<HourCategory, string> = {
   'Digital Graphic Design': 'track_digital_design',
   'Social Media Post / Short Video': 'track_social_video',
+  'PSA / Short Video Content': 'track_psa_short_video',
   'Short Research Article': 'track_short_research',
   'Long Research Essay': 'track_long_research',
   'Personal Story Essay': 'track_personal_story',
@@ -1587,6 +1588,19 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                               ) : (
                                 <span className="text-[#5E514C]">
                                   Internal only — author did not opt in to public website publication.
+                                </span>
+                              )}
+                            </p>
+                          )}
+                          {h.instagramOptIn && (
+                            <p className="text-[11px] font-medium pt-0.5">
+                              {h.copyrightTermsAccepted ? (
+                                <span className="text-[#14532D]">
+                                  ✓ Socials Feature Opt-In (IG / YouTube / TikTok) · Copyright &amp; Likeness Release Accepted
+                                </span>
+                              ) : (
+                                <span className="text-[#801824]">
+                                  Socials Opt-In checked without Copyright Release — do not repost externally until released.
                                 </span>
                               )}
                             </p>

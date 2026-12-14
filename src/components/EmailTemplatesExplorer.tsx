@@ -22,6 +22,7 @@ import {
   DEFAULT_EMAIL_SAMPLE_VARS,
   EMAIL_TEMPLATE_CATALOG,
   isActivityRemoteAnytime,
+  REMOTE_ANYTIME_ACTIVITIES,
   type EmailCatalogDefinition,
   type EmailCatalogSampleVars,
 } from '../utils/emailTemplates';
@@ -256,7 +257,7 @@ export const EmailTemplatesExplorer: React.FC<EmailTemplatesExplorerProps> = ({
             </span>
           </div>
           <span className="font-mono text-[11px] font-semibold text-[#801824]">
-            9 of 10 Activities: 100% Remote · No Time Constraints
+            {REMOTE_ANYTIME_ACTIVITIES.length} of {ACTIVITY_ALLOTMENTS.length} Activities: 100% Remote · No Time Constraints
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[#5E514C]">
@@ -265,7 +266,7 @@ export const EmailTemplatesExplorer: React.FC<EmailTemplatesExplorerProps> = ({
               Biweekly Opportunity Reminders (Every 2 Weeks)
             </p>
             <p className="mt-0.5 leading-relaxed">
-              Tailored to each person&apos;s multi-select activities (or all 9 remote anytime tasks if &ldquo;No Preference&rdquo; is chosen)—cards, graphics, research, or AED mapping anytime.
+              Tailored to each person&apos;s multi-select activities (or all {REMOTE_ANYTIME_ACTIVITIES.length} remote anytime tasks if &ldquo;No Preference&rdquo; is chosen)—cards, graphics, PSAs, research, or AED mapping anytime.
             </p>
           </div>
           <div className="p-2.5 rounded-lg bg-white/85 border border-[#EBD8CE]">

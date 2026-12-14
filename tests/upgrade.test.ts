@@ -424,6 +424,47 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.ok((flaggedGraphic.automatedFlags || []).length > 0);
     assert.ok((flaggedGraphic.suggestedDenialReasons || []).length > 0);
 
+    // PSA / Short Video Content opting into Official Socials (IG/YT/TT) MUST accept Copyright & Likeness Release
+    const psaBlockedNoTerms = await api('/api/review-submission', {
+      method: 'POST',
+      token: memberToken,
+      body: {
+        opportunityTitle: 'Faceless CPR PSA Explainer',
+        category: 'PSA / Short Video Content',
+        claimedHours: 2,
+        projectUrl: 'https://drive.google.com/file/d/psa-example/view',
+        submissionText: '2-minute faceless animated PSA explaining hands-only CPR steps with royalty-free audio.',
+        instagramOptIn: true,
+        copyrightTermsAccepted: false,
+      },
+    });
+    assert.equal(psaBlockedNoTerms.status, 400);
+
+    const psaValidRes = await api('/api/review-submission', {
+      method: 'POST',
+      token: memberToken,
+      body: {
+        opportunityTitle: 'Faceless CPR PSA Explainer',
+        category: 'PSA / Short Video Content',
+        claimedHours: 2,
+        projectUrl: 'https://drive.google.com/file/d/psa-example/view',
+        submissionText: '2-minute faceless animated PSA explaining hands-only CPR steps with royalty-free audio.',
+        instagramOptIn: true,
+        copyrightTermsAccepted: true,
+      },
+    });
+    assert.equal(psaValidRes.status, 200);
+    const psaSub = psaValidRes.json?.submission as {
+      category: string;
+      hours: number;
+      instagramOptIn?: boolean;
+      copyrightTermsAccepted?: boolean;
+    };
+    assert.equal(psaSub.category, 'PSA / Short Video Content');
+    assert.equal(psaSub.hours, 2);
+    assert.equal(psaSub.instagramOptIn, true);
+    assert.equal(psaSub.copyrightTermsAccepted, true);
+
     // 6. Officer RBAC isolation checks:
     // Vini CANNOT approve Nikhil's Research submission
     const viniBlockedOnResearch = await api('/api/officer/review-decision', {

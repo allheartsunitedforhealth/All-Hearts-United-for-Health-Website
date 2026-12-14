@@ -3027,6 +3027,8 @@ export function buildDeterministicReviewFallback(params: {
   projectUrl: string;
   attachedImagesCount: number;
   attachedPdfsCount: number;
+  instagramOptIn?: boolean;
+  copyrightTermsAccepted?: boolean;
 }): {
   meritsVolunteerHours: boolean;
   officerOverview: string;
@@ -3045,6 +3047,14 @@ export function buildDeterministicReviewFallback(params: {
   if (!hasUrl && !hasAttachments && wordCount < 40) {
     flags.push('Insufficient deliverable evidence (no link, attachment, or full written draft >= 40 words).');
     reasons.push('Missing deliverable proof, project link, or substantial written content.');
+  }
+  if (params.category === 'PSA / Short Video Content' && !hasUrl && !hasAttachments && wordCount < 25) {
+    flags.push('PSA / Short Video Content requires a video/Drive link, attachment, or full script & citation notes.');
+    reasons.push('Attach your face or faceless PSA video link, captions, and audio/source credits.');
+  }
+  if (params.instagramOptIn && !params.copyrightTermsAccepted) {
+    flags.push('Official Socials Opt-In selected without accepted Copyright & Likeness Release.');
+    reasons.push('Confirm royalty-free/original audio & visuals and accept the Social Media Release Terms before posting on IG/YT/TT.');
   }
   if (params.category === 'Social Event Attendance' && params.attachedImagesCount === 0) {
     flags.push('Social Event Attendance requires at least 1 verification photo.');

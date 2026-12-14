@@ -84,9 +84,15 @@ export const ACTIVITY_ALLOTMENTS: ActivityAllotment[] = [
   {
     category: 'Social Media Post / Short Video',
     allotmentLabel: '1 Hour',
-    description: 'Public advocacy post or short video campaign.',
+    description: 'Public advocacy post or short video campaign (face or faceless).',
     mode: 'fixed',
     fixedHours: 1,
+  },
+  {
+    category: 'PSA / Short Video Content',
+    allotmentLabel: '1–2 Hours (by length)',
+    description: 'Face or faceless heart-health PSA / short video (1 hr <60s · 2 hrs 60s–3 min).',
+    mode: 'duration',
   },
   {
     category: 'Short Research Article',
@@ -648,6 +654,7 @@ export function createEmptyCategoryHours(): Record<HourCategory, number> {
   return {
     'Digital Graphic Design': 0,
     'Social Media Post / Short Video': 0,
+    'PSA / Short Video Content': 0,
     'Short Research Article': 0,
     'Long Research Essay': 0,
     'Personal Story Essay': 0,
@@ -1495,6 +1502,29 @@ export function isWebsitePublishOptIn(
   );
 }
 
+export const VISUAL_SOCIAL_CATEGORIES: HourCategory[] = [
+  'Digital Graphic Design',
+  'Social Media Post / Short Video',
+  'PSA / Short Video Content',
+];
+
+export function isVisualSocialCategory(category?: string | null): boolean {
+  return Boolean(
+    category && VISUAL_SOCIAL_CATEGORIES.includes(category as HourCategory)
+  );
+}
+
+export const SOCIAL_MEDIA_RELEASE_TERMS = {
+  title: 'Social Media Feature, Copyright & Likeness Release (Instagram, YouTube & TikTok)',
+  legalRuleNotice:
+    'To protect both you and All Hearts United for Health from copyright claims or lawsuits, we can only post or share your graphics, social posts, or PSA/short videos (with face or faceless) on our official socials after you confirm originality and grant an explicit copyright & likeness release.',
+  clauses: [
+    'Multi-Platform Socials License: By opting in and checking this release, you grant All Hearts United for Health a non-exclusive, royalty-free, worldwide license to publish, edit, crop, caption, credit, and share your submitted graphic, post, or PSA/short video across our official Instagram (@allheartsunited_official), YouTube, TikTok (@allheartsunited), and official awareness channels.',
+    'Zero Copyrighted Music, Clips, or Watermarks: You confirm your submission is original and contains NO copyrighted trending music, uncleared movie/TV footage, watermarked stock photos/videos, or third-party artwork—use only original voiceovers, royalty-free/CC0 audio, and licensed or original visuals.',
+    'Face or Faceless Likeness & Minor Permission: If your video includes your face or voice, you consent to that likeness appearing on our official socials (or parent/guardian consent if you are under 18). Do not film recognizable bystanders or minors without permission, and never give personal medical advice.',
+  ],
+} as const;
+
 export const PUBLISHING_TERMS_AND_CONDITIONS = {
   title: 'Publishing Others’ Research on a Nonprofit Website',
   legalRuleNotice:
@@ -1680,6 +1710,7 @@ export function validateHourLogInput(input: {
   projectUrl?: string;
   submissionText?: string;
   hasProofImage?: boolean;
+  instagramOptIn?: boolean;
   publicationConsent?: string;
   copyrightTermsAccepted?: boolean;
 }): string | null {
@@ -1716,6 +1747,13 @@ export function validateHourLogInput(input: {
   }
   if (isWebsitePublishOptIn(input.publicationConsent) && !input.copyrightTermsAccepted) {
     return 'Please read and accept the Publishing Others’ Research & Copyright Terms and Conditions to opt in to website publication.';
+  }
+  if (
+    input.instagramOptIn &&
+    (!input.category || isVisualSocialCategory(input.category)) &&
+    !input.copyrightTermsAccepted
+  ) {
+    return 'Please read and accept the Social Media Copyright & Likeness Release Terms to allow featuring your graphic or video on Instagram, YouTube, and TikTok.';
   }
   return null;
 }
@@ -1951,7 +1989,7 @@ export function runWebsiteSystemTestSuite(params: {
   checks.push({
     name: 'Activity Category & Hour Allotment Calculator',
     passed: hoursCheck,
-    detail: 'Verified all 10 official categories (physical & digital cards, essays, AED mapping, events)',
+    detail: `Verified all ${HOUR_CATEGORIES.length} official categories (PSAs, graphics, cards, essays, AED mapping, events)`,
   });
 
   const milestoneCheck =

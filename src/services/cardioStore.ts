@@ -991,7 +991,15 @@ export async function createHourLogEntry(params: {
       aiError = errJson.error || 'Submission could not be processed.';
     }
   } catch (err) {
-    if (err instanceof Error && (err.message.includes('valid email') || err.message.includes('Positive') || err.message.includes('sign in'))) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('valid email') ||
+        err.message.includes('Positive') ||
+        err.message.includes('hour request') ||
+        err.message.includes('Copyright') ||
+        err.message.includes('Publishing') ||
+        err.message.includes('sign in'))
+    ) {
       throw err;
     }
     aiUnavailable = true;
