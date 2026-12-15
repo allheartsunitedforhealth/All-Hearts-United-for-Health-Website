@@ -20,6 +20,8 @@ import type {
   EventTypeTag,
   FunFact,
   GameScoreEntry,
+  GoogleFormResponseRecord,
+  GoogleFormSyncStatus,
   HourCategory,
   HourLog,
   MemberTrack,
@@ -43,11 +45,22 @@ import {
   resolveOfficerRole,
 } from '../src/utils/rbac.ts';
 import {
+  isNodeTestRuntime,
+  isSyntheticTestEmail,
+  isSyntheticTestVolunteerRecord,
+  TEST_VOLUNTEER_REJECT_MESSAGE,
+} from '../src/utils/testVolunteerFilter.ts';
+import {
   findPreRegisteredMember,
   normalizeMemberEmail,
   PRE_REGISTERED_MEMBERS,
 } from '../src/data/preRegisteredMembers.ts';
 import { parseLocationString } from '../src/utils/cardioDomain.ts';
+import {
+  DEFAULT_GOOGLE_FORM_ID,
+  DEFAULT_GOOGLE_FORM_VIEW_URL,
+  extractGoogleFormId,
+} from '../src/utils/googleFormsSync.ts';
 import { SEED_FUN_FACTS, SEED_PUBLISHED_WORKS } from '../src/data/seedCatalog.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -87,6 +100,7 @@ export interface StoredAuthUser {
     | 'tab3_roster'
     | 'officer_roster'
     | 'volunteer_signup'
+    | 'google_form'
     | 'chapter_application'
     | 'event_rsvp'
     | 'self_registered'
@@ -152,6 +166,13 @@ export interface ServerStoreState {
   visitors: Record<string, StoredVisitorRecord>;
   dailyViews: Record<string, StoredDailyViews>;
   joinOverrides?: Record<string, AdminJoinOverride>;
+  syncedFormResponses?: Record<string, GoogleFormResponseRecord>;
+  googleFormConfig?: {
+    formId: string;
+    formTitle: string;
+    viewUrl: string;
+    lastSyncedAtIso: string;
+  };
   lastBiweeklyReportSentIso: string;
 }
 
@@ -247,7 +268,9 @@ export function seedPreRegisteredAccounts(state: ServerStoreState): boolean {
         entry.fullName &&
         (!existing.displayName ||
           existing.displayName.startsWith('Member (') ||
-          existing.displayName === existing.email.split('@')[0])
+          existing.displayName === existing.email.split('@')[0] ||
+          (entry.id === 'pre_off_nick_desai' &&
+            existing.displayName === 'Executive Board Director / Legal Spokesman'))
       ) {
         existing.displayName = entry.fullName;
         rowChanged = true;
@@ -359,6 +382,13 @@ function createInitialState(): ServerStoreState {
     visitors: {},
     dailyViews: {},
     joinOverrides: {},
+    syncedFormResponses: {},
+    googleFormConfig: {
+      formId: DEFAULT_GOOGLE_FORM_ID,
+      formTitle: 'All Hearts United Official Volunteer & Research Sign-Up Form',
+      viewUrl: DEFAULT_GOOGLE_FORM_VIEW_URL,
+      lastSyncedAtIso: '',
+    },
     lastBiweeklyReportSentIso: '',
   };
   seedPreRegisteredAccounts(state);
@@ -366,6 +396,69 @@ function createInitialState(): ServerStoreState {
 }
 
 let cachedState: ServerStoreState | null = null;
+
+function migrateOfficerRoster(
+  existingRoster: OfficerAccountConfig[] | undefined,
+  baseRoster: OfficerAccountConfig[]
+): OfficerAccountConfig[] {
+  if (!Array.isArray(existingRoster) || existingRoster.length === 0) {
+    return baseRoster;
+  }
+  const migrated = existingRoster.map((entry) => {
+    if (entry.id === 'officer_yuvi') {
+      const hasPlaceholderOnly =
+        entry.emails.length === 1 &&
+        normalizeOfficerEmail(entry.emails[0]) === 'yuvi.kharadi@allheartsunited.org';
+      if (hasPlaceholderOnly || entry.emails.length === 0) {
+        return { ...entry, emails: ['yuvrajkharadi10@gmail.com'] };
+      }
+    }
+    if (
+      entry.id === 'officer_vini' &&
+      !entry.emails.some((e) => normalizeOfficerEmail(e) === 'viniha1.sutariya@gmail.com')
+    ) {
+      return {
+        ...entry,
+        emails: ['viniha1.sutariya@gmail.com', ...entry.emails],
+      };
+    }
+    if (entry.id === 'officer_rithvik') {
+      return {
+        ...entry,
+        roleTitle: 'Vice President',
+        accessRole: 'vice_president' as OfficerRole,
+      };
+    }
+    if (entry.id === 'officer_nick') {
+      const nickEmails = entry.emails.some(
+        (e) => normalizeOfficerEmail(e) === 'nickdesail@gmail.com'
+      )
+        ? entry.emails
+        : ['nickdesail@gmail.com', ...entry.emails];
+      return {
+        ...entry,
+        name: 'Kaushik Desai',
+        roleTitle: 'Main Executive Board Director & Legal Spokesman',
+        accessRole: 'executive_admin' as OfficerRole,
+        emails: nickEmails,
+      };
+    }
+    return entry;
+  });
+
+  if (!migrated.some((e) => e.id === 'officer_nick')) {
+    const nickDefault = baseRoster.find((e) => e.id === 'officer_nick');
+    if (nickDefault) {
+      const pariIdx = migrated.findIndex((e) => e.id === 'officer_pari');
+      if (pariIdx >= 0) {
+        migrated.splice(pariIdx + 1, 0, { ...nickDefault, emails: [...nickDefault.emails] });
+      } else {
+        migrated.unshift({ ...nickDefault, emails: [...nickDefault.emails] });
+      }
+    }
+  }
+  return migrated;
+}
 
 function ensureLoaded(): ServerStoreState {
   if (cachedState) return cachedState;
@@ -378,29 +471,7 @@ function ensureLoaded(): ServerStoreState {
       cachedState = {
         ...base,
         ...parsed,
-        officerRoster:
-          Array.isArray(parsed.officerRoster) && parsed.officerRoster.length > 0
-            ? parsed.officerRoster.map((entry) => {
-                if (entry.id === 'officer_yuvi') {
-                  const hasPlaceholderOnly =
-                    entry.emails.length === 1 &&
-                    normalizeOfficerEmail(entry.emails[0]) === 'yuvi.kharadi@allheartsunited.org';
-                  if (hasPlaceholderOnly || entry.emails.length === 0) {
-                    return { ...entry, emails: ['yuvrajkharadi10@gmail.com'] };
-                  }
-                }
-                if (
-                  entry.id === 'officer_vini' &&
-                  !entry.emails.some((e) => normalizeOfficerEmail(e) === 'viniha1.sutariya@gmail.com')
-                ) {
-                  return {
-                    ...entry,
-                    emails: ['viniha1.sutariya@gmail.com', ...entry.emails],
-                  };
-                }
-                return entry;
-              })
-            : base.officerRoster,
+        officerRoster: migrateOfficerRoster(parsed.officerRoster, base.officerRoster),
         users: parsed.users || {},
         verificationCodes: parsed.verificationCodes || {},
         officerInvites: Array.isArray(parsed.officerInvites) ? parsed.officerInvites : [],
@@ -421,9 +492,15 @@ function ensureLoaded(): ServerStoreState {
         visitors: parsed.visitors || {},
         dailyViews: parsed.dailyViews || {},
         joinOverrides: parsed.joinOverrides || {},
+        syncedFormResponses: parsed.syncedFormResponses || {},
+        googleFormConfig: parsed.googleFormConfig || base.googleFormConfig,
         lastBiweeklyReportSentIso: parsed.lastBiweeklyReportSentIso || '',
       };
-      if (seedPreRegisteredAccounts(cachedState)) {
+      const seededChanged = seedPreRegisteredAccounts(cachedState);
+      const purgedChanged = !isNodeTestRuntime()
+        ? purgeSyntheticTestVolunteersFromState(cachedState)
+        : false;
+      if (seededChanged || purgedChanged) {
         saveState(cachedState);
       }
       return cachedState;
@@ -433,6 +510,57 @@ function ensureLoaded(): ServerStoreState {
   }
   cachedState = createInitialState();
   return cachedState;
+}
+
+export function purgeSyntheticTestVolunteersFromState(state: ServerStoreState): boolean {
+  let changed = false;
+
+  for (const [id, user] of Object.entries(state.users || {})) {
+    if (
+      !user.preRegistered &&
+      resolveOfficerRole(user.email, state.officerRoster) === 'member' &&
+      isSyntheticTestVolunteerRecord(user)
+    ) {
+      delete state.users[id];
+      changed = true;
+    }
+  }
+  for (const [id, sub] of Object.entries(state.submissions || {})) {
+    if (isSyntheticTestVolunteerRecord(sub)) {
+      delete state.submissions[id];
+      changed = true;
+    }
+  }
+  for (const [id, sugg] of Object.entries(state.suggestions || {})) {
+    if (isSyntheticTestVolunteerRecord(sugg)) {
+      delete state.suggestions[id];
+      changed = true;
+    }
+  }
+  for (const [id, rsvp] of Object.entries(state.eventRsvps || {})) {
+    if (isSyntheticTestVolunteerRecord({ email: rsvp.memberEmail, displayName: rsvp.memberName })) {
+      delete state.eventRsvps[id];
+      changed = true;
+    }
+  }
+  if (state.syncedFormResponses) {
+    for (const [id, resp] of Object.entries(state.syncedFormResponses)) {
+      if (isSyntheticTestVolunteerRecord(resp)) {
+        delete state.syncedFormResponses[id];
+        changed = true;
+      }
+    }
+  }
+  if (state.joinOverrides) {
+    for (const [id, ov] of Object.entries(state.joinOverrides)) {
+      if (isSyntheticTestVolunteerRecord({ displayName: ov.displayName })) {
+        delete state.joinOverrides[id];
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
 }
 
 function saveState(state: ServerStoreState): void {
@@ -768,6 +896,9 @@ export function registerEmailPasswordUser(params: {
   if (!isValidEmailAddress(normalized)) {
     return { ok: false, status: 400, error: 'Please enter a valid email address.' };
   }
+  if (!isNodeTestRuntime() && isSyntheticTestEmail(normalized)) {
+    return { ok: false, status: 400, error: TEST_VOLUNTEER_REJECT_MESSAGE };
+  }
   if (!params.password || params.password.length < 6) {
     return { ok: false, status: 400, error: 'Password must be at least 6 characters long.' };
   }
@@ -865,6 +996,9 @@ export function setMemberPasswordUser(params: {
   if (!isValidEmailAddress(normalized)) {
     return { ok: false, status: 400, error: 'Please enter a valid email address.' };
   }
+  if (!isNodeTestRuntime() && isSyntheticTestEmail(normalized)) {
+    return { ok: false, status: 400, error: TEST_VOLUNTEER_REJECT_MESSAGE };
+  }
   if (!params.password || params.password.length < 6) {
     return { ok: false, status: 400, error: 'New password must be at least 6 characters long.' };
   }
@@ -896,7 +1030,7 @@ export function setMemberPasswordUser(params: {
         ok: false,
         status: 403,
         error:
-          'This officer account already has a saved password. Enter your saved password on Sign In, use a 6-digit email verification code, or ask Pari/Rithvik to reset password access in the Executive Portal.',
+          'This officer account already has a saved password. Enter your saved password on Sign In, use a 6-digit email verification code, or ask Pari or the Executive Board Director to reset password access in the Executive Portal.',
       };
     }
   }
@@ -954,11 +1088,20 @@ export function ensureMemberAccountFromSignup(params: {
 }): StoredAuthUser | null {
   const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
   if (!isValidEmailAddress(normalized)) return null;
+  if (
+    !isNodeTestRuntime() &&
+    (isSyntheticTestEmail(normalized) ||
+      isSyntheticTestVolunteerRecord({ email: normalized, fullName: params.fullName }))
+  ) {
+    return null;
+  }
 
   const state = ensureLoaded();
   const existing = findUserInStateByEmail(state.users, normalized);
   const parsedLoc = parseLocationString(params.location || '');
   const nowIso = new Date().toISOString();
+
+  const fallbackLocation = !parsedLoc.valid ? String(params.location || '').trim().slice(0, 140) : '';
 
   if (existing) {
     let updated = false;
@@ -969,10 +1112,10 @@ export function ensureMemberAccountFromSignup(params: {
       existing.displayName = params.fullName.trim().slice(0, 80);
       updated = true;
     }
-    if (!existing.location && parsedLoc.valid) {
-      existing.location = parsedLoc.formatted;
-      existing.state = parsedLoc.state;
-      existing.country = parsedLoc.country;
+    if (!existing.location && (parsedLoc.valid || fallbackLocation)) {
+      existing.location = parsedLoc.valid ? parsedLoc.formatted : fallbackLocation;
+      existing.state = parsedLoc.valid ? parsedLoc.state : existing.state;
+      existing.country = parsedLoc.valid ? parsedLoc.country : existing.country;
       updated = true;
     }
     if (typeof params.eventReminderOptIn === 'boolean' && existing.eventReminderOptIn !== params.eventReminderOptIn) {
@@ -1003,9 +1146,8 @@ export function ensureMemberAccountFromSignup(params: {
     track: 'Community Outreach',
     location: parsedLoc.valid
       ? parsedLoc.formatted
-      : preReg?.location && preReg.location !== 'Not listed'
-        ? preReg.location
-        : '',
+      : fallbackLocation ||
+        (preReg?.location && preReg.location !== 'Not listed' ? preReg.location : ''),
     state: parsedLoc.valid ? parsedLoc.state : preReg?.state || '',
     country: parsedLoc.valid ? parsedLoc.country : preReg?.country || '',
     goalHours: 40,
@@ -1037,7 +1179,8 @@ export function getOrUpdateStoredMemberProfile(params: {
   const preReg = findPreRegisteredMember(norm);
   const nowIso = new Date().toISOString();
 
-  if (!stored && isValidEmailAddress(norm)) {
+  const allowPersistSynthetic = isNodeTestRuntime();
+  if (!stored && isValidEmailAddress(norm) && (allowPersistSynthetic || !isSyntheticTestEmail(norm))) {
     stored = {
       id: params.uid || `usr_${crypto.randomBytes(8).toString('hex')}`,
       email: norm,
@@ -1131,6 +1274,13 @@ export function syncMemberJoinToServerStore(params: {
   const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
   if (!isValidEmailAddress(normalized)) {
     return { ok: false, error: 'Please enter a valid email address.' };
+  }
+  if (
+    !isNodeTestRuntime() &&
+    (isSyntheticTestEmail(normalized) ||
+      isSyntheticTestVolunteerRecord({ email: normalized, displayName: params.displayName }))
+  ) {
+    return { ok: false, error: TEST_VOLUNTEER_REJECT_MESSAGE };
   }
   const preReg = findPreRegisteredMember(normalized);
   if (preReg) {
@@ -1252,7 +1402,13 @@ export function getAdminMemberAccountsSummary(searchQuery = ''): {
 } {
   const state = ensureLoaded();
   seedPreRegisteredAccounts(state);
-  const allUsers = Object.values(state.users);
+  const allUsers = Object.values(state.users).filter(
+    (u) =>
+      isNodeTestRuntime() ||
+      u.preRegistered ||
+      resolveOfficerRole(u.email, state.officerRoster) !== 'member' ||
+      !isSyntheticTestVolunteerRecord(u)
+  );
 
   const tab3ValidEmails = PRE_REGISTERED_MEMBERS.map((m) => normalizeMemberEmail(m.email)).filter(
     isValidEmailAddress
@@ -1319,7 +1475,13 @@ export function getNewMembersJoinedList(limit = 200): AdminMemberAccountEntry[] 
   const allUsers = Object.values(state.users);
 
   return allUsers
-    .filter((u) => !u.preRegistered)
+    .filter(
+      (u) =>
+        !u.preRegistered &&
+        (isNodeTestRuntime() ||
+          resolveOfficerRole(u.email, state.officerRoster) !== 'member' ||
+          !isSyntheticTestVolunteerRecord(u))
+    )
     .map((u) => ({
       id: u.id,
       email: u.email,
@@ -1364,6 +1526,7 @@ export function getAllOfficerReachableContacts(): OfficerMemberContact[] {
   }) => {
     const normEmail = normalizeMemberEmail(candidate.email) || normalizeOfficerEmail(candidate.email);
     if (!isValidEmailAddress(normEmail)) return;
+    if (!isNodeTestRuntime() && isSyntheticTestVolunteerRecord(candidate)) return;
     const key = normEmail.toLowerCase();
     const existing = byEmail.get(key);
     const resolvedRole = candidate.role || resolveOfficerRole(normEmail, state.officerRoster);
@@ -1471,6 +1634,13 @@ export function adminUpdateUserRecord(
 
   if (rawNewEmail && !isValidEmailAddress(normNewEmail)) {
     return { ok: false, status: 400, error: 'Please enter a valid email address.' };
+  }
+  if (
+    !isNodeTestRuntime() &&
+    ((normNewEmail && isSyntheticTestEmail(normNewEmail)) ||
+      isSyntheticTestVolunteerRecord({ email: normNewEmail || undefined, displayName: cleanName }))
+  ) {
+    return { ok: false, status: 400, error: TEST_VOLUNTEER_REJECT_MESSAGE };
   }
 
   let existing: StoredAuthUser | null =
@@ -1741,13 +1911,20 @@ export function runAdminSignInDiagnostic(params: {
     });
 
     // Step 3: Verify officer roster emails resolve without invite code blocks
-    const officerChecks = ['nikhilvallurupalli@gmail.com', 'yuvrajkharadi10@gmail.com', 'viniha1.sutariya@gmail.com', 'rithvik.shabari09@gmail.com', 'pari.desaii18@gmail.com'];
+    const officerChecks = [
+      'nikhilvallurupalli@gmail.com',
+      'yuvrajkharadi10@gmail.com',
+      'viniha1.sutariya@gmail.com',
+      'rithvik.shabari09@gmail.com',
+      'pari.desaii18@gmail.com',
+      'nickdesail@gmail.com',
+    ];
     const allOfficersSeeded = officerChecks.every((e) => Boolean(findUserInStateByEmail(state.users, e)));
     selfTestSteps.push({
       label: 'Officer Direct Accounts Seeded (No Invite Code Required)',
       passed: allOfficersSeeded,
       detail: allOfficersSeeded
-        ? 'All 5 officer portal leaders have seeded records ready for password setup or login.'
+        ? 'All 6 officer portal leaders have seeded records ready for password setup or login.'
         : 'One or more officer accounts missing from state.',
     });
   }
@@ -1864,6 +2041,9 @@ export function loginOrActivateWithEmailCode(params: {
   | { ok: true; user: AppSessionUser; sessionToken: string }
   | { ok: false; status: number; error: string } {
   const email = normalizeOfficerEmail(params.email);
+  if (!isNodeTestRuntime() && isSyntheticTestEmail(email)) {
+    return { ok: false, status: 400, error: TEST_VOLUNTEER_REJECT_MESSAGE };
+  }
   const state = ensureLoaded();
   const existing = findStoredUserByEmail(email);
   const preReg = findPreRegisteredMember(email);
@@ -1944,6 +2124,9 @@ export function loginOrActivateWithEmailCode(params: {
 }
 
 export function saveOrUpdateSubmission(log: HourLog): HourLog {
+  if (!isNodeTestRuntime() && isSyntheticTestVolunteerRecord(log)) {
+    return { ...log };
+  }
   const state = ensureLoaded();
   state.submissions[log.id] = { ...log };
   saveState(state);
@@ -2210,6 +2393,9 @@ export function saveSuggestionRecord(input: {
     submittedAtIso: new Date().toISOString(),
     status: 'new',
   };
+  if (!isNodeTestRuntime() && isSyntheticTestVolunteerRecord(record)) {
+    return record;
+  }
   state.suggestions[record.id] = record;
   saveState(state);
   return record;
@@ -2363,6 +2549,7 @@ export function getVolunteerEventNotificationRecipients(): Array<{
     if (user.eventReminderOptIn === false) continue;
     const email = normalizeOfficerEmail(user.email);
     if (!isValidEmailAddress(email) || seen.has(email)) continue;
+    if (!isNodeTestRuntime() && !user.preRegistered && isSyntheticTestVolunteerRecord(user)) continue;
     seen.add(email);
     out.push({
       email,
@@ -2453,6 +2640,23 @@ export function upsertEventRsvp(params: {
         notes: params.notes?.trim().slice(0, 300) || undefined,
       };
 
+  if (
+    !isNodeTestRuntime() &&
+    (isSyntheticTestEmail(normEmail) ||
+      isSyntheticTestVolunteerRecord({ email: normEmail, memberName: params.memberName }))
+  ) {
+    return {
+      id: `rsvp_ephemeral_${Date.now()}`,
+      eventId: params.eventId,
+      eventTitle: params.eventTitle.trim().slice(0, 140),
+      eventType: params.eventType,
+      memberName: params.memberName.trim().slice(0, 80),
+      memberEmail: normEmail,
+      status: 'pending_confirmation',
+      createdAtIso: nowIso,
+      notes: params.notes?.trim().slice(0, 300) || undefined,
+    };
+  }
   state.eventRsvps[record.id] = record;
   saveState(state);
   return record;
@@ -2892,7 +3096,7 @@ export function buildBiweeklyExecutiveReport(days = 14): BiweeklyReportPayload {
 <div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:720px;margin:0 auto;background:#FFF9F6;border:1px solid #EBD8CE;border-radius:12px;padding:24px;color:#1D1716;">
   <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United for Health · Biweekly Executive Analytics</p>
   <h2 style="margin:0 0 6px 0;font-size:22px;color:#1D1716;">Executive Snapshot (${escapeHtml(periodStartIso)} — ${escapeHtml(periodEndIso)})</h2>
-  <p style="margin:0 0 18px 0;font-size:13px;color:#5E514C;">Prepared automatically for Executive Admins Rithvik Shabari &amp; Pari Desai.</p>
+  <p style="margin:0 0 18px 0;font-size:13px;color:#5E514C;">Prepared automatically for Executive Admins (Pari Desai &amp; Kaushik Desai — Executive Board Director / Legal Spokesman).</p>
 
   <table style="width:100%;border-collapse:separate;border-spacing:8px;margin-bottom:18px;">
     <tr>
@@ -3091,5 +3295,155 @@ export function buildDeterministicReviewFallback(params: {
     officerOverview,
     automatedFlags: flags,
     suggestedDenialReasons: reasons,
+  };
+}
+
+export function getGoogleFormDashboardData(): {
+  status: GoogleFormSyncStatus;
+  responses: GoogleFormResponseRecord[];
+} {
+  const state = ensureLoaded();
+  if (!state.syncedFormResponses) state.syncedFormResponses = {};
+  const cfg = state.googleFormConfig || {
+    formId: DEFAULT_GOOGLE_FORM_ID,
+    formTitle: 'All Hearts United Official Volunteer & Research Sign-Up Form',
+    viewUrl: DEFAULT_GOOGLE_FORM_VIEW_URL,
+    lastSyncedAtIso: '',
+  };
+
+  let changed = false;
+  const list = Object.values(state.syncedFormResponses)
+    .filter((resp) => isNodeTestRuntime() || !isSyntheticTestVolunteerRecord(resp))
+    .map((resp) => {
+    const existingAcc = findUserInStateByEmail(state.users, resp.email);
+    if (!existingAcc) {
+      const created = ensureMemberAccountFromSignup({
+        email: resp.email,
+        fullName: resp.fullName,
+        location: resp.location,
+        source: 'google_form',
+        eventReminderOptIn: true,
+      });
+      if (created) {
+        resp.accountCreatedOrLinked = true;
+        resp.accountId = created.id;
+        state.syncedFormResponses![resp.id] = resp;
+        changed = true;
+      }
+    } else if (!resp.accountCreatedOrLinked || resp.accountId !== existingAcc.id) {
+      resp.accountCreatedOrLinked = true;
+      resp.accountId = existingAcc.id;
+      state.syncedFormResponses![resp.id] = resp;
+      changed = true;
+    }
+    return resp;
+  });
+
+  if (changed) saveState(state);
+
+  list.sort((a, b) => (b.submittedAtIso || '').localeCompare(a.submittedAtIso || ''));
+
+  const status: GoogleFormSyncStatus = {
+    formId: cfg.formId || DEFAULT_GOOGLE_FORM_ID,
+    formTitle: cfg.formTitle || 'All Hearts United Official Volunteer & Research Sign-Up Form',
+    viewUrl: cfg.viewUrl || `https://docs.google.com/forms/d/${cfg.formId || DEFAULT_GOOGLE_FORM_ID}/viewform`,
+    lastSyncedAtIso: cfg.lastSyncedAtIso || '',
+    totalResponses: list.length,
+    usResponsesCount: list.filter((r) => r.locationScope === 'us').length,
+    internationalResponsesCount: list.filter((r) => r.locationScope === 'international').length,
+    accountsCreatedOrLinkedCount: list.filter((r) => r.accountCreatedOrLinked).length,
+  };
+
+  return { status, responses: list };
+}
+
+export function upsertGoogleFormResponses(params: {
+  formId?: string;
+  formTitle?: string;
+  records: GoogleFormResponseRecord[];
+}): {
+  addedCount: number;
+  updatedCount: number;
+  accountsCreatedCount: number;
+  status: GoogleFormSyncStatus;
+  responses: GoogleFormResponseRecord[];
+} {
+  const state = ensureLoaded();
+  if (!state.syncedFormResponses) state.syncedFormResponses = {};
+
+  const cleanFormId = extractGoogleFormId(params.formId) || DEFAULT_GOOGLE_FORM_ID;
+  const nowIso = new Date().toISOString();
+  let addedCount = 0;
+  let updatedCount = 0;
+  let accountsCreatedCount = 0;
+
+  for (const incoming of params.records) {
+    const normEmail = normalizeMemberEmail(incoming.email) || normalizeOfficerEmail(incoming.email);
+    if (!isValidEmailAddress(normEmail)) continue;
+    if (
+      !isNodeTestRuntime() &&
+      (isSyntheticTestEmail(normEmail) || isSyntheticTestVolunteerRecord(incoming))
+    ) {
+      continue;
+    }
+
+    const existingBefore = findUserInStateByEmail(state.users, normEmail);
+    const acc = ensureMemberAccountFromSignup({
+      email: normEmail,
+      fullName: incoming.fullName,
+      location: incoming.location,
+      source: 'google_form',
+      eventReminderOptIn: true,
+    });
+    if (!existingBefore && acc) {
+      accountsCreatedCount += 1;
+    }
+
+    const existingResponses: GoogleFormResponseRecord[] = Object.values(state.syncedFormResponses);
+    const byRespId: GoogleFormResponseRecord | undefined = existingResponses.find(
+      (r) => r.responseId === incoming.responseId && r.formId === cleanFormId
+    );
+    const byEmailSameForm: GoogleFormResponseRecord | undefined = existingResponses.find(
+      (r) => r.email.toLowerCase() === normEmail && r.formId === cleanFormId
+    );
+    const matched: GoogleFormResponseRecord | undefined = byRespId || byEmailSameForm;
+
+    const targetId = matched?.id || incoming.id;
+    const savedRecord: GoogleFormResponseRecord = {
+      ...incoming,
+      id: targetId,
+      formId: cleanFormId,
+      email: normEmail,
+      syncedAtIso: nowIso,
+      accountCreatedOrLinked: Boolean(acc),
+      accountId: acc?.id || matched?.accountId,
+    };
+
+    if (matched) {
+      updatedCount += 1;
+    } else {
+      addedCount += 1;
+    }
+    state.syncedFormResponses[targetId] = savedRecord;
+  }
+
+  state.googleFormConfig = {
+    formId: cleanFormId,
+    formTitle:
+      String(params.formTitle || '').trim() ||
+      state.googleFormConfig?.formTitle ||
+      'All Hearts United Official Volunteer & Research Sign-Up Form',
+    viewUrl: `https://docs.google.com/forms/d/${cleanFormId}/viewform`,
+    lastSyncedAtIso: nowIso,
+  };
+
+  saveState(state);
+  const dashboard = getGoogleFormDashboardData();
+  return {
+    addedCount,
+    updatedCount,
+    accountsCreatedCount,
+    status: dashboard.status,
+    responses: dashboard.responses,
   };
 }

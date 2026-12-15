@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -37,6 +38,8 @@ import type {
   GameScoreEntry,
   GeographicReachEntry,
   GeographicReachSummary,
+  GoogleFormResponseRecord,
+  GoogleFormSyncStatus,
   HourCategory,
   HourLog,
   HourLogStatus,
@@ -78,6 +81,7 @@ import {
   canManageEventAttendance,
   canReviewSuggestions,
   canReviewVolunteerHours,
+  canViewMemberDirectory,
   DEFAULT_OFFICER_ROSTER,
   isAnyOfficerRole,
   resolveOfficerRole,
@@ -106,6 +110,11 @@ import {
   formatCertificateDate,
   type CertificateTemplateId,
 } from '../utils/certificates';
+import {
+  isSyntheticTestEmail,
+  isSyntheticTestVolunteerRecord,
+  TEST_VOLUNTEER_REJECT_MESSAGE,
+} from '../utils/testVolunteerFilter';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
@@ -138,7 +147,10 @@ export async function fetchSiteStats(): Promise<SiteStats> {
   let cloudJoinedCount = 0;
   try {
     const joinSnap = await getDocs(query(collection(db, 'member_join_events'), limit(500)));
-    cloudJoinedCount = joinSnap.size;
+    cloudJoinedCount = joinSnap.docs.filter((d) => {
+      const row = d.data() as Partial<FirestoreMemberJoinDoc>;
+      return !isSyntheticTestVolunteerRecord({ displayName: row.displayName });
+    }).length;
   } catch (error) {
     console.warn('Could not read member_join_events count:', error);
   }
@@ -206,6 +218,8 @@ export async function syncMemberSignupToFirestore(params: {
       .trim()
       .toLowerCase();
     if (!cleanEmail.includes('@')) return;
+    if (isSyntheticTestEmail(cleanEmail)) return;
+    if (isSyntheticTestVolunteerRecord({ email: cleanEmail, displayName: params.displayName })) return;
 
     // Exclude pre-loaded Tab 3 spreadsheet members and officers from "New Members" growth table
     if (findPreRegisteredMemberByEmail(cleanEmail)) return;
@@ -323,6 +337,7 @@ function ensureMemberJoinSyncedOnce(params: {
     .trim()
     .toLowerCase();
   if (!cleanEmail.includes('@')) return;
+  if (isSyntheticTestEmail(cleanEmail)) return;
   if (findPreRegisteredMemberByEmail(cleanEmail)) return;
   if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) return;
 
@@ -360,6 +375,9 @@ export async function recordMemberJoinManually(params: {
     .toLowerCase();
   if (!cleanEmail.includes('@')) {
     throw new Error('Please enter a valid email address.');
+  }
+  if (isSyntheticTestEmail(cleanEmail)) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
   }
   if (findPreRegisteredMemberByEmail(cleanEmail)) {
     throw new Error('This email is already in the pre-loaded Tab 3 spreadsheet roster.');
@@ -923,6 +941,15 @@ export async function createHourLogEntry(params: {
   )
     .trim()
     .slice(0, 120);
+  if (
+    isSyntheticTestEmail(submitterEmail) ||
+    isSyntheticTestVolunteerRecord({
+      submitterEmail,
+      memberName: params.memberName,
+    })
+  ) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
 
   let verdict: AiReviewVerdict | null = null;
   let serverEntry: HourLog | null = null;
@@ -1415,6 +1442,9 @@ export async function submitVolunteerSignup(params: {
   experienceNotes: string;
   agreedToRules: boolean;
 }): Promise<{ id: string; deliveryStatus: 'queued' | 'emailed'; welcomeEmailed?: boolean }> {
+  if (isSyntheticTestEmail(params.email) || isSyntheticTestVolunteerRecord({ email: params.email, fullName: params.fullName })) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
   const id = sanitizeId('vsignup');
   const path = `volunteer_signups/${id}`;
   const parsedLoc = parseLocationString(params.location);
@@ -1505,6 +1535,16 @@ export async function submitChapterApplication(params: {
   directoryEntry: ChapterDirectoryEntry;
   deliveryStatus: 'queued' | 'emailed';
 }> {
+  if (
+    isSyntheticTestEmail(params.applicantEmail) ||
+    isSyntheticTestVolunteerRecord({
+      applicantEmail: params.applicantEmail,
+      applicantName: params.applicantName,
+      chapterName: params.chapterName,
+    })
+  ) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
   const id = sanitizeId('chap');
   const parsedLoc = parseLocationString(params.location);
   const path = `chapter_applications/${id}`;
@@ -1796,6 +1836,15 @@ export async function submitCommunitySuggestion(params: {
   details: string;
   researchCitation: string;
 }): Promise<{ id: string; deliveryStatus: 'queued' | 'emailed' }> {
+  if (
+    isSyntheticTestEmail(params.authorEmail) ||
+    isSyntheticTestVolunteerRecord({
+      authorEmail: params.authorEmail,
+      authorName: params.authorName,
+    })
+  ) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
   const id = sanitizeId('sugg');
   const path = `suggestions/${id}`;
   const payload: CommunitySuggestion = {
@@ -1870,15 +1919,79 @@ export async function fetchAdminHubData(): Promise<{
           getDocs(collection(db, 'published_works')),
         ]);
 
+      for (const d of mSnap.docs) {
+        const m = d.data() as MemberProfile;
+        if (isSyntheticTestVolunteerRecord(m)) {
+          void deleteDoc(doc(db, 'members', d.id)).catch(() => {});
+          if (m.email) void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(m.email))).catch(() => {});
+        }
+      }
+      for (const d of vSnap.docs) {
+        const v = d.data() as VolunteerSignup;
+        if (isSyntheticTestVolunteerRecord(v)) {
+          void deleteDoc(doc(db, 'volunteer_signups', d.id)).catch(() => {});
+          if (v.email) void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(v.email))).catch(() => {});
+        }
+      }
+      for (const d of sSnap.docs) {
+        const s = d.data() as CommunitySuggestion;
+        if (isSyntheticTestVolunteerRecord(s)) {
+          void deleteDoc(doc(db, 'suggestions', d.id)).catch(() => {});
+        }
+      }
+      for (const d of hSnap.docs) {
+        const h = d.data() as HourLog;
+        if (isSyntheticTestVolunteerRecord(h)) {
+          void deleteDoc(doc(db, 'hour_logs', d.id)).catch(() => {});
+        }
+      }
+      for (const d of cSnap.docs) {
+        const c = d.data() as ChapterApplication;
+        if (isSyntheticTestVolunteerRecord(c)) {
+          void deleteDoc(doc(db, 'chapter_applications', d.id)).catch(() => {});
+          if (c.applicantEmail) {
+            void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(c.applicantEmail))).catch(() => {});
+          }
+        }
+      }
+      for (const d of cdSnap.docs) {
+        const cd = d.data() as ChapterDirectoryEntry;
+        if (isSyntheticTestVolunteerRecord({ chapterName: cd.chapterName })) {
+          void deleteDoc(doc(db, 'chapter_directory', d.id)).catch(() => {});
+        }
+      }
+      for (const d of nSnap.docs) {
+        const n = d.data() as EmailNotification;
+        if (isSyntheticTestVolunteerRecord(n)) {
+          void deleteDoc(doc(db, 'email_notifications', d.id)).catch(() => {});
+        }
+      }
+
       return {
-        members: mSnap.docs.map((d) => d.data() as MemberProfile),
-        partnerships: pSnap.docs.map((d) => d.data() as PartnershipRequest),
-        signups: vSnap.docs.map((d) => d.data() as VolunteerSignup),
-        suggestions: sSnap.docs.map((d) => d.data() as CommunitySuggestion),
-        notifications: nSnap.docs.map((d) => d.data() as EmailNotification),
-        hourLogs: hSnap.docs.map((d) => d.data() as HourLog),
-        chapters: cSnap.docs.map((d) => d.data() as ChapterApplication),
-        chapterDirectory: cdSnap.docs.map((d) => d.data() as ChapterDirectoryEntry),
+        members: mSnap.docs
+          .map((d) => d.data() as MemberProfile)
+          .filter((m) => !isSyntheticTestVolunteerRecord(m)),
+        partnerships: pSnap.docs
+          .map((d) => d.data() as PartnershipRequest)
+          .filter((p) => !isSyntheticTestEmail(p.email)),
+        signups: vSnap.docs
+          .map((d) => d.data() as VolunteerSignup)
+          .filter((v) => !isSyntheticTestVolunteerRecord(v)),
+        suggestions: sSnap.docs
+          .map((d) => d.data() as CommunitySuggestion)
+          .filter((s) => !isSyntheticTestVolunteerRecord(s)),
+        notifications: nSnap.docs
+          .map((d) => d.data() as EmailNotification)
+          .filter((n) => !isSyntheticTestVolunteerRecord(n)),
+        hourLogs: hSnap.docs
+          .map((d) => d.data() as HourLog)
+          .filter((h) => !isSyntheticTestVolunteerRecord(h)),
+        chapters: cSnap.docs
+          .map((d) => d.data() as ChapterApplication)
+          .filter((c) => !isSyntheticTestVolunteerRecord(c)),
+        chapterDirectory: cdSnap.docs
+          .map((d) => d.data() as ChapterDirectoryEntry)
+          .filter((c) => !isSyntheticTestVolunteerRecord({ chapterName: c.chapterName })),
         reachEntries: rSnap.docs.map((d) => d.data() as GeographicReachEntry),
         publishedWorks: pwSnap.docs.map((d) => d.data() as PublishedWork),
       };
@@ -1895,7 +2008,9 @@ export async function fetchAdminHubData(): Promise<{
     fetchOfficerDashboardData().catch(() => null),
   ]);
 
-  const joinedMembers = officerPayload?.newMembersJoined || getStaticNewMembersJoined();
+  const joinedMembers = (officerPayload?.newMembersJoined || getStaticNewMembersJoined()).filter(
+    (entry) => !isSyntheticTestVolunteerRecord(entry)
+  );
   const mappedMembers: MemberProfile[] = joinedMembers.map((entry) => {
     const parsed = parseLocationString(entry.location || '');
     return {
@@ -1917,11 +2032,19 @@ export async function fetchAdminHubData(): Promise<{
     members: mappedMembers,
     partnerships: [],
     signups: [],
-    suggestions: officerPayload?.suggestions || [],
+    suggestions: (officerPayload?.suggestions || []).filter(
+      (s) => !isSyntheticTestVolunteerRecord(s)
+    ),
     notifications: [],
-    hourLogs: officerPayload?.submissions || [],
+    hourLogs: (officerPayload?.submissions || []).filter(
+      (h) => !isSyntheticTestVolunteerRecord(h)
+    ),
     chapters: [],
-    chapterDirectory: cdSnap ? cdSnap.docs.map((d) => d.data() as ChapterDirectoryEntry) : [],
+    chapterDirectory: cdSnap
+      ? cdSnap.docs
+          .map((d) => d.data() as ChapterDirectoryEntry)
+          .filter((c) => !isSyntheticTestVolunteerRecord({ chapterName: c.chapterName }))
+      : [],
     reachEntries: rSnap ? rSnap.docs.map((d) => d.data() as GeographicReachEntry) : [],
     publishedWorks: pwSnap
       ? pwSnap.docs.map((d) => d.data() as PublishedWork)
@@ -2920,6 +3043,15 @@ export async function submitSocialEventRsvp(params: {
   memberEmail: string;
   notes?: string;
 }): Promise<{ rsvp: EventRsvpRecord; confirmationEmailSent: boolean }> {
+  if (
+    isSyntheticTestEmail(params.memberEmail) ||
+    isSyntheticTestVolunteerRecord({
+      email: params.memberEmail,
+      memberName: params.memberName,
+    })
+  ) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
   let res: Response | null = null;
   try {
     res = await fetch('/api/events/rsvp', {
@@ -3579,6 +3711,9 @@ export async function recordAnalyticsVisitToServer(
   } catch {
     // Non-blocking visitor analytics
   }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ahu:visitor-recorded'));
+  }
 }
 
 function pickEarliestJoinIso(a?: string, b?: string): string {
@@ -3606,10 +3741,12 @@ function mergeMemberAccountLists(
   };
 
   for (const item of [...baseList, ...cloudEntries]) {
+    if (isSyntheticTestVolunteerRecord(item)) continue;
     const cleanEmail = item.email
       ? normalizeMemberEmail(item.email) || item.email.trim().toLowerCase()
       : '';
     if (cleanEmail) {
+      if (isSyntheticTestEmail(cleanEmail)) continue;
       if (findPreRegisteredMemberByEmail(cleanEmail)) continue;
       if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) continue;
     }
@@ -3670,6 +3807,7 @@ function backfillLocalMembersToCloud(entries: AdminMemberAccountEntry[]): void {
   for (const m of entries) {
     const cleanEmail = m.email ? (normalizeMemberEmail(m.email) || m.email).trim().toLowerCase() : '';
     if (!cleanEmail || !cleanEmail.includes('@')) continue;
+    if (isSyntheticTestEmail(cleanEmail) || isSyntheticTestVolunteerRecord(m)) continue;
     if (m.preRegistered || findPreRegisteredMemberByEmail(cleanEmail)) continue;
     if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) continue;
     const src: 'self_registered' | 'volunteer_signup' | 'chapter_application' | 'google' =
@@ -3704,6 +3842,7 @@ async function backfillCloudMembersToServerAndLocal(
   for (const c of cloudEntries) {
     const cleanEmail = c.email ? (normalizeMemberEmail(c.email) || c.email).trim().toLowerCase() : '';
     if (!cleanEmail || !cleanEmail.includes('@')) continue;
+    if (isSyntheticTestEmail(cleanEmail) || isSyntheticTestVolunteerRecord(c)) continue;
     if (c.preRegistered || findPreRegisteredMemberByEmail(cleanEmail)) continue;
     if (isAnyOfficerRole(resolveOfficerRole(cleanEmail, DEFAULT_OFFICER_ROSTER))) continue;
 
@@ -3819,6 +3958,11 @@ async function fetchCloudAnalyticsAndJoinedMembers(): Promise<{
         };
         const em = (vs.email || '').trim();
         if (!em.includes('@')) continue;
+        if (isSyntheticTestEmail(em) || isSyntheticTestVolunteerRecord(vs)) {
+          void deleteDoc(doc(db, 'volunteer_signups', d.id)).catch(() => {});
+          void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(em))).catch(() => {});
+          continue;
+        }
         const createdIso = toIso(vs.createdAt);
         const source = vs.id?.startsWith('vreg_') ? 'self_registered' : 'volunteer_signup';
         ensureMemberJoinSyncedOnce({
@@ -3848,6 +3992,11 @@ async function fetchCloudAnalyticsAndJoinedMembers(): Promise<{
         };
         const em = (m.email || '').trim();
         if (!em.includes('@')) continue;
+        if (isSyntheticTestEmail(em) || isSyntheticTestVolunteerRecord(m)) {
+          void deleteDoc(doc(db, 'members', d.id)).catch(() => {});
+          void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(em))).catch(() => {});
+          continue;
+        }
         const createdIso = toIso(m.createdAt);
         ensureMemberJoinSyncedOnce({
           email: em,
@@ -3877,6 +4026,11 @@ async function fetchCloudAnalyticsAndJoinedMembers(): Promise<{
         };
         const em = (ch.applicantEmail || '').trim();
         if (!em.includes('@')) continue;
+        if (isSyntheticTestEmail(em) || isSyntheticTestVolunteerRecord(ch)) {
+          void deleteDoc(doc(db, 'chapter_applications', d.id)).catch(() => {});
+          void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(em))).catch(() => {});
+          continue;
+        }
         const createdIso = toIso(ch.createdAt);
         ensureMemberJoinSyncedOnce({
           email: em,
@@ -3903,13 +4057,20 @@ async function fetchCloudAnalyticsAndJoinedMembers(): Promise<{
         const n = d.data() as Partial<EmailNotification> & {
           createdAt?: { toDate?: () => Date } | string;
         };
+        const em = (n.senderEmail || '').trim();
+        if (isSyntheticTestEmail(em) || isSyntheticTestVolunteerRecord(n)) {
+          void deleteDoc(doc(db, 'email_notifications', d.id)).catch(() => {});
+          if (em.includes('@')) {
+            void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(em))).catch(() => {});
+          }
+          continue;
+        }
         if (
           n.channel !== 'Volunteer & Research Sign-ups' &&
           n.channel !== 'Chapter Applications'
         ) {
           continue;
         }
-        const em = (n.senderEmail || '').trim();
         if (!em.includes('@')) continue;
         const createdIso = toIso(n.createdAt);
         const src =
@@ -3939,10 +4100,13 @@ async function fetchCloudAnalyticsAndJoinedMembers(): Promise<{
     }
   }
 
-  return { cloudAnalytics, cloudJoinedMembers };
+  return {
+    cloudAnalytics,
+    cloudJoinedMembers: cloudJoinedMembers.filter((m) => !isSyntheticTestVolunteerRecord(m)),
+  };
 }
 
-function mergeExecutiveAnalytics(
+export function mergeExecutiveAnalytics(
   primary: AnalyticsRetentionSummary | null,
   cloud: AnalyticsRetentionSummary | null
 ): AnalyticsRetentionSummary | null {
@@ -3962,6 +4126,70 @@ function mergeExecutiveAnalytics(
   return primary;
 }
 
+export function subscribeLiveVisitorAnalytics(
+  onAnalytics: (analytics: AnalyticsRetentionSummary) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const path = 'visitor_sessions';
+  const liveQuery = query(collection(db, path), limit(500));
+  return onSnapshot(
+    liveQuery,
+    (snapshot) => {
+      const docs = snapshot.docs.map((d) => d.data() as FirestoreVisitorSessionDoc);
+      const computed = computeRetentionAnalyticsFromVisitorDocs(docs);
+      const localFallback = computeStaticRetentionAnalytics();
+      const merged = mergeExecutiveAnalytics(localFallback, computed);
+      if (merged) {
+        onAnalytics(merged);
+      }
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function fetchLiveOfficerAnalytics(): Promise<AnalyticsRetentionSummary | null> {
+  let serverAnalytics: AnalyticsRetentionSummary | null = null;
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/officer/analytics-live', {
+      headers,
+      credentials: 'same-origin',
+    });
+    if (res.ok) {
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        analytics?: AnalyticsRetentionSummary;
+      };
+      if (json.ok && json.analytics) {
+        serverAnalytics = json.analytics;
+      }
+    }
+  } catch {
+    // Non-blocking fallback to Firestore + local metrics
+  }
+
+  let cloudAnalytics: AnalyticsRetentionSummary | null = null;
+  try {
+    const vSnap = await getDocs(query(collection(db, 'visitor_sessions'), limit(500)));
+    if (!vSnap.empty) {
+      const docs = vSnap.docs.map((d) => d.data() as FirestoreVisitorSessionDoc);
+      cloudAnalytics = computeRetentionAnalyticsFromVisitorDocs(docs);
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  const localAnalytics = computeStaticRetentionAnalytics();
+  const bestPrimary = mergeExecutiveAnalytics(localAnalytics, serverAnalytics);
+  return mergeExecutiveAnalytics(bestPrimary, cloudAnalytics);
+}
+
 export interface OfficerDashboardPayload {
   officer: AppSessionUser;
   capabilities: {
@@ -3972,6 +4200,7 @@ export interface OfficerDashboardPayload {
     canManageEventAttendance: boolean;
     canCreateOrManageEvents: boolean;
     canAccessExecutiveAdmin: boolean;
+    canViewMemberDirectory?: boolean;
   };
   submissions: HourLog[];
   suggestions: CommunitySuggestion[];
@@ -3986,6 +4215,8 @@ export interface OfficerDashboardPayload {
   newMembersJoined?: AdminMemberAccountEntry[];
   joinOverrides?: Record<string, AdminJoinOverride>;
   memberContacts?: OfficerMemberContact[];
+  googleFormStatus?: GoogleFormSyncStatus | null;
+  googleFormResponses?: GoogleFormResponseRecord[];
 }
 
 export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPayload> {
@@ -4015,6 +4246,16 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
       void backfillCloudMembersToServerAndLocal(cloudJoinedMembers);
       return {
         ...json,
+        submissions: (json.submissions || []).filter((s) => !isSyntheticTestVolunteerRecord(s)),
+        suggestions: (json.suggestions || []).filter((s) => !isSyntheticTestVolunteerRecord(s)),
+        eventIdeas: (json.eventIdeas || []).filter((s) => !isSyntheticTestVolunteerRecord(s)),
+        eventRsvps: (json.eventRsvps || []).filter(
+          (r) => !isSyntheticTestVolunteerRecord({ email: r.memberEmail, memberName: r.memberName })
+        ),
+        memberContacts: (json.memberContacts || []).filter((c) => !isSyntheticTestVolunteerRecord(c)),
+        googleFormResponses: (json.googleFormResponses || []).filter(
+          (g) => !isSyntheticTestVolunteerRecord(g)
+        ),
         analytics: mergeExecutiveAnalytics(json.analytics, cloudAnalytics),
         newMembersJoined: mergeMemberAccountLists(
           json.newMembersJoined || [],
@@ -4023,7 +4264,19 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
         ),
       };
     }
-    return json;
+    return {
+      ...json,
+      submissions: (json.submissions || []).filter((s) => !isSyntheticTestVolunteerRecord(s)),
+      suggestions: (json.suggestions || []).filter((s) => !isSyntheticTestVolunteerRecord(s)),
+      eventIdeas: (json.eventIdeas || []).filter((s) => !isSyntheticTestVolunteerRecord(s)),
+      eventRsvps: (json.eventRsvps || []).filter(
+        (r) => !isSyntheticTestVolunteerRecord({ email: r.memberEmail, memberName: r.memberName })
+      ),
+      memberContacts: (json.memberContacts || []).filter((c) => !isSyntheticTestVolunteerRecord(c)),
+      googleFormResponses: (json.googleFormResponses || []).filter(
+        (g) => !isSyntheticTestVolunteerRecord(g)
+      ),
+    };
   }
 
   const localUser =
@@ -4076,8 +4329,22 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
         getDocs(query(collection(db, 'hour_logs'), limit(300))),
         getDocs(query(collection(db, 'suggestions'), limit(300))),
       ]);
-      fsSubmissions = hSnap.docs.map((d) => d.data() as HourLog);
-      fsSuggestions = sSnap.docs.map((d) => d.data() as CommunitySuggestion);
+      for (const d of hSnap.docs) {
+        const h = d.data() as HourLog;
+        if (isSyntheticTestVolunteerRecord(h)) {
+          void deleteDoc(doc(db, 'hour_logs', d.id)).catch(() => {});
+        } else {
+          fsSubmissions.push(h);
+        }
+      }
+      for (const d of sSnap.docs) {
+        const s = d.data() as CommunitySuggestion;
+        if (isSyntheticTestVolunteerRecord(s)) {
+          void deleteDoc(doc(db, 'suggestions', d.id)).catch(() => {});
+        } else {
+          fsSuggestions.push(s);
+        }
+      }
     } catch {
       // ignore if Firebase Auth user doesn't hold admin claim
     }
@@ -4093,6 +4360,7 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
       canManageEventAttendance: canEvents,
       canCreateOrManageEvents: canCreateEvents,
       canAccessExecutiveAdmin: isExec,
+      canViewMemberDirectory: canViewMemberDirectory(localUser.role),
     },
     submissions: fsSubmissions,
     suggestions: fsSuggestions,
@@ -4109,6 +4377,9 @@ export async function fetchOfficerDashboardData(): Promise<OfficerDashboardPaylo
     newMembersJoined: isExec
       ? mergeMemberAccountLists(localNewMembers, cloudData.cloudJoinedMembers)
       : [],
+    memberContacts: [],
+    googleFormStatus: null,
+    googleFormResponses: [],
   };
 }
 
@@ -4419,7 +4690,9 @@ export async function fetchAdminMemberAccounts(
     }
     base = {
       summary: json.summary,
-      accounts: Array.isArray(json.accounts) ? json.accounts : [],
+      accounts: (Array.isArray(json.accounts) ? json.accounts : []).filter(
+        (a) => a.preRegistered || !isSyntheticTestVolunteerRecord(a)
+      ),
     };
   }
 
@@ -4648,6 +4921,78 @@ export async function adminUpdateUserProfile(params: AdminUpdateUserInput): Prom
     ok: true,
     member: finalEntry,
     message: `Updated ${cleanName}${finalEntry?.email ? ` (${finalEntry.email})` : ''} across saved records.`,
+  };
+}
+
+export async function fetchGoogleFormResponsesAdmin(): Promise<{
+  status: GoogleFormSyncStatus;
+  responses: GoogleFormResponseRecord[];
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/google-form/responses', {
+    headers,
+    credentials: 'same-origin',
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    status?: GoogleFormSyncStatus;
+    responses?: GoogleFormResponseRecord[];
+  };
+  if (!res.ok || !json.ok || !json.status) {
+    throw new Error(json.error || 'Could not load Google Form responses.');
+  }
+  return {
+    status: json.status,
+    responses: (json.responses || []).filter((r) => !isSyntheticTestVolunteerRecord(r)),
+  };
+}
+
+export async function syncGoogleFormAdmin(params: {
+  formUrlOrId?: string;
+  googleAccessToken?: string;
+  csvText?: string;
+}): Promise<{
+  addedCount: number;
+  updatedCount: number;
+  accountsCreatedCount: number;
+  status: GoogleFormSyncStatus;
+  responses: GoogleFormResponseRecord[];
+}> {
+  const authHeaders = await getAuthHeaders();
+  const headers: Record<string, string> = {
+    ...authHeaders,
+    ...(params.googleAccessToken
+      ? { 'X-Google-Access-Token': params.googleAccessToken }
+      : {}),
+  };
+  const res = await fetch('/api/admin/google-form/sync', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify({
+      formUrl: params.formUrlOrId,
+      csvText: params.csvText,
+    }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    addedCount?: number;
+    updatedCount?: number;
+    accountsCreatedCount?: number;
+    status?: GoogleFormSyncStatus;
+    responses?: GoogleFormResponseRecord[];
+  };
+  if (!res.ok || !json.ok || !json.status) {
+    throw new Error(json.error || 'Google Form sync failed.');
+  }
+  return {
+    addedCount: Number(json.addedCount || 0),
+    updatedCount: Number(json.updatedCount || 0),
+    accountsCreatedCount: Number(json.accountsCreatedCount || 0),
+    status: json.status,
+    responses: (json.responses || []).filter((r) => !isSyntheticTestVolunteerRecord(r)),
   };
 }
 

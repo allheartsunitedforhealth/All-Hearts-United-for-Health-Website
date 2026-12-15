@@ -33,6 +33,9 @@ import {
   canManageEventAttendance,
   canReviewSubmissionCategory,
   canReviewSuggestionCategory,
+  canReviewSuggestions,
+  canReviewVolunteerHours,
+  canViewMemberDirectory,
   getExecutiveAdminEmails,
   getNotificationRecipientsForSubmission,
   getNotificationRecipientsForSuggestion,
@@ -42,6 +45,21 @@ import {
   resolveOfficerAccount,
   resolveOfficerRole,
 } from './src/utils/rbac.ts';
+import {
+  DEFAULT_GOOGLE_FORM_ID,
+  extractGoogleFormId,
+  normalizeMappedFormFields,
+  parseGoogleFormApiResponses,
+  parseGoogleFormsCsv,
+  type RawGoogleFormResponsePayload,
+  type RawGoogleFormSchema,
+} from './src/utils/googleFormsSync.ts';
+import {
+  isNodeTestRuntime,
+  isSyntheticTestEmail,
+  isSyntheticTestVolunteerRecord,
+  TEST_VOLUNTEER_REJECT_MESSAGE,
+} from './src/utils/testVolunteerFilter.ts';
 import {
   adminUpdateUserRecord,
   appendAuditLog,
@@ -63,6 +81,7 @@ import {
   getArcadeLeaderboard,
   getAuditLogs,
   getEventById,
+  getGoogleFormDashboardData,
   getJoinOverridesMap,
   getNewMembersJoinedList,
   getEventRsvps,
@@ -95,6 +114,7 @@ import {
   updateOfficerRosterConfig,
   updateSuggestionDecision,
   upsertEventRsvp,
+  upsertGoogleFormResponses,
   verifyActionToken,
   verifySessionToken,
 } from './server/store.ts';
@@ -732,6 +752,10 @@ export async function createAppServer(): Promise<express.Express> {
       res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
       return;
     }
+    if (!isNodeTestRuntime() && isSyntheticTestEmail(email)) {
+      res.status(400).json({ ok: false, error: TEST_VOLUNTEER_REJECT_MESSAGE });
+      return;
+    }
     const emailCfg = getEmailTransportConfig();
     if (!emailCfg.configured) {
       res.status(503).json({
@@ -1061,12 +1085,32 @@ export async function createAppServer(): Promise<express.Express> {
 
       if (
         (safeChannel === 'Community Suggestions' ||
-          safeChannel === 'Volunteer & Research Sign-ups') &&
+          safeChannel === 'Volunteer & Research Sign-ups' ||
+          safeChannel === 'Chapter Applications') &&
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeSenderEmail)
       ) {
         res.status(400).json({
           ok: false,
           error: 'Please enter a valid email address so our team knows who to follow up with.',
+        });
+        return;
+      }
+
+      if (
+        !isNodeTestRuntime() &&
+        (safeChannel === 'Community Suggestions' ||
+          safeChannel === 'Volunteer & Research Sign-ups' ||
+          safeChannel === 'Chapter Applications') &&
+        (isSyntheticTestEmail(safeSenderEmail) ||
+          isSyntheticTestVolunteerRecord({
+            senderEmail: safeSenderEmail,
+            senderName: safeSenderName,
+            chapterName: typeof safeFields.chapterName === 'string' ? safeFields.chapterName : undefined,
+          }))
+      ) {
+        res.status(400).json({
+          ok: false,
+          error: TEST_VOLUNTEER_REJECT_MESSAGE,
         });
         return;
       }
@@ -1280,6 +1324,18 @@ export async function createAppServer(): Promise<express.Express> {
     const memberName = String(body.memberName || user.displayName || 'Heart Member')
       .trim()
       .slice(0, 80);
+    if (
+      !isNodeTestRuntime() &&
+      !isDryRun &&
+      (isSyntheticTestEmail(user.email) ||
+        isSyntheticTestVolunteerRecord({ email: user.email, memberName }))
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: TEST_VOLUNTEER_REJECT_MESSAGE,
+      });
+      return;
+    }
     const competitionEventId = String(body.competitionEventId || '').trim().slice(0, 80) || undefined;
     const competitionTitle = String(body.competitionTitle || '').trim().slice(0, 140) || undefined;
 
@@ -1422,7 +1478,7 @@ export async function createAppServer(): Promise<express.Express> {
           contents,
           config: {
             systemInstruction:
-              'You are the AI pre-review assistant for All Hearts United for Health officers (Nikhil, Yuvi, Vini, Rithvik, Pari). Produce a fair, structured officer overview evaluating whether the submission merits volunteer hours, highlight any missing requirements as automated flags, and suggest clear denial reasons when applicable while respecting that an officer makes the final decision.',
+              'You are the AI pre-review assistant for All Hearts United for Health officers (Pari, Kaushik, Rithvik, Nikhil, Yuvi, Vini). Produce a fair, structured officer overview evaluating whether the submission merits volunteer hours, highlight any missing requirements as automated flags, and suggest clear denial reasons when applicable while respecting that an officer makes the final decision.',
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -1709,9 +1765,10 @@ export async function createAppServer(): Promise<express.Express> {
 
     const canResearch = canAccessResearchPublishingPortal(user.role);
     const canFunFacts = canAccessFunFactPortal(user.role);
-    const canVolunteer = user.role === 'executive_admin' || user.role === 'volunteer_coordinator';
+    const canVolunteer = canReviewVolunteerHours(user.role);
     const canEvents = canManageEventAttendance(user.role);
     const canCreateEvents = canCreateOrManageEvents(user.role);
+    const canSeeDirectory = canViewMemberDirectory(user.role);
     const isExecutive = canAccessExecutiveAdmin(user.role);
 
     let submissions: HourLog[] = [];
@@ -1727,8 +1784,11 @@ export async function createAppServer(): Promise<express.Express> {
     const suggestions =
       user.role === 'research_publisher'
         ? allSuggestions.filter((s) => s.category === 'Research-Backed Fun Fact')
-        : allSuggestions;
+        : user.role === 'vice_president'
+          ? allSuggestions.filter((s) => s.category !== 'Research-Backed Fun Fact')
+          : allSuggestions;
     const eventIdeas = allSuggestions.filter((s) => s.category === 'Community Event Idea');
+    const googleFormDash = isExecutive ? getGoogleFormDashboardData() : null;
 
     res.json({
       ok: true,
@@ -1737,9 +1797,10 @@ export async function createAppServer(): Promise<express.Express> {
         canAccessResearchPublishing: canResearch,
         canAccessFunFactPortal: canFunFacts,
         canReviewVolunteerHours: canVolunteer,
-        canReviewSuggestions: isExecutive || canVolunteer || canFunFacts,
+        canReviewSuggestions: canReviewSuggestions(user.role),
         canManageEventAttendance: canEvents,
         canCreateOrManageEvents: canCreateEvents,
+        canViewMemberDirectory: canSeeDirectory,
         canAccessExecutiveAdmin: isExecutive,
       },
       submissions,
@@ -1754,7 +1815,25 @@ export async function createAppServer(): Promise<express.Express> {
       analytics: isExecutive ? computeRetentionAnalytics() : null,
       newMembersJoined: isExecutive ? getNewMembersJoinedList(200) : [],
       joinOverrides: isExecutive ? getJoinOverridesMap() : {},
-      memberContacts: getAllOfficerReachableContacts(),
+      memberContacts: canSeeDirectory ? getAllOfficerReachableContacts() : [],
+      googleFormStatus: googleFormDash?.status || null,
+      googleFormResponses: googleFormDash?.responses || [],
+    });
+  });
+
+  app.get('/api/officer/analytics-live', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin authentication required.',
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      analytics: computeRetentionAnalytics(),
+      updatedAtIso: new Date().toISOString(),
     });
   });
 
@@ -1958,7 +2037,7 @@ export async function createAppServer(): Promise<express.Express> {
     if (!user || !canAccessExecutiveAdmin(user.role)) {
       res.status(403).json({
         ok: false,
-        error: 'Only Executive Admins (Rithvik & Pari) can update officer directory emails.',
+        error: 'Only Executive Admins (Pari & Kaushik) can update officer directory emails.',
       });
       return;
     }
@@ -2335,6 +2414,17 @@ export async function createAppServer(): Promise<express.Express> {
       });
       return;
     }
+    if (
+      !isNodeTestRuntime() &&
+      (isSyntheticTestEmail(memberEmail) ||
+        isSyntheticTestVolunteerRecord({ email: memberEmail, memberName }))
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: TEST_VOLUNTEER_REJECT_MESSAGE,
+      });
+      return;
+    }
 
     const rsvp = upsertEventRsvp({
       eventId,
@@ -2493,7 +2583,7 @@ export async function createAppServer(): Promise<express.Express> {
   });
 
   // =========================================================================
-  // RETENTION ANALYTICS & BIWEEKLY EXECUTIVE REPORT (RITHVIK & PARI)
+  // RETENTION ANALYTICS & BIWEEKLY EXECUTIVE REPORT (PARI & EXEC BOARD DIRECTOR)
   // =========================================================================
 
   app.post('/api/analytics/visit', (req, res) => {
@@ -2708,6 +2798,325 @@ export async function createAppServer(): Promise<express.Express> {
     });
 
     res.json({ ok: true, member: result.entry });
+  });
+
+  // =========================================================================
+  // GOOGLE FORM PAST & LIVE RESPONSE SYNC (EXECUTIVE ADMIN + WEBHOOK)
+  // =========================================================================
+
+  app.get('/api/admin/google-form/responses', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required to review Google Form responses.',
+      });
+      return;
+    }
+    res.json({ ok: true, ...getGoogleFormDashboardData() });
+  });
+
+  app.post('/api/admin/google-form/sync', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required to sync Google Form responses.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      formId?: unknown;
+      formUrl?: unknown;
+      csvText?: unknown;
+    };
+
+    const rawFormRef =
+      typeof body.formId === 'string' && body.formId.trim()
+        ? body.formId.trim()
+        : typeof body.formUrl === 'string' && body.formUrl.trim()
+          ? body.formUrl.trim()
+          : DEFAULT_GOOGLE_FORM_ID;
+
+    const formId = extractGoogleFormId(rawFormRef);
+    if (!formId) {
+      res.status(400).json({
+        ok: false,
+        error: 'Please enter a valid Google Form URL or Form ID.',
+      });
+      return;
+    }
+
+    if (typeof body.csvText === 'string' && body.csvText.trim().length > 0) {
+      const parsedRecords = parseGoogleFormsCsv(body.csvText, formId);
+      const filteredRecords = isNodeTestRuntime()
+        ? parsedRecords
+        : parsedRecords.filter((r) => !isSyntheticTestVolunteerRecord(r));
+      if (filteredRecords.length === 0) {
+        res.status(400).json({
+          ok: false,
+          error:
+            parsedRecords.length > 0
+              ? TEST_VOLUNTEER_REJECT_MESSAGE
+              : 'No valid rows with email addresses were detected in the uploaded CSV. Ensure the CSV has an Email column.',
+        });
+        return;
+      }
+      const outcome = upsertGoogleFormResponses({
+        formId,
+        records: filteredRecords,
+      });
+      appendAuditLog({
+        officerName: user.displayName,
+        officerEmail: user.email,
+        officerRole: user.role,
+        action: 'synced_google_form',
+        targetType: 'google_form',
+        targetId: formId,
+        targetTitle: `Imported ${parsedRecords.length} Google Form response(s) via CSV`,
+        reason: `${outcome.addedCount} added · ${outcome.updatedCount} updated · ${outcome.accountsCreatedCount} new accounts created`,
+        source: 'officer_portal',
+      });
+      res.json({ ok: true, mode: 'csv_import', ...outcome });
+      return;
+    }
+
+    const googleAccessToken = String(req.header('X-Google-Access-Token') || '').trim();
+    if (!googleAccessToken) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Google Workspace permission token is required for live Google Forms API sync. Click "Connect Google & Sync Form Responses" above, or import a Google Forms CSV.',
+      });
+      return;
+    }
+
+    try {
+      const formRes = await fetch(
+        `https://forms.googleapis.com/v1/forms/${encodeURIComponent(formId)}`,
+        {
+          headers: { Authorization: `Bearer ${googleAccessToken}` },
+        }
+      );
+      if (!formRes.ok) {
+        const errBody = await formRes.json().catch(() => ({})) as {
+          error?: { message?: string };
+        };
+        const statusMsg =
+          formRes.status === 401
+            ? 'Google access token expired—please reconnect Google Workspace.'
+            : formRes.status === 403 || formRes.status === 404
+              ? 'This Google account cannot read the form yet. Make sure the Google Form is owned by or shared (Editor/Viewer) with your signed-in Google account.'
+              : errBody.error?.message || `Google Forms API returned HTTP ${formRes.status}.`;
+        res.status(formRes.status === 401 ? 401 : 400).json({
+          ok: false,
+          error: statusMsg,
+        });
+        return;
+      }
+
+      const schema = (await formRes.json()) as RawGoogleFormSchema;
+      const allResponses: RawGoogleFormResponsePayload[] = [];
+      let pageToken = '';
+      for (let page = 0; page < 20; page += 1) {
+        const url = new URL(
+          `https://forms.googleapis.com/v1/forms/${encodeURIComponent(formId)}/responses`
+        );
+        url.searchParams.set('pageSize', '200');
+        if (pageToken) {
+          url.searchParams.set('pageToken', pageToken);
+        }
+        const respRes = await fetch(url.toString(), {
+          headers: { Authorization: `Bearer ${googleAccessToken}` },
+        });
+        if (!respRes.ok) {
+          const errBody = await respRes.json().catch(() => ({})) as {
+            error?: { message?: string };
+          };
+          res.status(respRes.status === 401 ? 401 : 400).json({
+            ok: false,
+            error:
+              errBody.error?.message ||
+              `Failed to fetch responses from Google Forms API (HTTP ${respRes.status}).`,
+          });
+          return;
+        }
+        const pageJson = (await respRes.json()) as {
+          responses?: RawGoogleFormResponsePayload[];
+          nextPageToken?: string;
+        };
+        if (Array.isArray(pageJson.responses)) {
+          allResponses.push(...pageJson.responses);
+        }
+        if (!pageJson.nextPageToken) break;
+        pageToken = pageJson.nextPageToken;
+      }
+
+      const { formTitle, records } = parseGoogleFormApiResponses({
+        formId,
+        schema,
+        responses: allResponses,
+      });
+      const filteredRecords = isNodeTestRuntime()
+        ? records
+        : records.filter((r) => !isSyntheticTestVolunteerRecord(r));
+      const outcome = upsertGoogleFormResponses({
+        formId,
+        formTitle,
+        records: filteredRecords,
+      });
+
+      appendAuditLog({
+        officerName: user.displayName,
+        officerEmail: user.email,
+        officerRole: user.role,
+        action: 'synced_google_form',
+        targetType: 'google_form',
+        targetId: formId,
+        targetTitle: `Synced "${formTitle}" (${records.length} response(s))`,
+        reason: `${outcome.addedCount} added · ${outcome.updatedCount} updated · ${outcome.accountsCreatedCount} new website accounts created`,
+        source: 'officer_portal',
+      });
+
+      res.json({ ok: true, mode: 'google_forms_api', ...outcome });
+    } catch (syncErr) {
+      console.error('Google Form sync error:', syncErr);
+      res.status(502).json({
+        ok: false,
+        error: 'Unable to reach Google Forms API right now. Please try again shortly.',
+      });
+    }
+  });
+
+  app.post('/api/webhooks/google-form', async (req, res) => {
+    const configuredSecret = String(process.env.GOOGLE_FORM_WEBHOOK_SECRET || '').trim();
+    const providedSecret = String(
+      req.header('X-Webhook-Secret') ||
+        (typeof req.body?.secret === 'string' ? req.body.secret : '')
+    ).trim();
+
+    let authorized = false;
+    if (configuredSecret && providedSecret) {
+      const a = Buffer.from(configuredSecret);
+      const b = Buffer.from(providedSecret);
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        authorized = true;
+      }
+    }
+    if (!authorized) {
+      const sessionUser = await authenticateRequest(req);
+      if (sessionUser && canAccessExecutiveAdmin(sessionUser.role)) {
+        authorized = true;
+      }
+    }
+
+    if (!authorized) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'Unauthorized Google Form webhook push. Provide a matching X-Webhook-Secret header or Executive Admin session.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      formId?: unknown;
+      formTitle?: unknown;
+      responses?: Array<Record<string, unknown>>;
+      answersByTitle?: Record<string, unknown>;
+      responseId?: unknown;
+      respondentEmail?: unknown;
+      submittedAtIso?: unknown;
+      fullName?: unknown;
+      email?: unknown;
+      city?: unknown;
+      state?: unknown;
+      country?: unknown;
+      locationScope?: unknown;
+      location?: unknown;
+      selectedActivities?: unknown;
+      availability?: unknown;
+      notes?: unknown;
+    };
+
+    const formId = extractGoogleFormId(typeof body.formId === 'string' ? body.formId : DEFAULT_GOOGLE_FORM_ID) || DEFAULT_GOOGLE_FORM_ID;
+    const rawItems = Array.isArray(body.responses)
+      ? body.responses
+      : [body as unknown as Record<string, unknown>];
+
+    const records = [];
+    for (const item of rawItems.slice(0, 200)) {
+      if (!item || typeof item !== 'object') continue;
+      const answersObj: Record<string, string> = {};
+      const answersSource =
+        item.answersByTitle && typeof item.answersByTitle === 'object'
+          ? (item.answersByTitle as Record<string, unknown>)
+          : item.answers && typeof item.answers === 'object'
+            ? (item.answers as Record<string, unknown>)
+            : null;
+      if (answersSource) {
+        for (const [k, v] of Object.entries(answersSource)) {
+          if (v !== undefined && v !== null) {
+            answersObj[k] = Array.isArray(v) ? v.map((x) => String(x)).join(', ') : String(v);
+          }
+        }
+      } else {
+        if (item.fullName) answersObj['Full Name'] = String(item.fullName);
+        if (item.email) answersObj['Email'] = String(item.email);
+        if (item.locationScope) {
+          answersObj['Are you located in the United States or outside?'] =
+            String(item.locationScope) === 'us' ? 'United States' : 'Outside the U.S.';
+        }
+        if (item.city) answersObj['City'] = String(item.city);
+        if (item.state) answersObj['State / Province'] = String(item.state);
+        if (item.country) answersObj['Country'] = String(item.country);
+        if (item.location) answersObj['Location'] = String(item.location);
+        if (Array.isArray(item.selectedActivities)) {
+          answersObj['Activities'] = item.selectedActivities.map((s) => String(s)).join(', ');
+        } else if (typeof item.selectedActivities === 'string') {
+          answersObj['Activities'] = item.selectedActivities;
+        }
+        if (item.availability) answersObj['Availability'] = String(item.availability);
+        if (item.notes) answersObj['Notes'] = String(item.notes);
+      }
+
+      const normalized = normalizeMappedFormFields({
+        formId,
+        responseId: typeof item.responseId === 'string' ? item.responseId : undefined,
+        respondentEmail:
+          typeof item.respondentEmail === 'string'
+            ? item.respondentEmail
+            : typeof item.email === 'string'
+              ? item.email
+              : undefined,
+        submittedAtIso: typeof item.submittedAtIso === 'string' ? item.submittedAtIso : undefined,
+        answersByTitle: answersObj,
+        sourceMethod: 'apps_script_webhook',
+      });
+      if (normalized) records.push(normalized);
+    }
+
+    const filteredRecords = isNodeTestRuntime()
+      ? records
+      : records.filter((r) => !isSyntheticTestVolunteerRecord(r));
+    if (filteredRecords.length === 0) {
+      res.status(400).json({
+        ok: false,
+        error:
+          records.length > 0
+            ? TEST_VOLUNTEER_REJECT_MESSAGE
+            : 'No valid Google Form response with an email address was provided.',
+      });
+      return;
+    }
+
+    const outcome = upsertGoogleFormResponses({
+      formId,
+      formTitle: typeof body.formTitle === 'string' ? body.formTitle : undefined,
+      records: filteredRecords,
+    });
+    res.json({ ok: true, mode: 'apps_script_webhook', ...outcome });
   });
 
   app.get('/api/reports/biweekly', async (req, res) => {

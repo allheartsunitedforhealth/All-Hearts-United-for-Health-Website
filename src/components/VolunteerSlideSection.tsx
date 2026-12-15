@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Edit3,
+  ExternalLink,
   HeartPulse,
   Image as ImageIcon,
   Lightbulb,
@@ -18,6 +19,7 @@ import {
 import type {
   AppSessionUser,
   HourCategory,
+  LocationScopeOption,
   SiteMediaItem,
   VolunteerTrack,
 } from '../types';
@@ -26,8 +28,10 @@ import { uploadFounderMediaFile } from '../services/cardioStore';
 import {
   ACTIVITY_ALLOTMENTS,
   ADMIN_EMAIL,
+  buildScopedLocation,
   RESEARCH_TOPIC_IDEAS,
   sanitizeId,
+  US_STATE_OPTIONS,
   validateVolunteerSignupInput,
 } from '../utils/cardioDomain';
 import {
@@ -35,6 +39,10 @@ import {
   isActivityRemoteAnytime,
   REMOTE_ANYTIME_ACTIVITIES,
 } from '../utils/emailTemplates';
+import {
+  DEFAULT_GOOGLE_FORM_EMBED_URL,
+  DEFAULT_GOOGLE_FORM_VIEW_URL,
+} from '../utils/googleFormsSync';
 
 interface VolunteerSlideSectionProps {
   sectionNumber?: string;
@@ -133,7 +141,11 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
     if (user?.displayName && !fullName) setFullName(user.displayName);
     if (user?.email && !email) setEmail(user.email);
   }, [user?.displayName, user?.email]);
-  const [location, setLocation] = useState('');
+  const [locationScope, setLocationScope] = useState<LocationScopeOption>('us');
+  const [cityInput, setCityInput] = useState('');
+  const [stateInput, setStateInput] = useState('');
+  const [countryInput, setCountryInput] = useState('United States');
+  const [showInlineGoogleForm, setShowInlineGoogleForm] = useState(false);
   const [availability, setAvailability] = useState('');
   const [experienceNotes, setExperienceNotes] = useState('');
   const [biweeklyEmailOptIn, setBiweeklyEmailOptIn] = useState(true);
@@ -238,16 +250,42 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
     setActiveIndex((prev) => (prev + 1) % tracks.length);
   };
 
+  const handleLocationScopeChange = (nextScope: LocationScopeOption) => {
+    setLocationScope(nextScope);
+    if (nextScope === 'us') {
+      setCountryInput('United States');
+      setStateInput('');
+    } else {
+      if (countryInput.trim().toLowerCase() === 'united states' || countryInput.trim().toUpperCase() === 'USA') {
+        setCountryInput('');
+      }
+      setStateInput('');
+    }
+  };
+
   const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTrack) return;
     setSignupError(null);
     setSignupConfirmation(null);
 
+    const scopedLoc = buildScopedLocation({
+      scope: locationScope,
+      city: cityInput,
+      state: stateInput,
+      country: countryInput,
+    });
+    if (!scopedLoc.valid) {
+      setSignupError(
+        scopedLoc.error || 'Please choose United States or Outside the U.S. and complete your location.'
+      );
+      return;
+    }
+
     const err = validateVolunteerSignupInput({
       fullName,
       email,
-      location,
+      location: scopedLoc.formatted,
       selectedActivities,
       noPreference,
       availability,
@@ -272,7 +310,7 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
       const result = await onSubmitSignup({
         fullName,
         email,
-        location,
+        location: scopedLoc.formatted,
         signupType: 'Volunteer & Research',
         trackId: trackIdList.slice(0, 200),
         trackTitle: summaryLabel.slice(0, 400),
@@ -286,7 +324,9 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
       });
       setAvailability('');
       setExperienceNotes('');
-      setLocation('');
+      setCityInput('');
+      setStateInput('');
+      setCountryInput(locationScope === 'us' ? 'United States' : '');
       setAgreedToRules(false);
       setSignupConfirmation(
         result.deliveryStatus === 'emailed'
@@ -967,6 +1007,49 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                   </a>{' '}
                   and sign in to log projects directly.
                 </p>
+
+                {/* School Chromebook / Restricted Network Google Form Sign-Up Option */}
+                <div className="mt-2.5 p-3 bg-[#FFF5F8] border border-[#F5C6D6] rounded-xl space-y-2 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-[#801824]">
+                        On a School Chromebook or Restricted Network?
+                      </p>
+                      <p className="text-[11px] text-[#5E514C]">
+                        Sign up using our Official Google Form — every respondent automatically gets synced to the website with an active member account.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={DEFAULT_GOOGLE_FORM_VIEW_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#801824] text-white text-[11px] font-semibold rounded-lg hover:bg-[#63111B]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Open Google Form Sign-Up</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setShowInlineGoogleForm((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#EBD8CE] text-[11px] font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+                    >
+                      <span>{showInlineGoogleForm ? 'Hide Embedded Form' : 'Fill Out Google Form Here'}</span>
+                    </button>
+                  </div>
+                  {showInlineGoogleForm && (
+                    <div className="pt-2">
+                      <iframe
+                        src={DEFAULT_GOOGLE_FORM_EMBED_URL}
+                        title="All Hearts United Official Google Form Sign-Up"
+                        className="w-full h-[460px] rounded-lg border border-[#EBD8CE] bg-white"
+                      >
+                        Loading Google Form…
+                      </iframe>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Remote Flexibility & Email Cadence Callout */}
@@ -1109,21 +1192,129 @@ export const VolunteerSlideSection: React.FC<VolunteerSlideSectionProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="signup-location" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                  Location (City, State, Country format)
-                </label>
-                <input
-                  id="signup-location"
-                  type="text"
-                  required
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Dallas, TX, United States"
-                  className="w-full px-3 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
-                />
-                <p className="mt-1 text-[11px] text-[#5E514C]">
-                  Used to track states &amp; countries reached worldwide.
+              <div className="space-y-2.5 p-3 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#1D1716]">
+                    Where are you located?
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Choose United States or Outside the U.S."
+                    className="inline-flex rounded-lg border border-[#EBD8CE] bg-white p-0.5 text-xs"
+                  >
+                    <button
+                      type="button"
+                      data-testid="signup-scope-us"
+                      onClick={() => handleLocationScopeChange('us')}
+                      className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                        locationScope === 'us'
+                          ? 'bg-[#801824] text-white'
+                          : 'text-[#5E514C] hover:text-[#1D1716]'
+                      }`}
+                    >
+                      United States
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="signup-scope-international"
+                      onClick={() => handleLocationScopeChange('international')}
+                      className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                        locationScope === 'international'
+                          ? 'bg-[#801824] text-white'
+                          : 'text-[#5E514C] hover:text-[#1D1716]'
+                      }`}
+                    >
+                      Outside the U.S.
+                    </button>
+                  </div>
+                </div>
+
+                {locationScope === 'us' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="signup-city" className="block text-[11px] font-semibold text-[#1D1716] mb-1">
+                        City
+                      </label>
+                      <input
+                        id="signup-city"
+                        type="text"
+                        required
+                        value={cityInput}
+                        onChange={(e) => setCityInput(e.target.value)}
+                        placeholder="Dallas"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="signup-state" className="block text-[11px] font-semibold text-[#1D1716] mb-1">
+                        State
+                      </label>
+                      <select
+                        id="signup-state"
+                        required
+                        value={stateInput}
+                        onChange={(e) => setStateInput(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
+                      >
+                        <option value="">Select U.S. state...</option>
+                        {US_STATE_OPTIONS.map((st) => (
+                          <option key={st.code} value={st.code}>
+                            {st.name} ({st.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="signup-city" className="block text-[11px] font-semibold text-[#1D1716] mb-1">
+                        City
+                      </label>
+                      <input
+                        id="signup-city"
+                        type="text"
+                        required
+                        value={cityInput}
+                        onChange={(e) => setCityInput(e.target.value)}
+                        placeholder="Toronto"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="signup-state" className="block text-[11px] font-semibold text-[#1D1716] mb-1">
+                        Province / Region <span className="font-normal text-[#5E514C]">(opt.)</span>
+                      </label>
+                      <input
+                        id="signup-state"
+                        type="text"
+                        value={stateInput}
+                        onChange={(e) => setStateInput(e.target.value)}
+                        placeholder="ON / Greater London"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="signup-country" className="block text-[11px] font-semibold text-[#1D1716] mb-1">
+                        Country
+                      </label>
+                      <input
+                        id="signup-country"
+                        type="text"
+                        required
+                        value={countryInput}
+                        onChange={(e) => setCountryInput(e.target.value)}
+                        placeholder="Canada"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-[#5E514C]">
+                  {locationScope === 'us'
+                    ? 'Country set to United States · Used to track U.S. states reached.'
+                    : 'Used to track international chapters & countries reached worldwide.'}
                 </p>
               </div>
 

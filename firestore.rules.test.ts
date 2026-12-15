@@ -80,8 +80,11 @@ test('firestore.rules supports chapter founderName updates and scoped Certificat
   assert.ok(rules.includes("incoming().senderEmail == 'allheartsunited.official@gmail.com'"));
 });
 
-test('firestore.rules recognizes executive admin Rithvik, Social Event/Competition tags, and officer review metadata', () => {
-  assert.ok(rules.includes("'rithvik.shabari09@gmail.com'"));
+test('firestore.rules recognizes Executive Board Director Nick Desai, removes Shabs from admin allowlist, and allows optional state for international volunteer signups', () => {
+  assert.ok(rules.includes("'nickdesail@gmail.com'"));
+  assert.ok(!rules.includes("'rithvik.shabari09@gmail.com'"));
+  assert.ok(rules.includes('data.state is string && data.state.size() <= 60'));
+  assert.ok(rules.includes("'google_form'"));
   assert.ok(rules.includes("'Social Event'"));
   assert.ok(rules.includes("'Competition'"));
   assert.ok(rules.includes("'reviewedByOfficerEmail'"));

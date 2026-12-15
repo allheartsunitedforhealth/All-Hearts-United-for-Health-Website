@@ -8,9 +8,16 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import type { AppSessionUser, MemberTrack } from '../types';
+import type { AppSessionUser, LocationScopeOption, MemberTrack } from '../types';
 import { findPreRegisteredMemberByEmail } from '../data/preRegisteredMembers';
-import { FOUNDER_NAME, isValidEmail, parseLocationString } from '../utils/cardioDomain';
+import {
+  buildScopedLocation,
+  FOUNDER_NAME,
+  isValidEmail,
+  normalizeCountryName,
+  parseLocationString,
+  US_STATE_OPTIONS,
+} from '../utils/cardioDomain';
 import {
   checkEmailRosterStatus,
   loginServerEmailUser,
@@ -47,25 +54,41 @@ const TRACKS: MemberTrack[] = [
   'General Member',
 ];
 
-function splitLocationParts(raw: string): { city: string; state: string; country: string } {
+function splitLocationParts(raw: string): {
+  scope: LocationScopeOption;
+  city: string;
+  state: string;
+  country: string;
+} {
   const parts = String(raw || '')
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length >= 3) {
+    const normCountry = normalizeCountryName(parts[parts.length - 1]);
     return {
+      scope: normCountry && normCountry !== 'USA' ? 'international' : 'us',
       city: parts[0],
       state: parts.slice(1, parts.length - 1).join(', '),
       country: parts[parts.length - 1],
     };
   }
   if (parts.length === 2) {
-    return { city: parts[0], state: parts[1], country: '' };
+    const parsed = parseLocationString(raw);
+    if (parsed.valid && parsed.country && parsed.country !== 'USA') {
+      return {
+        scope: 'international',
+        city: parsed.city,
+        state: '',
+        country: parsed.country,
+      };
+    }
+    return { scope: 'us', city: parts[0], state: parts[1], country: 'United States' };
   }
   if (parts.length === 1) {
-    return { city: parts[0], state: '', country: '' };
+    return { scope: 'us', city: parts[0], state: '', country: 'United States' };
   }
-  return { city: '', state: '', country: '' };
+  return { scope: 'us', city: '', state: '', country: 'United States' };
 }
 
 export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
@@ -91,9 +114,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
 
+  const [locationScope, setLocationScope] = useState<LocationScopeOption>('us');
   const [cityInput, setCityInput] = useState('');
   const [stateInput, setStateInput] = useState('');
-  const [countryInput, setCountryInput] = useState('');
+  const [countryInput, setCountryInput] = useState('United States');
 
   const [codeSentMessage, setCodeSentMessage] = useState<string | null>(null);
   const [oneTimeCode, setOneTimeCode] = useState('');
@@ -120,9 +144,10 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
       setCodeSentMessage(null);
       setRosterLookupStatus(null);
       const parsed = splitLocationParts(memberLocation);
+      setLocationScope(parsed.scope);
       setCityInput(parsed.city);
       setStateInput(parsed.state);
-      setCountryInput(parsed.country);
+      setCountryInput(parsed.scope === 'us' ? 'United States' : parsed.country);
       fetch('/api/health')
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { emailConfigured?: boolean } | null) => {
@@ -157,20 +182,48 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
 
   if (!isOpen) return null;
 
-  const updateLocationParts = (nextCity: string, nextState: string, nextCountry: string) => {
+  const handleScopeSwitch = (nextScope: LocationScopeOption) => {
+    setLocationScope(nextScope);
+    if (nextScope === 'us') {
+      const nextState = US_STATE_OPTIONS.some((s) => s.code === stateInput.toUpperCase())
+        ? stateInput.toUpperCase()
+        : '';
+      updateLocationParts(cityInput, nextState, 'United States', 'us');
+    } else {
+      const nextCountry =
+        normalizeCountryName(countryInput) === 'USA' ? '' : countryInput;
+      updateLocationParts(cityInput, stateInput, nextCountry, 'international');
+    }
+  };
+
+  const updateLocationParts = (
+    nextCity: string,
+    nextState: string,
+    nextCountry: string,
+    scopeOverride?: LocationScopeOption
+  ) => {
+    const effectiveScope = scopeOverride || locationScope;
     setCityInput(nextCity);
     setStateInput(nextState);
-    setCountryInput(nextCountry);
+    setCountryInput(effectiveScope === 'us' ? 'United States' : nextCountry);
     const c = nextCity.trim();
     const s = nextState.trim();
-    const co = nextCountry.trim();
-    if (!c && !s && !co) {
+    const co = effectiveScope === 'us' ? 'United States' : nextCountry.trim();
+    if (!c && !s && (effectiveScope === 'us' || !co)) {
       onChangeMemberLocation('');
       return;
     }
-    const combined = `${c}, ${s}, ${co}`;
-    const parsed = parseLocationString(combined);
-    onChangeMemberLocation(parsed.valid ? parsed.formatted : combined);
+    const scoped = buildScopedLocation({
+      scope: effectiveScope,
+      city: c,
+      state: s,
+      country: co,
+    });
+    if (scoped.valid) {
+      onChangeMemberLocation(scoped.formatted);
+    } else {
+      onChangeMemberLocation([c, s, co].filter(Boolean).join(', '));
+    }
   };
 
   const inspectEmailStatus = async (targetEmail: string) => {
@@ -245,24 +298,23 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
   };
 
   const getValidatedLocationOrError = (): { ok: true; formatted: string } | { ok: false; error: string } => {
-    const c = cityInput.trim();
-    const s = stateInput.trim();
-    const co = countryInput.trim();
-    if (!c || !s || co.length < 2) {
+    const scoped = buildScopedLocation({
+      scope: locationScope,
+      city: cityInput,
+      state: stateInput,
+      country: locationScope === 'us' ? 'United States' : countryInput,
+    });
+    if (!scoped.valid) {
       return {
         ok: false,
         error:
-          'Please enter your City, State / Province, and Country (e.g. Dallas, TX, United States) so new members are counted on the map.',
+          scoped.error ||
+          (locationScope === 'us'
+            ? 'Please enter your City and U.S. State so new members are counted on the map.'
+            : 'Please enter your City and Country so new members are counted on the map.'),
       };
     }
-    const parsed = parseLocationString(`${c}, ${s}, ${co}`);
-    if (!parsed.valid) {
-      return {
-        ok: false,
-        error: parsed.error || 'Please enter a valid City, State / Province, and Country.',
-      };
-    }
-    return { ok: true, formatted: parsed.formatted };
+    return { ok: true, formatted: scoped.formatted };
   };
 
   const isBrandNewVisitor =
@@ -669,14 +721,39 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                 )}
               </div>
 
-              {/* Mandatory City / State / Country for new members */}
+              {/* Mandatory US vs International Location for new members */}
               {showLocationInputs && (
                 <div className="space-y-2.5 pt-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-[#1D1716]">
-                      Your Location (Required for New Members) *
+                      Where are you located? (Required for New Members) *
                     </p>
-                    <span className="text-[11px] text-[#5E514C]">City · State · Country</span>
+                    <div className="inline-flex rounded-lg border border-[#EBD8CE] bg-white p-0.5">
+                      <button
+                        type="button"
+                        data-testid="welcome-scope-us"
+                        onClick={() => handleScopeSwitch('us')}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                          locationScope === 'us'
+                            ? 'bg-[#801824] text-white'
+                            : 'text-[#5E514C] hover:text-[#1D1716]'
+                        }`}
+                      >
+                        United States
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="welcome-scope-international"
+                        onClick={() => handleScopeSwitch('international')}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                          locationScope === 'international'
+                            ? 'bg-[#801824] text-white'
+                            : 'text-[#5E514C] hover:text-[#1D1716]'
+                        }`}
+                      >
+                        Outside the U.S.
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
@@ -689,24 +766,45 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                         required={isBrandNewVisitor}
                         value={cityInput}
                         onChange={(e) => updateLocationParts(e.target.value, stateInput, countryInput)}
-                        placeholder="Dallas"
+                        placeholder={locationScope === 'us' ? 'Dallas' : 'London'}
                         className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
                       />
                     </div>
-                    <div>
-                      <label htmlFor="welcome-state-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
-                        State / Province *
-                      </label>
-                      <input
-                        id="welcome-state-input"
-                        type="text"
-                        required={isBrandNewVisitor}
-                        value={stateInput}
-                        onChange={(e) => updateLocationParts(cityInput, e.target.value, countryInput)}
-                        placeholder="TX"
-                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
-                      />
-                    </div>
+                    {locationScope === 'us' ? (
+                      <div>
+                        <label htmlFor="welcome-state-select" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                          U.S. State *
+                        </label>
+                        <select
+                          id="welcome-state-select"
+                          required={isBrandNewVisitor}
+                          value={stateInput.toUpperCase()}
+                          onChange={(e) => updateLocationParts(cityInput, e.target.value, 'United States')}
+                          className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                        >
+                          <option value="">Select State...</option>
+                          {US_STATE_OPTIONS.map((st) => (
+                            <option key={st.code} value={st.code}>
+                              {st.name} ({st.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <div>
+                        <label htmlFor="welcome-state-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                          Province / Region (optional)
+                        </label>
+                        <input
+                          id="welcome-state-input"
+                          type="text"
+                          value={stateInput}
+                          onChange={(e) => updateLocationParts(cityInput, e.target.value, countryInput)}
+                          placeholder="Ontario (or leave blank)"
+                          className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                        />
+                      </div>
+                    )}
                     <div>
                       <label htmlFor="welcome-country-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
                         Country *
@@ -715,10 +813,13 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
                         id="welcome-country-input"
                         type="text"
                         required={isBrandNewVisitor}
-                        value={countryInput}
+                        readOnly={locationScope === 'us'}
+                        value={locationScope === 'us' ? 'United States' : countryInput}
                         onChange={(e) => updateLocationParts(cityInput, stateInput, e.target.value)}
-                        placeholder="United States"
-                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824]"
+                        placeholder={locationScope === 'us' ? 'United States' : 'Canada, UK, India...'}
+                        className={`w-full px-3 py-2 text-sm border border-[#EBD8CE] rounded-lg text-[#1D1716] focus:outline-none focus:ring-2 focus:ring-[#801824] ${
+                          locationScope === 'us' ? 'bg-[#FDF2EC] text-[#5E514C]' : 'bg-white'
+                        }`}
                       />
                     </div>
                   </div>
@@ -881,45 +982,98 @@ export const WelcomeMemberModal: React.FC<WelcomeMemberModalProps> = ({
               </div>
 
               {!rosterLookupStatus?.found && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div>
-                    <label htmlFor="code-city-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
-                      City *
-                    </label>
-                    <input
-                      id="code-city-input"
-                      type="text"
-                      value={cityInput}
-                      onChange={(e) => updateLocationParts(e.target.value, stateInput, countryInput)}
-                      placeholder="Dallas"
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
-                    />
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#1D1716]">Location *</span>
+                    <div className="inline-flex rounded-lg border border-[#EBD8CE] bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleScopeSwitch('us')}
+                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md ${
+                          locationScope === 'us'
+                            ? 'bg-[#801824] text-white'
+                            : 'text-[#5E514C]'
+                        }`}
+                      >
+                        United States
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleScopeSwitch('international')}
+                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md ${
+                          locationScope === 'international'
+                            ? 'bg-[#801824] text-white'
+                            : 'text-[#5E514C]'
+                        }`}
+                      >
+                        Outside the U.S.
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label htmlFor="code-state-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
-                      State / Province *
-                    </label>
-                    <input
-                      id="code-state-input"
-                      type="text"
-                      value={stateInput}
-                      onChange={(e) => updateLocationParts(cityInput, e.target.value, countryInput)}
-                      placeholder="TX"
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="code-country-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
-                      Country *
-                    </label>
-                    <input
-                      id="code-country-input"
-                      type="text"
-                      value={countryInput}
-                      onChange={(e) => updateLocationParts(cityInput, stateInput, e.target.value)}
-                      placeholder="United States"
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="code-city-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                        City *
+                      </label>
+                      <input
+                        id="code-city-input"
+                        type="text"
+                        value={cityInput}
+                        onChange={(e) => updateLocationParts(e.target.value, stateInput, countryInput)}
+                        placeholder={locationScope === 'us' ? 'Dallas' : 'London'}
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                      />
+                    </div>
+                    {locationScope === 'us' ? (
+                      <div>
+                        <label htmlFor="code-state-select" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                          U.S. State *
+                        </label>
+                        <select
+                          id="code-state-select"
+                          value={stateInput.toUpperCase()}
+                          onChange={(e) => updateLocationParts(cityInput, e.target.value, 'United States')}
+                          className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                        >
+                          <option value="">Select State...</option>
+                          {US_STATE_OPTIONS.map((st) => (
+                            <option key={st.code} value={st.code}>
+                              {st.name} ({st.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <div>
+                        <label htmlFor="code-state-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                          Province / Region
+                        </label>
+                        <input
+                          id="code-state-input"
+                          type="text"
+                          value={stateInput}
+                          onChange={(e) => updateLocationParts(cityInput, e.target.value, countryInput)}
+                          placeholder="Optional"
+                          className="w-full px-3 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg text-[#1D1716]"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label htmlFor="code-country-input" className="block text-[11px] font-medium text-[#5E514C] mb-1">
+                        Country *
+                      </label>
+                      <input
+                        id="code-country-input"
+                        type="text"
+                        readOnly={locationScope === 'us'}
+                        value={locationScope === 'us' ? 'United States' : countryInput}
+                        onChange={(e) => updateLocationParts(cityInput, stateInput, e.target.value)}
+                        placeholder={locationScope === 'us' ? 'United States' : 'Country'}
+                        className={`w-full px-3 py-2 text-sm border border-[#EBD8CE] rounded-lg text-[#1D1716] ${
+                          locationScope === 'us' ? 'bg-[#FDF2EC] text-[#5E514C]' : 'bg-white'
+                        }`}
+                      />
+                    </div>
                   </div>
                 </div>
               )}

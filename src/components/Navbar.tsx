@@ -15,7 +15,6 @@ interface NavbarProps {
 const MOBILE_NAV_LINKS = [
   { href: '#home', label: 'Home' },
   { href: '#reach-map', label: 'Reach Map' },
-  { href: '#officer-portal', label: 'Officer Portal' },
   { href: '#chapters', label: 'Start a Chapter' },
   { href: '#partnerships', label: 'Partnerships' },
   { href: '#donate', label: 'Donate' },
@@ -26,6 +25,7 @@ const MOBILE_NAV_LINKS = [
   { href: '#courses', label: 'Courses & Textbook' },
   { href: '#games-leaderboard', label: 'Games & Leaderboard' },
   { href: '#fun-facts-suggestions', label: 'Fun Facts & Suggestions' },
+  { href: '#officer-portal', label: 'Officer Portal' },
 ];
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -60,14 +60,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             Reach Map
           </a>
-          {isOfficer && (
-            <a
-              href="#officer-portal"
-              className="text-[#801824] font-semibold hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Officer Portal
-            </a>
-          )}
           <a
             href="#events-competitions"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
@@ -98,6 +90,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             Fun Facts &amp; Suggestions
           </a>
+          {isOfficer && (
+            <a
+              href="#officer-portal"
+              className="text-[#801824] font-semibold hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Officer Portal
+            </a>
+          )}
         </nav>
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">

@@ -12,8 +12,12 @@ import {
   canManageEventAttendance,
   canReviewSubmissionCategory,
   canReviewSuggestionCategory,
+  canReviewSuggestions,
+  canReviewVolunteerHours,
+  canViewMemberDirectory,
   getNotificationRecipientsForSubmission,
   getNotificationRecipientsForSuggestion,
+  resolveOfficerAccount,
   resolveOfficerRole,
 } from '../src/utils/rbac.ts';
 import { makeMemberJoinId } from '../src/utils/cardioDomain.ts';
@@ -27,6 +31,7 @@ import { createAppServer } from '../server.ts';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ahu-upgrade-test-'));
 process.env.AHU_STORE_PATH = path.join(tmpDir, 'ahu-state.json');
 process.env.SESSION_SECRET = 'test-session-secret-0123456789abcdef';
+process.env.GOOGLE_FORM_WEBHOOK_SECRET = 'test-google-form-webhook-secret-999';
 
 test.after(() => {
   try {
@@ -38,18 +43,37 @@ test.after(() => {
 
 test('RBAC role resolution and portal permissions enforce exact officer boundaries', () => {
   assert.equal(resolveOfficerRole('pari.desaii18@gmail.com'), 'executive_admin');
-  assert.equal(resolveOfficerRole('rithvik.shabari09@gmail.com'), 'executive_admin');
+  assert.equal(resolveOfficerRole('nickdesail@gmail.com'), 'executive_admin');
+  assert.equal(
+    resolveOfficerAccount('nickdesail@gmail.com')?.name,
+    'Kaushik Desai'
+  );
+  assert.equal(resolveOfficerRole('rithvik.shabari09@gmail.com'), 'vice_president');
   assert.equal(resolveOfficerRole('nikhilvallurupalli@gmail.com'), 'research_publisher');
   assert.equal(resolveOfficerRole('viniha1.sutariya@gmail.com'), 'volunteer_coordinator');
   assert.equal(resolveOfficerRole('vini.sutariya@student.allenisd.org'), 'volunteer_coordinator');
   assert.equal(resolveOfficerRole('yuvrajkharadi10@gmail.com'), 'volunteer_coordinator');
   assert.equal(resolveOfficerRole('random.member@example.com'), 'member');
 
+  // Shabs (Vice President): operational volunteer/event access, RESTRICTED from Exec Admin, Research, Fun Facts & full Member Directory
+  assert.equal(canAccessExecutiveAdmin('vice_president'), false);
+  assert.equal(canAccessResearchPublishingPortal('vice_president'), false);
+  assert.equal(canAccessFunFactPortal('vice_president'), false);
+  assert.equal(canViewMemberDirectory('vice_president'), false);
+  assert.equal(canReviewVolunteerHours('vice_president'), true);
+  assert.equal(canReviewSuggestions('vice_president'), true);
+  assert.equal(canManageEventAttendance('vice_president'), true);
+  assert.equal(canReviewSubmissionCategory('vice_president', 'Digital Graphic Design'), true);
+  assert.equal(canReviewSubmissionCategory('vice_president', 'Short Research Article'), false);
+  assert.equal(canReviewSuggestionCategory('vice_president', 'Community Event Idea'), true);
+  assert.equal(canReviewSuggestionCategory('vice_president', 'Research-Backed Fun Fact'), false);
+
   // Nikhil: Research & Publishing + Fun Facts ONLY
   assert.equal(canAccessResearchPublishingPortal('research_publisher'), true);
   assert.equal(canAccessFunFactPortal('research_publisher'), true);
   assert.equal(canManageEventAttendance('research_publisher'), false);
   assert.equal(canAccessExecutiveAdmin('research_publisher'), false);
+  assert.equal(canViewMemberDirectory('research_publisher'), true);
   assert.equal(canReviewSubmissionCategory('research_publisher', 'Short Research Article'), true);
   assert.equal(canReviewSubmissionCategory('research_publisher', 'Digital Graphic Design'), false);
   assert.equal(canReviewSuggestionCategory('research_publisher', 'Research-Backed Fun Fact'), true);
@@ -57,6 +81,7 @@ test('RBAC role resolution and portal permissions enforce exact officer boundari
 
   // All officers can create & manage events and volunteer outreach
   assert.equal(canCreateOrManageEvents('executive_admin'), true);
+  assert.equal(canCreateOrManageEvents('vice_president'), true);
   assert.equal(canCreateOrManageEvents('research_publisher'), true);
   assert.equal(canCreateOrManageEvents('volunteer_coordinator'), true);
   assert.equal(canCreateOrManageEvents('member'), false);
@@ -66,6 +91,7 @@ test('RBAC role resolution and portal permissions enforce exact officer boundari
   assert.equal(canAccessFunFactPortal('volunteer_coordinator'), false);
   assert.equal(canManageEventAttendance('volunteer_coordinator'), true);
   assert.equal(canAccessExecutiveAdmin('volunteer_coordinator'), false);
+  assert.equal(canViewMemberDirectory('volunteer_coordinator'), true);
   assert.equal(canReviewSubmissionCategory('volunteer_coordinator', 'Digital Graphic Design'), true);
   assert.equal(canReviewSubmissionCategory('volunteer_coordinator', 'Long Research Essay'), false);
 
@@ -257,17 +283,32 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal((legacyProfile.json?.profile as { state?: string }).state, 'TX');
     assert.equal((legacyProfile.json?.profile as { country?: string }).country, 'USA');
 
-    // 3. Officers (Rithvik, Pari, Nikhil, Vini, Yuvi) ALL sign up directly with NO invite code required
+    // 3. Officers (Nick Desai, Pari, Rithvik VP, Nikhil, Vini, Yuvi) ALL sign up directly with NO invite code required
+    const nickReg = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'nickdesail@gmail.com',
+        password: 'NickExecPassword123',
+      },
+    });
+    assert.equal(nickReg.status, 200);
+    const nickToken = String(nickReg.json?.sessionToken || '');
+    assert.equal((nickReg.json?.user as { role: string }).role, 'executive_admin');
+    assert.equal(
+      (nickReg.json?.user as { displayName: string }).displayName,
+      'Kaushik Desai'
+    );
+
     const rithvikReg = await api('/api/auth/register', {
       method: 'POST',
       body: {
         email: 'rithvik.shabari09@gmail.com',
-        password: 'RithvikExecPassword123',
+        password: 'RithvikVpPassword123',
       },
     });
     assert.equal(rithvikReg.status, 200);
     const rithvikToken = String(rithvikReg.json?.sessionToken || '');
-    assert.equal((rithvikReg.json?.user as { role: string }).role, 'executive_admin');
+    assert.equal((rithvikReg.json?.user as { role: string }).role, 'vice_president');
 
     const pariReg = await api('/api/auth/register', {
       method: 'POST',
@@ -553,7 +594,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(sudokuBoard[0].playerName, 'SudokuHeart');
     assert.equal(sudokuBoard[0].score, 340);
 
-    // 8. Non-signed-in visitor retention analytics & Executive Biweekly Report (Rithvik & Pari only)
+    // 8. Non-signed-in visitor retention analytics & Executive Biweekly Report (Nick & Pari only; Shabs & Nikhil blocked)
     const anonVisit1 = await api('/api/analytics/visit', {
       method: 'POST',
       body: { visitorId: 'anon_browser_abc123', signedIn: false },
@@ -572,13 +613,39 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     });
     assert.equal(anonVisit3.status, 200);
 
-    // Non-exec officers blocked from Executive Analytics & Biweekly Reports
+    // Non-exec officers (Nikhil and Shabs/VP) blocked from Executive Analytics, Biweekly Reports & Member Accounts
     const nikhilBlockedAnalytics = await api('/api/analytics/summary', { token: nikhilToken });
     assert.equal(nikhilBlockedAnalytics.status, 403);
 
-    const rithvikAnalytics = await api('/api/analytics/summary', { token: rithvikToken });
-    assert.equal(rithvikAnalytics.status, 200);
-    const analytics = rithvikAnalytics.json?.analytics as {
+    const rithvikBlockedAnalytics = await api('/api/analytics/summary', { token: rithvikToken });
+    assert.equal(rithvikBlockedAnalytics.status, 403);
+
+    const rithvikBlockedBiweekly = await api('/api/reports/biweekly', { token: rithvikToken });
+    assert.equal(rithvikBlockedBiweekly.status, 403);
+
+    const rithvikBlockedAccounts = await api('/api/admin/member-accounts', { token: rithvikToken });
+    assert.equal(rithvikBlockedAccounts.status, 403);
+
+    // Shabs (VP) dashboard hides member directory PII and research submissions, while retaining VP volunteer/event tools
+    const rithvikScopedDash = await api('/api/officer/dashboard-data', { token: rithvikToken });
+    assert.equal(rithvikScopedDash.status, 200);
+    const rithvikCaps = rithvikScopedDash.json?.capabilities as {
+      canAccessExecutiveAdmin?: boolean;
+      canAccessResearchPublishing?: boolean;
+      canAccessFunFactPortal?: boolean;
+      canViewMemberDirectory?: boolean;
+      canReviewVolunteerHours?: boolean;
+    };
+    assert.equal(rithvikCaps.canAccessExecutiveAdmin, false);
+    assert.equal(rithvikCaps.canAccessResearchPublishing, false);
+    assert.equal(rithvikCaps.canAccessFunFactPortal, false);
+    assert.equal(rithvikCaps.canViewMemberDirectory, false);
+    assert.equal(rithvikCaps.canReviewVolunteerHours, true);
+    assert.deepEqual(rithvikScopedDash.json?.memberContacts, []);
+
+    const nickAnalytics = await api('/api/analytics/summary', { token: nickToken });
+    assert.equal(nickAnalytics.status, 200);
+    const analytics = nickAnalytics.json?.analytics as {
       totalPageViews: number;
       last14DaysPageViews: number;
       anonymousUniqueVisitors: number;
@@ -599,15 +666,25 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(analytics.totalDaysTracked, 1);
     assert.ok(analytics.monthlyTrend.length >= 1);
 
-    const biweeklyReportRes = await api('/api/reports/biweekly', { token: rithvikToken });
+    const liveAnalyticsDenied = await api('/api/officer/analytics-live', { token: rithvikToken });
+    assert.equal(liveAnalyticsDenied.status, 403);
+    const liveAnalyticsExec = await api('/api/officer/analytics-live', { token: nickToken });
+    assert.equal(liveAnalyticsExec.status, 200);
+    assert.equal(
+      (liveAnalyticsExec.json?.analytics as { totalPageViews: number }).totalPageViews,
+      3
+    );
+
+    const biweeklyReportRes = await api('/api/reports/biweekly', { token: nickToken });
     assert.equal(biweeklyReportRes.status, 200);
     const report = biweeklyReportRes.json?.report as {
       recipients: string[];
       htmlBody: string;
       metrics: { auditActionsCount: number; confirmedAttendanceCount: number };
     };
-    assert.ok(report.recipients.includes('rithvik.shabari09@gmail.com'));
+    assert.ok(report.recipients.includes('nickdesail@gmail.com'));
     assert.ok(report.recipients.includes('pari.desaii18@gmail.com'));
+    assert.ok(!report.recipients.includes('rithvik.shabari09@gmail.com'));
     assert.ok(report.htmlBody.includes('Guest Retention'));
     assert.ok(report.metrics.auditActionsCount >= 4);
     assert.equal(report.metrics.confirmedAttendanceCount, 1);
@@ -616,7 +693,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     const nikhilBlockedAccounts = await api('/api/admin/member-accounts', { token: nikhilToken });
     assert.equal(nikhilBlockedAccounts.status, 403);
 
-    const adminAccountsBefore = await api('/api/admin/member-accounts', { token: rithvikToken });
+    const adminAccountsBefore = await api('/api/admin/member-accounts', { token: nickToken });
     assert.equal(adminAccountsBefore.status, 200);
     const summaryBefore = adminAccountsBefore.json?.summary as {
       totalAccounts: number;
@@ -676,10 +753,10 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.ok(loadedProfile.location.includes('Frisco'));
     assert.ok(Boolean(loadedProfile.createdAt));
 
-    // Executive Admin live Sign-In Diagnostic & Self-Test
+    // Executive Admin live Sign-In Diagnostic & Self-Test (Nick Desai has identical Executive Admin power)
     const selfTestRes = await api('/api/admin/check-signin', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: { action: 'run_self_test' },
     });
     assert.equal(selfTestRes.status, 200);
@@ -691,7 +768,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
 
     const inspectSignupAcc = await api('/api/admin/check-signin', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: { action: 'inspect', email: 'jordan.taylor.new@example.com' },
     });
     assert.equal(inspectSignupAcc.status, 200);
@@ -713,7 +790,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     // Executive Admin syncs member with explicit join date & location -> appears in New Members + Member Accounts
     const manualSyncRes = await api('/api/admin/sync-member-join', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: {
         email: 'diakpatel@icloud.com',
         displayName: 'Dia Patel',
@@ -734,7 +811,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     // Batch cloud-to-server backfill picks earliest join date & ignores duplicates cleanly
     const batchSyncRes = await api('/api/admin/sync-member-join', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: {
         members: [
           {
@@ -755,9 +832,9 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(batchSyncRes.json?.syncedCount, 2);
 
     // Executive Dashboard exposes New Members & Dates Joined across both direct & synced paths
-    const rithvikDash = await api('/api/officer/dashboard-data', { token: rithvikToken });
-    assert.equal(rithvikDash.status, 200);
-    const newMembersJoined = rithvikDash.json?.newMembersJoined as Array<{
+    const nickDash = await api('/api/officer/dashboard-data', { token: nickToken });
+    assert.equal(nickDash.status, 200);
+    const newMembersJoined = nickDash.json?.newMembersJoined as Array<{
       email: string;
       createdAtIso?: string;
       signupSource: string;
@@ -788,8 +865,8 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     });
     assert.equal(diaReSignup.status, 200);
     assert.equal((diaReSignup.json?.user as { email: string }).email, 'diakpatel@icloud.com');
-    const rithvikDashAfter = await api('/api/officer/dashboard-data', { token: rithvikToken });
-    const diaMatches = ((rithvikDashAfter.json?.newMembersJoined as Array<{ email: string; createdAtIso?: string }>) || [])
+    const nickDashAfter = await api('/api/officer/dashboard-data', { token: nickToken });
+    const diaMatches = ((nickDashAfter.json?.newMembersJoined as Array<{ email: string; createdAtIso?: string }>) || [])
       .filter((m) => m.email === 'diakpatel@icloud.com');
     assert.equal(diaMatches.length, 1);
     assert.ok((diaMatches[0]?.createdAtIso || '').startsWith('2026-12-08'));
@@ -797,7 +874,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     // Executive Admin signed in via Email + Password can dispatch Monthly Member Report cleanly
     const monthlyReportRes = await api('/api/monthly-report', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: {
         monthKey: '2026-12',
         monthLabel: 'December 2026',
@@ -823,7 +900,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     // Executive Admin edits member name, location, join date, track, goalHours, and email
     const execEditRes = await api('/api/admin/update-user', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: {
         originalEmail: 'diakpatel@icloud.com',
         email: 'dia.patel.updated@icloud.com',
@@ -856,7 +933,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     // Reject duplicate email conflict when editing another user to an existing email
     const conflictEditRes = await api('/api/admin/update-user', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: {
         originalEmail: 'cloud.synced.member@example.org',
         email: 'dia.patel.updated@icloud.com',
@@ -866,7 +943,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(conflictEditRes.status, 409);
 
     // Edited details propagate to New Members list, Member Accounts list, and Audit Logs
-    const dashAfterEdit = await api('/api/officer/dashboard-data', { token: rithvikToken });
+    const dashAfterEdit = await api('/api/officer/dashboard-data', { token: nickToken });
     assert.equal(dashAfterEdit.status, 200);
     const editedNewMember = (
       (dashAfterEdit.json?.newMembersJoined as Array<{
@@ -893,7 +970,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     );
 
     const accountsAfterEdit = await api('/api/admin/member-accounts?q=dia.patel.updated', {
-      token: rithvikToken,
+      token: nickToken,
     });
     assert.equal(accountsAfterEdit.status, 200);
     const matchedAccounts = (accountsAfterEdit.json?.accounts as Array<{
@@ -908,14 +985,14 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.ok((matchedAccounts[0].altEmails || []).includes('diakpatel@icloud.com'));
 
     // Executive Admin can also edit a pre-registered Tab 3 member's display name and location
-    const tab3Inspect = await api('/api/admin/member-accounts', { token: rithvikToken });
+    const tab3Inspect = await api('/api/admin/member-accounts', { token: nickToken });
     const preRegAcc = ((tab3Inspect.json?.accounts as Array<{ email: string; preRegistered: boolean }>) || []).find(
       (a) => a.preRegistered && a.email.includes('@')
     );
     if (preRegAcc) {
       const tab3EditRes = await api('/api/admin/update-user', {
         method: 'POST',
-        token: rithvikToken,
+        token: nickToken,
         body: {
           originalEmail: preRegAcc.email,
           email: preRegAcc.email,
@@ -1110,10 +1187,10 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(highHoursSub.submitterEmail, 'alexandra_dunlap@icloud.com');
     assert.equal(highHoursSub.memberEmail, 'alexandra_dunlap@icloud.com');
 
-    // Executive Admin decides awardedHours: 32.5 while preserving requestedHours: 45
+    // Executive Admin (Nick Desai) decides awardedHours: 32.5 while preserving requestedHours: 45
     const execDecideHours = await api('/api/officer/review-decision', {
       method: 'POST',
-      token: rithvikToken,
+      token: nickToken,
       body: {
         submissionId: highHoursSub.id,
         decision: 'verified',
@@ -1133,7 +1210,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     assert.equal(decidedSub.requestedHours, 45);
     assert.equal(decidedSub.submitterEmail, 'alexandra_dunlap@icloud.com');
 
-    // Authorized officers receive searchable memberContacts with emails; regular members do not
+    // Authorized officers receive searchable memberContacts with emails; regular members & Shabs VP do not
     const memberBlockedDash = await api('/api/officer/dashboard-data', { token: memberToken });
     assert.equal(memberBlockedDash.status, 403);
 
@@ -1142,13 +1219,109 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     const contacts = (nikhilDashContacts.json?.memberContacts as Array<{ email: string }>) || [];
     assert.ok(contacts.some((c) => c.email === 'alexandra_dunlap@icloud.com'));
     assert.ok(contacts.some((c) => c.email === 'creative.member@example.org'));
+
+    // 15. Google Form Sync (Past CSV + Live Apps Script Webhook) + Auto Website Member Account Creation
+    const rithvikBlockedForm = await api('/api/admin/google-form/responses', { token: rithvikToken });
+    assert.equal(rithvikBlockedForm.status, 403);
+
+    const csvImportRes = await api('/api/admin/google-form/sync', {
+      method: 'POST',
+      token: nickToken,
+      body: {
+        formUrlOrId: 'https://docs.google.com/forms/d/1MiD6P907zsWqTgziLyhUwRuoIVCsn4QcHfoAz-RwwyI/edit',
+        csvText: [
+          'Timestamp,Full Name,Email Address,United States or Outside the U.S.?,City,State / Province,Country,Activities',
+          '2026-03-01,Chromebook Student US,cb.us.student@school.org,United States,Dallas,TX,United States,"Digital Graphic Design, Short Research Article"',
+          '2026-03-02,Chromebook Student Intl,cb.intl.student@example.ca,Outside the U.S.,Toronto,ON,Canada,PSA / Short Video Content',
+        ].join('\n'),
+      },
+    });
+    assert.equal(csvImportRes.status, 200);
+    assert.equal(csvImportRes.json?.addedCount, 2);
+    assert.equal(csvImportRes.json?.accountsCreatedCount, 2);
+
+    // Reject webhook with bad secret; accept live submission with valid secret
+    const badWebhookRes = await fetch(`${baseUrl}/api/webhooks/google-form`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Secret': 'wrong-secret',
+      },
+      body: JSON.stringify({
+        responseId: 'live_resp_unauth',
+        respondentEmail: 'unauth@example.com',
+        answers: { 'Full Name': 'Unauth' },
+      }),
+    });
+    assert.equal(badWebhookRes.status, 403);
+
+    const liveWebhookRes = await fetch(`${baseUrl}/api/webhooks/google-form`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Secret': 'test-google-form-webhook-secret-999',
+      },
+      body: JSON.stringify({
+        formId: '1MiD6P907zsWqTgziLyhUwRuoIVCsn4QcHfoAz-RwwyI',
+        responseId: 'live_resp_100',
+        respondentEmail: 'live.form.joiner@example.uk',
+        submittedAtIso: '2026-04-02T15:30:00Z',
+        answers: {
+          'Full Name': 'Live Form Joiner',
+          'United States or Outside the U.S.?': 'Outside the U.S.',
+          City: 'Manchester',
+          Country: 'United Kingdom',
+          Activities: 'Digital Get-Well Card Creation',
+        },
+      }),
+    });
+    assert.equal(liveWebhookRes.status, 200);
+
+    const savedFormRes = await api('/api/admin/google-form/responses', { token: nickToken });
+    assert.equal(savedFormRes.status, 200);
+    const formList = (savedFormRes.json?.responses as Array<{
+      email: string;
+      locationScope: string;
+      location: string;
+      accountCreatedOrLinked: boolean;
+    }>) || [];
+    assert.equal(formList.length, 3);
+    assert.ok(
+      formList.some(
+        (r) =>
+          r.email === 'cb.us.student@school.org' &&
+          r.locationScope === 'us' &&
+          r.location === 'Dallas, TX, USA' &&
+          r.accountCreatedOrLinked
+      )
+    );
+    assert.ok(
+      formList.some(
+        (r) =>
+          r.email === 'live.form.joiner@example.uk' &&
+          r.locationScope === 'international' &&
+          r.location === 'Manchester, UK' &&
+          r.accountCreatedOrLinked
+      )
+    );
+
+    // Every Google Form respondent already has an active member account ready for password setup
+    const formMemberSetPass = await api('/api/auth/set-password', {
+      method: 'POST',
+      body: {
+        email: 'cb.us.student@school.org',
+        password: 'ChromebookMemberPass123',
+      },
+    });
+    assert.equal(formMemberSetPass.status, 200);
+    assert.equal((formMemberSetPass.json?.user as { displayName: string }).displayName, 'Chromebook Student US');
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
-test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Officer Portal right after Reach Map while hiding from public', () => {
+test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Officer Portal as the last tab while hiding from public', () => {
   const idA = makeMemberJoinId('Friend.Member@gmail.com');
   const idB = makeMemberJoinId('  friend.member@gmail.com  ');
   const idC = makeMemberJoinId('another.person@example.org');
@@ -1184,27 +1357,23 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
     [
       '01:home',
       '02:reach-map',
-      '03:officer-portal',
-      '04:chapters',
-      '05:partnerships',
-      '06:donate',
-      '07:events-competitions',
-      '08:volunteer',
-      '09:member-portal',
-      '10:published-works',
-      '11:courses',
-      '12:games-leaderboard',
-      '13:fun-facts-suggestions',
+      '03:chapters',
+      '04:partnerships',
+      '05:donate',
+      '06:events-competitions',
+      '07:volunteer',
+      '08:member-portal',
+      '09:published-works',
+      '10:courses',
+      '11:games-leaderboard',
+      '12:fun-facts-suggestions',
+      '13:officer-portal',
     ]
   );
-  const reachMapIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'reach-map');
   const officerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'officer-portal');
-  const eventsIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'events-competitions');
   const volunteerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'volunteer');
   const memberPortalIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'member-portal');
-  assert.ok(reachMapIdx >= 0);
-  assert.equal(officerIdx, reachMapIdx + 1);
-  assert.ok(officerIdx < eventsIdx);
+  assert.equal(officerIdx, ORDERED_TOC_SECTIONS.length - 1);
   assert.equal(memberPortalIdx, volunteerIdx + 1);
   const suggestionsSec = officerSections.find((s) => s.id === 'fun-facts-suggestions');
   assert.equal(suggestionsSec?.label, 'Fun Facts & Suggestions');

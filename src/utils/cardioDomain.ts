@@ -7,6 +7,7 @@ import type {
   GeographicReachSummary,
   HourCategory,
   HourLog,
+  LocationScopeOption,
   MemberLocationRow,
   MemberProfile,
   MonthlyMemberReport,
@@ -26,7 +27,7 @@ export const FOUNDER_ADMIN_EMAILS = [
   'pari.desaii18@gmail.com',
   'allheartsunited_official@gmail.com',
   'allheartsunited.official@gmail.com',
-  'rithvik.shabari09@gmail.com',
+  'nickdesail@gmail.com',
 ] as const;
 
 export function isFounderAdminEmail(email?: string | null): boolean {
@@ -276,6 +277,18 @@ export function normalizeStateName(raw: string): string {
     .join(' ');
 }
 
+export const US_STATE_OPTIONS: Array<{ code: string; name: string }> = Object.entries(
+  US_STATE_ABBREVS
+)
+  .map(([name, code]) => ({
+    code,
+    name: name
+      .split(/\s+/)
+      .map((w) => (w === 'of' ? 'of' : w[0].toUpperCase() + w.slice(1)))
+      .join(' '),
+  }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 export interface ParsedLocation {
   valid: boolean;
   city: string;
@@ -285,12 +298,103 @@ export interface ParsedLocation {
   error?: string;
 }
 
+export function buildScopedLocation(params: {
+  scope: LocationScopeOption;
+  city: string;
+  state?: string;
+  country?: string;
+}): ParsedLocation {
+  const city = String(params.city || '').trim().slice(0, 60);
+  if (city.length < 1) {
+    return {
+      valid: false,
+      city: '',
+      state: '',
+      country: '',
+      formatted: '',
+      error: 'Please enter your City.',
+    };
+  }
+
+  if (params.scope === 'us') {
+    const normState = normalizeStateName(params.state || '').slice(0, 60);
+    if (!normState || !/^[A-Z]{2}$/.test(normState)) {
+      return {
+        valid: false,
+        city: '',
+        state: '',
+        country: '',
+        formatted: '',
+        error: 'Please select your U.S. State.',
+      };
+    }
+    return {
+      valid: true,
+      city,
+      state: normState,
+      country: 'USA',
+      formatted: `${city}, ${normState}, USA`.slice(0, 140),
+    };
+  }
+
+  const rawCountry = String(params.country || '').trim();
+  const normCountry = normalizeCountryName(rawCountry).slice(0, 60);
+  if (!normCountry || normCountry.length < 2) {
+    return {
+      valid: false,
+      city: '',
+      state: '',
+      country: '',
+      formatted: '',
+      error: 'Please enter your Country.',
+    };
+  }
+  if (normCountry === 'USA') {
+    return {
+      valid: false,
+      city: '',
+      state: '',
+      country: '',
+      formatted: '',
+      error: 'For locations inside the United States, select "United States" above.',
+    };
+  }
+  const cleanRegion = String(params.state || '').trim().slice(0, 60);
+  const formatted = cleanRegion
+    ? `${city}, ${cleanRegion}, ${normCountry}`.slice(0, 140)
+    : `${city}, ${normCountry}`.slice(0, 140);
+  return {
+    valid: true,
+    city,
+    state: cleanRegion,
+    country: normCountry,
+    formatted,
+  };
+}
+
 export function parseLocationString(rawLocation: string): ParsedLocation {
   const trimmed = String(rawLocation || '').trim();
   const parts = trimmed
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
+
+  if (parts.length === 2) {
+    const city = parts[0].slice(0, 60);
+    const secondLower = parts[1].toLowerCase();
+    if (secondLower in COUNTRY_ALIASES) {
+      const country = normalizeCountryName(parts[1]).slice(0, 60);
+      if (city && country && country !== 'USA') {
+        return {
+          valid: true,
+          city,
+          state: '',
+          country,
+          formatted: `${city}, ${country}`.slice(0, 140),
+        };
+      }
+    }
+  }
 
   if (parts.length < 3) {
     return {
@@ -299,7 +403,7 @@ export function parseLocationString(rawLocation: string): ParsedLocation {
       state: '',
       country: '',
       formatted: '',
-      error: 'Please enter location in City, State, Country format (e.g. Dallas, TX, United States).',
+      error: 'Please enter location in City, State, Country format (e.g. Dallas, TX, United States) or City, Country outside the U.S.',
     };
   }
 

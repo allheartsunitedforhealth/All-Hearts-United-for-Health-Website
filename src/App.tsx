@@ -813,7 +813,6 @@ export default function App() {
 
       <main className="flex-1">
         {(() => {
-          const offset = isOfficer ? 1 : 0;
           const fmtSec = (n: number) => String(n).padStart(2, '0');
           return (
             <>
@@ -843,20 +842,8 @@ export default function App() {
                 onJoinToday={() => openAuthModal('signup')}
               />
 
-              {/* Officer Portal placed right below the Reach Map (Strictly hidden from public visitors & non-officer members) */}
-              {isOfficer && (
-                <OfficerPortalSection
-                  sectionNumber="03"
-                  currentUser={currentUser}
-                  onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
-                  onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
-                  onOpenEmailExplorer={() => setShowEmailExplorerModal(true)}
-                  onCatalogUpdated={loadPublicCatalog}
-                />
-              )}
-
               <ChaptersSection
-                sectionNumber={fmtSec(3 + offset)}
+                sectionNumber={fmtSec(3)}
                 chapters={chapters}
                 onSubmitChapter={async (input) => {
                   const res = await submitChapterApplication(input);
@@ -867,15 +854,15 @@ export default function App() {
               />
 
               <PartnershipsAndDonateSection
-                partnershipsNumber={fmtSec(4 + offset)}
-                donateNumber={fmtSec(5 + offset)}
+                partnershipsNumber={fmtSec(4)}
+                donateNumber={fmtSec(5)}
                 onSubmitPartnership={(input) => submitPartnershipRequest(input)}
               />
 
               {/* Events & Competitions */}
               <div id="events-competitions" className="scroll-mt-36">
                 <UpcomingEventsSection
-                  sectionNumber={fmtSec(6 + offset)}
+                  sectionNumber={fmtSec(6)}
                   events={upcomingEvents}
                   currentUser={currentUser}
                   isAdmin={canManageEvents}
@@ -900,7 +887,7 @@ export default function App() {
               {/* Volunteer Hub: Opportunities, Tutorials, Sign-Up & Service Hours Together */}
               <div id="volunteer-hub" className="scroll-mt-28">
                 <VolunteerSlideSection
-                  sectionNumber={fmtSec(7 + offset)}
+                  sectionNumber={fmtSec(7)}
                   tracks={tracks}
                   user={currentUser}
                   isAdmin={isAdmin}
@@ -924,7 +911,7 @@ export default function App() {
                 />
 
                 <MemberHoursPortal
-                  sectionNumber={fmtSec(8 + offset)}
+                  sectionNumber={fmtSec(8)}
                   user={currentUser}
                   profile={profile}
                   isAdmin={isAdmin}
@@ -948,7 +935,7 @@ export default function App() {
               {/* Published Research & Learning Resources */}
               <div id="research-submissions" className="scroll-mt-28">
                 <PublishedWorksSection
-                  sectionNumber={fmtSec(9 + offset)}
+                  sectionNumber={fmtSec(9)}
                   works={publishedWorks}
                   isAdmin={canUnpublishWorks}
                   onUnpublish={async (workId) => {
@@ -958,7 +945,7 @@ export default function App() {
                 />
 
                 <CoursesSection
-                  sectionNumber={fmtSec(10 + offset)}
+                  sectionNumber={fmtSec(10)}
                   courses={courses}
                   isAdmin={isAdmin}
                   onSaveCourse={handleSaveCourse}
@@ -969,7 +956,7 @@ export default function App() {
               {/* Games & Leaderboard */}
               <div id="games-leaderboard" className="scroll-mt-36">
                 <GamesLeaderboardSection
-                  sectionNumber={fmtSec(11 + offset)}
+                  sectionNumber={fmtSec(11)}
                   currentUser={currentUser}
                 />
               </div>
@@ -977,7 +964,7 @@ export default function App() {
               {/* Fun Facts & Suggestions */}
               <div id="fun-facts-suggestions" className="scroll-mt-36">
                 <SuggestionsSection
-                  sectionNumber={fmtSec(12 + offset)}
+                  sectionNumber={fmtSec(12)}
                   user={currentUser}
                   onSubmitSuggestion={(input: {
                     authorName: string;
@@ -994,6 +981,18 @@ export default function App() {
                   }
                 />
               </div>
+
+              {/* Officer Portal placed as the last section (Strictly hidden from public visitors & non-officer members) */}
+              {isOfficer && (
+                <OfficerPortalSection
+                  sectionNumber={fmtSec(13)}
+                  currentUser={currentUser}
+                  onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
+                  onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
+                  onOpenEmailExplorer={() => setShowEmailExplorerModal(true)}
+                  onCatalogUpdated={loadPublicCatalog}
+                />
+              )}
             </>
           );
         })()}
@@ -1020,11 +1019,6 @@ export default function App() {
                 <a href="#reach-map" className="hover:text-[#1D1716]">
                   Reach Map
                 </a>
-                {isOfficer && (
-                  <a href="#officer-portal" className="hover:text-[#1D1716]">
-                    Officer Portal
-                  </a>
-                )}
                 <a href="#chapters" className="hover:text-[#1D1716]">
                   Start a Chapter
                 </a>
@@ -1055,6 +1049,11 @@ export default function App() {
                 <a href="#fun-facts-suggestions" className="hover:text-[#1D1716]">
                   Fun Facts &amp; Suggestions
                 </a>
+                {isOfficer && (
+                  <a href="#officer-portal" className="hover:text-[#1D1716]">
+                    Officer Portal
+                  </a>
+                )}
               </div>
 
               <div className="w-full sm:w-auto rounded-xl bg-[#FDF9F6] border border-[#EBD8CE] px-3.5 py-2.5 space-y-2 text-left sm:text-right">

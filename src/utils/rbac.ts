@@ -25,10 +25,17 @@ export const DEFAULT_OFFICER_ROSTER: OfficerAccountConfig[] = [
     ],
   },
   {
+    id: 'officer_nick',
+    name: 'Kaushik Desai',
+    roleTitle: 'Main Executive Board Director & Legal Spokesman',
+    accessRole: 'executive_admin',
+    emails: ['nickdesail@gmail.com'],
+  },
+  {
     id: 'officer_rithvik',
     name: 'Rithvik Shabari',
-    roleTitle: 'Vice President & Executive Admin',
-    accessRole: 'executive_admin',
+    roleTitle: 'Vice President',
+    accessRole: 'vice_president',
     emails: ['rithvik.shabari09@gmail.com'],
   },
   {
@@ -88,6 +95,7 @@ export function resolveOfficerRole(
 export function isAnyOfficerRole(role?: OfficerRole | null): boolean {
   return (
     role === 'executive_admin' ||
+    role === 'vice_president' ||
     role === 'research_publisher' ||
     role === 'volunteer_coordinator'
   );
@@ -106,23 +114,40 @@ export function canAccessFunFactPortal(role: OfficerRole): boolean {
 }
 
 export function canReviewVolunteerHours(role: OfficerRole): boolean {
-  return role === 'executive_admin' || role === 'volunteer_coordinator';
+  return (
+    role === 'executive_admin' ||
+    role === 'vice_president' ||
+    role === 'volunteer_coordinator'
+  );
 }
 
 export function canReviewSuggestions(role: OfficerRole): boolean {
   return (
     role === 'executive_admin' ||
+    role === 'vice_president' ||
     role === 'volunteer_coordinator' ||
     role === 'research_publisher'
   );
 }
 
 export function canManageEventAttendance(role: OfficerRole): boolean {
-  return role === 'executive_admin' || role === 'volunteer_coordinator';
+  return (
+    role === 'executive_admin' ||
+    role === 'vice_president' ||
+    role === 'volunteer_coordinator'
+  );
 }
 
 export function canCreateOrManageEvents(role: OfficerRole): boolean {
   return isAnyOfficerRole(role);
+}
+
+export function canViewMemberDirectory(role: OfficerRole): boolean {
+  return (
+    role === 'executive_admin' ||
+    role === 'research_publisher' ||
+    role === 'volunteer_coordinator'
+  );
 }
 
 export function canReviewSubmissionCategory(
@@ -133,7 +158,7 @@ export function canReviewSubmissionCategory(
   if (isResearchReviewCategory(category)) {
     return role === 'research_publisher';
   }
-  return role === 'volunteer_coordinator';
+  return role === 'volunteer_coordinator' || role === 'vice_president';
 }
 
 export function canReviewSuggestionCategory(
@@ -143,6 +168,9 @@ export function canReviewSuggestionCategory(
   if (role === 'executive_admin') return true;
   if (role === 'research_publisher') {
     return category === 'Research-Backed Fun Fact';
+  }
+  if (role === 'vice_president') {
+    return category !== 'Research-Backed Fun Fact';
   }
   if (role === 'volunteer_coordinator') {
     return true;
@@ -154,6 +182,8 @@ export function getOfficerRoleDisplayLabel(role: OfficerRole): string {
   switch (role) {
     case 'executive_admin':
       return 'Executive Admin';
+    case 'vice_president':
+      return 'Vice President';
     case 'research_publisher':
       return 'Publishing & Research Lead';
     case 'volunteer_coordinator':

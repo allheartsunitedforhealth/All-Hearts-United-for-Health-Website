@@ -86,6 +86,15 @@ const RAW_PRE_REGISTERED_TUPLES: RawSeedTuple[] = [
     roleOrTrack: 'Founder & President',
   },
   {
+    id: 'pre_off_nick_desai',
+    fullName: 'Kaushik Desai',
+    email: 'nickdesail@gmail.com',
+    location: 'Allen, TX, USA',
+    state: 'TX',
+    country: 'USA',
+    roleOrTrack: 'Main Executive Board Director & Legal Spokesman',
+  },
+  {
     id: 'pre_off_rithvik_shabari',
     fullName: 'Rithvik Shabari',
     email: 'rithvik.shabari09@gmail.com',

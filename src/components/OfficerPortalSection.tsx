@@ -8,7 +8,10 @@ import {
   Clock,
   Copy,
   Download,
+  ExternalLink,
   FileCheck2,
+  FileSpreadsheet,
+  Globe,
   Image as ImageIcon,
   KeyRound,
   Lightbulb,
@@ -21,6 +24,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   UserCheck,
   Users,
   XCircle,
@@ -32,6 +36,8 @@ import type {
   AppSessionUser,
   CommunitySuggestion,
   EventTypeTag,
+  GoogleFormResponseRecord,
+  GoogleFormSyncStatus,
   HourLog,
   MemberTrack,
   OfficerMemberContact,
@@ -40,11 +46,15 @@ import type {
 } from '../types';
 import type { AdminTab } from './OrganizerHubModal';
 import { EditUserModal, type EditableUserDraft } from './EditUserModal';
+import { MonthlyTrafficForecastChart } from './MonthlyTrafficForecastChart';
 import {
   decideSuggestionViaOfficer,
   deleteUpcomingEvent,
   fetchAdminMemberAccounts,
+  fetchGoogleFormResponsesAdmin,
+  fetchLiveOfficerAnalytics,
   fetchOfficerDashboardData,
+  mergeExecutiveAnalytics,
   notifyVolunteersForEvent,
   type OfficerDashboardPayload,
   promoteFunFactViaOfficer,
@@ -56,6 +66,8 @@ import {
   sendFounderTestEmail,
   type FounderTestEmailTemplateType,
   submitOfficerReviewDecision,
+  subscribeLiveVisitorAnalytics,
+  syncGoogleFormAdmin,
   unpublishWorkViaOfficer,
   updateEventAttendanceViaOfficer,
   updateOfficerRosterViaAdmin,
@@ -64,6 +76,7 @@ import {
 import {
   clearCachedGmailAccessToken,
   connectGoogleWithGmail,
+  connectGoogleWithWorkspace,
   getCachedGmailAccessToken,
 } from '../firebase';
 import { sendEmailViaConnectedGmail } from '../utils/gmailClient';
@@ -76,6 +89,10 @@ import {
 } from '../utils/cardioDomain';
 import { EMAIL_TEMPLATE_CATALOG } from '../utils/emailTemplates';
 import { FUN_FACT_BANK_SIZE } from '../data/funFactBank';
+import {
+  DEFAULT_GOOGLE_FORM_VIEW_URL,
+  filterGoogleFormResponses,
+} from '../utils/googleFormsSync';
 
 interface OfficerPortalSectionProps {
   sectionNumber?: string;
@@ -115,6 +132,8 @@ function formatSignupSourceLabel(source?: string): string {
       return 'Direct Sign Up';
     case 'volunteer_signup':
       return 'Volunteer Form Sign-Up';
+    case 'google_form':
+      return 'Google Form Sync';
     case 'chapter_application':
       return 'Chapter Application';
     case 'event_rsvp':
@@ -185,13 +204,25 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const [gmailToken, setGmailToken] = useState<string | null>(() => getCachedGmailAccessToken());
   const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string | null>(null);
   const [gmailConnecting, setGmailConnecting] = useState(false);
-  const [gmailTo, setGmailTo] = useState('rithvik.shabari09@gmail.com');
+  const [gmailTo, setGmailTo] = useState('nickdesail@gmail.com');
   const [gmailSubject, setGmailSubject] = useState('All Hearts United Executive Update');
   const [gmailBody, setGmailBody] = useState(
     'Hello Team,\n\nSharing our latest All Hearts United for Health executive highlights, volunteer impact metrics, and upcoming community initiatives.\n\nWarm regards,\nAll Hearts United Leadership'
   );
   const [showGmailConfirmModal, setShowGmailConfirmModal] = useState(false);
   const [gmailSending, setGmailSending] = useState(false);
+
+  // Executive Admin: Google Form Sign-Up Sync (Chromebook Bypass + Past & Live Responses)
+  const [formStatus, setFormStatus] = useState<GoogleFormSyncStatus | null>(null);
+  const [formResponses, setFormResponses] = useState<GoogleFormResponseRecord[]>([]);
+  const [formUrlInput, setFormUrlInput] = useState(DEFAULT_GOOGLE_FORM_VIEW_URL);
+  const [formSyncBusy, setFormSyncBusy] = useState(false);
+  const [formScopeFilter, setFormScopeFilter] = useState<'all' | 'us' | 'international' | 'unknown'>('all');
+  const [formActivityFilter, setFormActivityFilter] = useState('all');
+  const [formSearchQuery, setFormSearchQuery] = useState('');
+  const [showCsvBackup, setShowCsvBackup] = useState(false);
+  const [csvPasteDraft, setCsvPasteDraft] = useState('');
+  const [showWebhookHelp, setShowWebhookHelp] = useState(false);
 
   // All-Officer Event Builder & Event Idea Adoption State
   const [evtEditingId, setEvtEditingId] = useState<string | null>(null);
@@ -227,6 +258,9 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     previewSubject: string;
     previewText: string;
   } | null>(null);
+  const [liveAnalyticsConnected, setLiveAnalyticsConnected] = useState(false);
+  const [liveAnalyticsUpdatedAt, setLiveAnalyticsUpdatedAt] = useState('');
+  const [liveAnalyticsRefreshing, setLiveAnalyticsRefreshing] = useState(false);
 
   const isOfficer = Boolean(currentUser && isAnyOfficerRole(currentUser.role));
 
@@ -241,6 +275,15 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     try {
       const payload = await fetchOfficerDashboardData();
       setData(payload);
+      if (payload.googleFormStatus) {
+        setFormStatus(payload.googleFormStatus);
+        if (payload.googleFormStatus.viewUrl) {
+          setFormUrlInput(payload.googleFormStatus.viewUrl);
+        }
+      }
+      if (Array.isArray(payload.googleFormResponses)) {
+        setFormResponses(payload.googleFormResponses);
+      }
 
       const drafts: Record<string, string> = {};
       for (const entry of payload.roster) {
@@ -252,7 +295,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
       setActiveTab((prev) => {
         if (prev === 'executive' && payload.capabilities.canAccessExecutiveAdmin) return 'executive';
         if (prev === 'events' && payload.capabilities.canCreateOrManageEvents) return 'events';
-        if (prev === 'directory') return 'directory';
+        if (prev === 'directory' && (payload.capabilities.canViewMemberDirectory ?? true)) return 'directory';
         if (prev === 'emails') return 'emails';
         if (prev === 'research' && payload.capabilities.canAccessResearchPublishing) return 'research';
         if (prev === 'fun_facts' && payload.capabilities.canAccessFunFactPortal) return 'fun_facts';
@@ -300,6 +343,78 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
       void loadMemberAccounts(accountSearch);
     }
   }, [activeTab, data?.capabilities.canAccessExecutiveAdmin, loadMemberAccounts, accountSearch]);
+
+  const canWatchLiveAnalytics =
+    activeTab === 'executive' && Boolean(data?.capabilities.canAccessExecutiveAdmin);
+
+  const handleRefreshLiveAnalytics = useCallback(async () => {
+    if (!canWatchLiveAnalytics) return;
+    setLiveAnalyticsRefreshing(true);
+    try {
+      const latest = await fetchLiveOfficerAnalytics();
+      if (latest) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                analytics: mergeExecutiveAnalytics(prev.analytics, latest),
+              }
+            : prev
+        );
+        setLiveAnalyticsUpdatedAt(
+          new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        );
+      }
+    } finally {
+      setLiveAnalyticsRefreshing(false);
+    }
+  }, [canWatchLiveAnalytics]);
+
+  useEffect(() => {
+    if (!canWatchLiveAnalytics) {
+      setLiveAnalyticsConnected(false);
+      return;
+    }
+
+    setLiveAnalyticsUpdatedAt(
+      new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    );
+
+    const unsubscribe = subscribeLiveVisitorAnalytics(
+      (cloudLatest) => {
+        setLiveAnalyticsConnected(true);
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                analytics: mergeExecutiveAnalytics(prev.analytics, cloudLatest),
+              }
+            : prev
+        );
+        setLiveAnalyticsUpdatedAt(
+          new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+      },
+      () => {
+        setLiveAnalyticsConnected(false);
+      }
+    );
+
+    const onLocalVisitRecorded = () => {
+      void handleRefreshLiveAnalytics();
+    };
+    window.addEventListener('ahu:visitor-recorded', onLocalVisitRecorded);
+    void handleRefreshLiveAnalytics();
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('ahu:visitor-recorded', onLocalVisitRecorded);
+    };
+  }, [canWatchLiveAnalytics, handleRefreshLiveAnalytics]);
 
   useEffect(() => {
     const token = getCachedGmailAccessToken();
@@ -635,6 +750,97 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
       setStatusMessage(msg);
     } finally {
       setGmailSending(false);
+    }
+  };
+
+  const handleRefreshGoogleFormResponses = async () => {
+    setFormSyncBusy(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetchGoogleFormResponsesAdmin();
+      setFormStatus(res.status);
+      setFormResponses(res.responses);
+      setStatusMessage(`Loaded ${res.responses.length} synced Google Form response(s).`);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Unable to refresh Google Form responses.');
+    } finally {
+      setFormSyncBusy(false);
+    }
+  };
+
+  const handleSyncGoogleFormOAuth = async () => {
+    setFormSyncBusy(true);
+    setStatusMessage(null);
+    try {
+      let token = gmailToken || getCachedGmailAccessToken();
+      if (!token) {
+        const connected = await connectGoogleWithWorkspace();
+        token = connected.accessToken;
+        setGmailToken(token);
+        setGmailConnectedEmail(connected.user.email || 'Google Account');
+      }
+      const res = await syncGoogleFormAdmin({
+        formUrlOrId: formUrlInput.trim() || DEFAULT_GOOGLE_FORM_VIEW_URL,
+        googleAccessToken: token,
+      });
+      setFormStatus(res.status);
+      setFormResponses(res.responses);
+      setStatusMessage(
+        `Synced Google Form! Added ${res.addedCount} new, updated ${res.updatedCount}, and created/linked ${res.accountsCreatedCount} website member account(s).`
+      );
+      await Promise.all([loadPortal(), loadMemberAccounts(accountSearch)]);
+      await onCatalogUpdated?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Form API sync failed.';
+      if (/401|403|unauthorized|scope|permission|credentials/i.test(msg)) {
+        clearCachedGmailAccessToken();
+        setGmailToken(null);
+      }
+      setStatusMessage(msg);
+    } finally {
+      setFormSyncBusy(false);
+    }
+  };
+
+  const handleImportGoogleFormCsv = async (rawCsvText?: string) => {
+    const csvToSync = (rawCsvText ?? csvPasteDraft).trim();
+    if (!csvToSync) {
+      setStatusMessage('Please paste exported Google Form / Google Sheets CSV data or upload a .csv file.');
+      return;
+    }
+    setFormSyncBusy(true);
+    setStatusMessage(null);
+    try {
+      const res = await syncGoogleFormAdmin({
+        formUrlOrId: formUrlInput.trim() || DEFAULT_GOOGLE_FORM_VIEW_URL,
+        csvText: csvToSync,
+      });
+      setFormStatus(res.status);
+      setFormResponses(res.responses);
+      setCsvPasteDraft('');
+      setShowCsvBackup(false);
+      setStatusMessage(
+        `Imported CSV! Added ${res.addedCount} new, updated ${res.updatedCount}, and created/linked ${res.accountsCreatedCount} website member account(s).`
+      );
+      await Promise.all([loadPortal(), loadMemberAccounts(accountSearch)]);
+      await onCatalogUpdated?.();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Unable to import Google Form CSV.');
+    } finally {
+      setFormSyncBusy(false);
+    }
+  };
+
+  const handleUploadGoogleFormCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await handleImportGoogleFormCsv(text);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Could not read CSV file.');
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -1120,19 +1326,21 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    data-testid="officer-tab-directory"
-                    onClick={() => setActiveTab('directory')}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border ${
-                      activeTab === 'directory'
-                        ? 'bg-[#801824] text-white border-[#801824]'
-                        : 'bg-white text-[#1D1716] border-[#EBD8CE] hover:bg-[#FDF2EC]'
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>Member Emails ({allContacts.length})</span>
-                  </button>
+                  {(data.capabilities.canViewMemberDirectory ?? true) && (
+                    <button
+                      type="button"
+                      data-testid="officer-tab-directory"
+                      onClick={() => setActiveTab('directory')}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border ${
+                        activeTab === 'directory'
+                          ? 'bg-[#801824] text-white border-[#801824]'
+                          : 'bg-white text-[#1D1716] border-[#EBD8CE] hover:bg-[#FDF2EC]'
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Member Emails ({allContacts.length})</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2369,8 +2577,8 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                   </div>
                 )}
 
-                {/* TAB: MEMBER EMAILS & OUTREACH DIRECTORY (All Officers) */}
-                {activeTab === 'directory' && (
+                {/* TAB: MEMBER EMAILS & OUTREACH DIRECTORY (Restricted from non-exec VP) */}
+                {activeTab === 'directory' && (data.capabilities.canViewMemberDirectory ?? true) && (
                   <div
                     data-testid="officer-member-emails-directory"
                     className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-4"
@@ -2524,7 +2732,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                   </div>
                 )}
 
-                {/* TAB: EXECUTIVE ADMIN (Rithvik & Pari) */}
+                {/* TAB: EXECUTIVE ADMIN (Pari & Kaushik Desai — Executive Board Director / Legal Spokesman) */}
                 {activeTab === 'executive' && data.capabilities.canAccessExecutiveAdmin && (
                   <div className="space-y-6">
                     {/* Visitor, Lifetime & Anonymous Retention Stats */}
@@ -2582,7 +2790,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                               <span>
                                 {actionBusyId === 'send_biweekly'
                                   ? 'Sending Biweekly Report...'
-                                  : 'Send Biweekly Report to Rithvik & Pari'}
+                                  : 'Send Biweekly Report to Exec Board & President'}
                               </span>
                             </button>
                           </div>
@@ -2753,89 +2961,405 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                             )}
                           </div>
 
-                          <div className="lg:col-span-8 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2 flex flex-col justify-between">
-                            {analyticsScope === 'lifetime' ? (
-                              <>
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <p className="text-xs font-semibold text-[#1D1716]">
-                                    Lifetime Monthly Views &amp; Unique Visitors
-                                  </p>
-                                  <span className="text-[11px] font-mono text-[#5E514C]">
-                                    {data.analytics.monthlyTrend.length}{' '}
-                                    {data.analytics.monthlyTrend.length === 1 ? 'month' : 'months'} recorded
-                                  </span>
-                                </div>
-                                {data.analytics.monthlyTrend.length === 0 ? (
-                                  <p className="text-xs text-[#5E514C] py-8 text-center">
-                                    Monthly lifetime bars appear as visitor traffic is recorded.
-                                  </p>
-                                ) : (
-                                  <div className="flex items-end gap-2 h-36 pt-3 overflow-x-auto">
-                                    {(() => {
-                                      const maxViews = Math.max(
-                                        1,
-                                        ...data.analytics.monthlyTrend.map((m) => m.views)
-                                      );
-                                      return data.analytics.monthlyTrend.map((pt) => {
-                                        const hPct = Math.max(8, Math.round((pt.views / maxViews) * 100));
-                                        return (
-                                          <div
-                                            key={pt.month}
-                                            className="flex-1 min-w-[44px] flex flex-col items-center gap-1"
-                                          >
-                                            <span className="text-[10px] font-mono text-[#5E514C]">
-                                              {pt.views}
-                                            </span>
-                                            <div
-                                              title={`${pt.month}: ${pt.views} views (${pt.uniqueVisitors} unique · ${pt.anonymousVisitors} non-signed-in, ${pt.signedInVisitors} signed-in)`}
-                                              className="w-full max-w-[48px] bg-[#801824]/85 rounded-t"
-                                              style={{ height: `${hPct}%` }}
-                                            />
-                                            <span className="text-[10px] font-mono text-[#5E514C] truncate w-full text-center">
-                                              {pt.month}
-                                            </span>
-                                          </div>
-                                        );
-                                      });
-                                    })()}
-                                  </div>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                <p className="text-xs font-semibold text-[#1D1716]">
-                                  14-Day Daily Views &amp; Anonymous Visitors Trend
-                                </p>
-                                <div className="flex items-end gap-1.5 h-36 pt-3">
-                                  {(() => {
-                                    const maxViews = Math.max(
-                                      1,
-                                      ...data.analytics.dailyTrend.map((d) => d.views)
+                          {analyticsScope === 'lifetime' ? (
+                            <MonthlyTrafficForecastChart
+                              analytics={data.analytics}
+                              isLiveConnected={liveAnalyticsConnected}
+                              lastUpdatedLabel={liveAnalyticsUpdatedAt}
+                              isRefreshing={liveAnalyticsRefreshing}
+                              onRefreshLive={() => void handleRefreshLiveAnalytics()}
+                            />
+                          ) : (
+                            <div className="lg:col-span-8 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4 space-y-2 flex flex-col justify-between">
+                              <p className="text-xs font-semibold text-[#1D1716]">
+                                14-Day Daily Views &amp; Anonymous Visitors Trend
+                              </p>
+                              <div className="flex items-end gap-1.5 h-36 pt-3">
+                                {(() => {
+                                  const maxViews = Math.max(
+                                    1,
+                                    ...data.analytics.dailyTrend.map((d) => d.views)
+                                  );
+                                  return data.analytics.dailyTrend.map((pt) => {
+                                    const hPct = Math.max(6, Math.round((pt.views / maxViews) * 100));
+                                    return (
+                                      <div key={pt.date} className="flex-1 flex flex-col items-center gap-1 min-w-0">
+                                        <span className="text-[9px] font-mono text-[#5E514C]">{pt.views}</span>
+                                        <div
+                                          title={`${pt.date}: ${pt.views} views (${pt.anonymousVisitors} non-signed-in, ${pt.signedInVisitors} signed-in)`}
+                                          className="w-full bg-[#C93262]/85 rounded-t"
+                                          style={{ height: `${hPct}%` }}
+                                        />
+                                        <span className="text-[9px] font-mono text-[#5E514C] truncate w-full text-center">
+                                          {pt.date.slice(5)}
+                                        </span>
+                                      </div>
                                     );
-                                    return data.analytics.dailyTrend.map((pt) => {
-                                      const hPct = Math.max(6, Math.round((pt.views / maxViews) * 100));
-                                      return (
-                                        <div key={pt.date} className="flex-1 flex flex-col items-center gap-1 min-w-0">
-                                          <span className="text-[9px] font-mono text-[#5E514C]">{pt.views}</span>
-                                          <div
-                                            title={`${pt.date}: ${pt.views} views (${pt.anonymousVisitors} non-signed-in, ${pt.signedInVisitors} signed-in)`}
-                                            className="w-full bg-[#C93262]/85 rounded-t"
-                                            style={{ height: `${hPct}%` }}
-                                          />
-                                          <span className="text-[9px] font-mono text-[#5E514C] truncate w-full text-center">
-                                            {pt.date.slice(5)}
-                                          </span>
-                                        </div>
-                                      );
-                                    });
-                                  })()}
-                                </div>
-                              </>
-                            )}
-                          </div>
+                                  });
+                                })()}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}
+
+                    {/* Executive Admin: Google Form Sign-Up Sync (Past & Live Responses · Chromebook Bypass) */}
+                    {(() => {
+                      const usCount = formResponses.filter((r) => r.locationScope === 'us').length;
+                      const intlCount = formResponses.filter((r) => r.locationScope === 'international').length;
+                      const accountsReadyCount = formResponses.filter((r) => r.accountCreatedOrLinked).length;
+                      const distinctFormActivities = Array.from(
+                        new Set(formResponses.flatMap((r) => r.selectedActivities || []).filter(Boolean))
+                      ).sort((a, b) => a.localeCompare(b));
+                      const filteredFormRows = filterGoogleFormResponses(formResponses, {
+                        scope: formScopeFilter,
+                        activity: formActivityFilter,
+                        search: formSearchQuery,
+                      });
+                      const webhookEndpoint =
+                        typeof window !== 'undefined'
+                          ? `${window.location.origin}/api/webhooks/google-form`
+                          : 'https://YOUR-SITE-URL/api/webhooks/google-form';
+                      const appsScriptSnippet = [
+                        'function onFormSubmit(e) {',
+                        '  var response = e.response;',
+                        '  var itemResponses = response.getItemResponses();',
+                        '  var answers = {};',
+                        '  for (var i = 0; i < itemResponses.length; i++) {',
+                        '    var item = itemResponses[i].getItem().getTitle();',
+                        '    var val = itemResponses[i].getResponse();',
+                        '    answers[item] = Array.isArray(val) ? val.join(", ") : String(val || "");',
+                        '  }',
+                        '  UrlFetchApp.fetch(' + JSON.stringify(webhookEndpoint) + ', {',
+                        '    method: "post",',
+                        '    contentType: "application/json",',
+                        '    headers: { "X-Webhook-Secret": "YOUR_GOOGLE_FORM_WEBHOOK_SECRET" },',
+                        '    payload: JSON.stringify({',
+                        '      formId: e.source.getId(),',
+                        '      responseId: response.getId(),',
+                        '      respondentEmail: response.getRespondentEmail(),',
+                        '      submittedAtIso: response.getTimestamp().toISOString(),',
+                        '      answers: answers',
+                        '    }),',
+                        '    muteHttpExceptions: true',
+                        '  });',
+                        '}',
+                      ].join('\n');
+
+                      return (
+                        <div
+                          data-testid="executive-google-form-sync"
+                          className="bg-white border border-[#EBD8CE] rounded-2xl p-5 sm:p-6 space-y-4"
+                        >
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                            <div>
+                              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#801824]">
+                                <FileSpreadsheet className="w-4 h-4" />
+                                <span>Google Form Sync · Chromebook Sign-Up Bridge</span>
+                              </div>
+                              <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#1D1716] mt-1">
+                                Official Google Form Responses &amp; Auto Member Accounts
+                              </h3>
+                              <p className="text-xs text-[#5E514C]">
+                                Review all past and incoming Google Form responses, filter by United States vs Outside the U.S., and ensure every respondent automatically gets an active account on this website.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <a
+                                href={formUrlInput || DEFAULT_GOOGLE_FORM_VIEW_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5 text-[#801824]" />
+                                <span>Open Form</span>
+                              </a>
+                              <button
+                                type="button"
+                                disabled={formSyncBusy}
+                                onClick={() => void handleRefreshGoogleFormResponses()}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC] disabled:opacity-60"
+                              >
+                                <RefreshCw className={`w-3.5 h-3.5 text-[#801824] ${formSyncBusy ? 'animate-spin' : ''}`} />
+                                <span>Refresh Saved</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={formSyncBusy}
+                                onClick={() => void handleSyncGoogleFormOAuth()}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                              >
+                                <Globe className="w-3.5 h-3.5" />
+                                <span>
+                                  {formSyncBusy
+                                    ? 'Syncing Google Form...'
+                                    : 'Connect Google & Sync All Past + New'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                            <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                              <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Total Synced Responses</p>
+                              <p className="font-mono text-lg font-semibold text-[#1D1716] mt-0.5 tabular-nums">
+                                {formResponses.length}
+                              </p>
+                            </div>
+                            <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                              <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">United States</p>
+                              <p className="font-mono text-lg font-semibold text-[#801824] mt-0.5 tabular-nums">
+                                {usCount}
+                              </p>
+                            </div>
+                            <div className="p-3 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]">
+                              <p className="text-[10px] uppercase tracking-wider text-[#5E514C]">Outside the U.S.</p>
+                              <p className="font-mono text-lg font-semibold text-[#C93262] mt-0.5 tabular-nums">
+                                {intlCount}
+                              </p>
+                            </div>
+                            <div className="p-3 rounded-xl bg-[#14532D]/8 border border-[#14532D]/20">
+                              <p className="text-[10px] uppercase tracking-wider text-[#14532D]">Website Accounts Created</p>
+                              <p className="font-mono text-lg font-semibold text-[#14532D] mt-0.5 tabular-nums">
+                                {accountsReadyCount}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col md:flex-row gap-2 items-stretch md:items-center">
+                            <input
+                              type="text"
+                              value={formUrlInput}
+                              onChange={(e) => setFormUrlInput(e.target.value)}
+                              placeholder="Google Form URL or Form ID"
+                              className="flex-1 px-3 py-2 text-xs font-mono bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setShowCsvBackup((prev) => !prev)}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+                              >
+                                <Upload className="w-3.5 h-3.5 text-[#801824]" />
+                                <span>{showCsvBackup ? 'Hide CSV Backup' : 'Import CSV Backup'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowWebhookHelp((prev) => !prev)}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[#EBD8CE] text-xs font-semibold text-[#1D1716] rounded-lg hover:bg-[#FDF2EC]"
+                              >
+                                <Sparkles className="w-3.5 h-3.5 text-[#801824]" />
+                                <span>{showWebhookHelp ? 'Hide Live Auto-Sync Setup' : 'Live Auto-Sync Apps Script'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {formStatus?.lastSyncedAtIso && (
+                            <p className="text-[11px] text-[#5E514C]">
+                              Last synced: <strong className="text-[#1D1716]">{formatJoinDateLabel(formStatus.lastSyncedAtIso)}</strong>
+                              {formStatus.formTitle ? ` · ${formStatus.formTitle}` : ''}
+                            </p>
+                          )}
+
+                          {showCsvBackup && (
+                            <div className="p-4 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE] space-y-3 text-xs">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <p className="font-semibold text-[#1D1716]">
+                                  Paste or Upload Exported Google Form / Google Sheets CSV
+                                </p>
+                                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#EBD8CE] rounded-lg font-semibold text-[#801824] cursor-pointer hover:bg-[#FDF2EC]">
+                                  <Upload className="w-3.5 h-3.5" />
+                                  <span>Upload .csv File</span>
+                                  <input
+                                    type="file"
+                                    accept=".csv,text/csv"
+                                    onChange={(e) => void handleUploadGoogleFormCsvFile(e)}
+                                    className="sr-only"
+                                  />
+                                </label>
+                              </div>
+                              <textarea
+                                rows={4}
+                                value={csvPasteDraft}
+                                onChange={(e) => setCsvPasteDraft(e.target.value)}
+                                placeholder={'Timestamp,Full Name,Email Address,United States or Outside the U.S.?,City,State / Province,Country,Activities\n2026-04-01,Jane Doe,jane@example.com,United States,Dallas,TX,United States,Digital Graphic Design'}
+                                className="w-full px-3 py-2 font-mono text-[11px] bg-white border border-[#EBD8CE] rounded-lg"
+                              />
+                              <button
+                                type="button"
+                                disabled={formSyncBusy}
+                                onClick={() => void handleImportGoogleFormCsv()}
+                                className="px-4 py-2 bg-[#801824] text-white font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                              >
+                                Import Past CSV Responses &amp; Create Accounts
+                              </button>
+                            </div>
+                          )}
+
+                          {showWebhookHelp && (
+                            <div className="p-4 rounded-xl bg-[#FFF5F8] border border-[#F5C6D6] space-y-2.5 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="font-semibold text-[#801824]">
+                                  Real-Time New Submission Auto-Sync (Google Apps Script Trigger)
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyText(
+                                      appsScriptSnippet,
+                                      'Copied Google Apps Script trigger to clipboard!'
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#EBD8CE] rounded-lg font-semibold text-[#1D1716] hover:bg-[#FDF2EC]"
+                                >
+                                  <Copy className="w-3.5 h-3.5 text-[#801824]" />
+                                  <span>Copy Apps Script</span>
+                                </button>
+                              </div>
+                              <p className="text-[11px] text-[#5E514C]">
+                                In your Google Form menu (&hellip; &rarr; <strong>Script editor</strong>), paste this function, replace <code className="font-mono">YOUR_GOOGLE_FORM_WEBHOOK_SECRET</code> with your server <code className="font-mono">GOOGLE_FORM_WEBHOOK_SECRET</code>, and add an <strong>On form submit</strong> trigger so new Chromebook submissions arrive immediately and create member accounts automatically.
+                              </p>
+                              <pre className="p-3 rounded-lg bg-white border border-[#EBD8CE] text-[10px] font-mono overflow-x-auto text-[#1D1716]">
+                                {appsScriptSnippet}
+                              </pre>
+                            </div>
+                          )}
+
+                          {/* Filter Controls for Synced Google Form Responses */}
+                          <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center justify-between pt-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div
+                                role="group"
+                                aria-label="Filter Google Form responses by region"
+                                className="inline-flex rounded-lg border border-[#EBD8CE] bg-[#FFF9F6] p-0.5 text-xs"
+                              >
+                                {(
+                                  [
+                                    ['all', 'All'],
+                                    ['us', 'United States'],
+                                    ['international', 'Outside the U.S.'],
+                                    ['unknown', 'Unspecified'],
+                                  ] as const
+                                ).map(([val, label]) => (
+                                  <button
+                                    key={val}
+                                    type="button"
+                                    onClick={() => setFormScopeFilter(val)}
+                                    className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors ${
+                                      formScopeFilter === val
+                                        ? 'bg-[#801824] text-white'
+                                        : 'text-[#5E514C] hover:text-[#1D1716]'
+                                    }`}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              <select
+                                value={formActivityFilter}
+                                onChange={(e) => setFormActivityFilter(e.target.value)}
+                                aria-label="Filter by activity"
+                                className="px-3 py-1.5 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                              >
+                                <option value="all">All Activities</option>
+                                {distinctFormActivities.map((act) => (
+                                  <option key={act} value={act}>
+                                    {act}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="relative flex-1 max-w-sm">
+                              <Search className="w-3.5 h-3.5 text-[#5E514C] absolute left-3 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={formSearchQuery}
+                                onChange={(e) => setFormSearchQuery(e.target.value)}
+                                placeholder="Filter name, email, city, state, country..."
+                                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                          </div>
+
+                          {filteredFormRows.length === 0 ? (
+                            <p className="text-xs text-[#5E514C] bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl p-4">
+                              {formResponses.length === 0
+                                ? 'No Google Form responses synced yet. Click "Connect Google & Sync All Past + New" or import a CSV backup to load past & new responses and auto-create website accounts.'
+                                : 'No synced Google Form responses match your current filter.'}
+                            </p>
+                          ) : (
+                            <div className="overflow-x-auto max-h-80 border border-[#EBD8CE] rounded-xl">
+                              <table className="w-full text-left border-collapse text-xs">
+                                <thead className="sticky top-0 bg-[#FFF9F6] border-b border-[#EBD8CE] text-[11px] uppercase text-[#5E514C]">
+                                  <tr>
+                                    <th className="py-2 px-3">Respondent</th>
+                                    <th className="py-2 px-3">Region &amp; Location</th>
+                                    <th className="py-2 px-3">Activities / Interests</th>
+                                    <th className="py-2 px-3">Submitted</th>
+                                    <th className="py-2 px-3">Website Account</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[#EBD8CE]">
+                                  {filteredFormRows.map((row) => (
+                                    <tr key={row.id} className="hover:bg-[#FFF9F6]/60">
+                                      <td className="py-2.5 px-3">
+                                        <p className="font-semibold text-[#1D1716]">{row.fullName}</p>
+                                        <a
+                                          href={`mailto:${row.email}`}
+                                          className="font-mono text-[11px] text-[#801824] underline underline-offset-2"
+                                        >
+                                          {row.email}
+                                        </a>
+                                      </td>
+                                      <td className="py-2.5 px-3">
+                                        <span
+                                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold mb-1 ${
+                                            row.locationScope === 'us'
+                                              ? 'bg-[#801824]/10 text-[#801824]'
+                                              : row.locationScope === 'international'
+                                                ? 'bg-[#C93262]/15 text-[#9E1C46]'
+                                                : 'bg-[#FFF9F6] text-[#5E514C]'
+                                          }`}
+                                        >
+                                          {row.locationScope === 'us'
+                                            ? 'United States'
+                                            : row.locationScope === 'international'
+                                              ? 'Outside the U.S.'
+                                              : 'Unspecified'}
+                                        </span>
+                                        <p className="text-[11px] text-[#5E514C]">
+                                          {row.location || [row.city, row.state, row.country].filter(Boolean).join(', ') || 'Not listed'}
+                                        </p>
+                                      </td>
+                                      <td className="py-2.5 px-3 text-[11px] text-[#1D1716]">
+                                        {row.selectedActivities.length > 0
+                                          ? row.selectedActivities.join(', ')
+                                          : 'All / No Preference'}
+                                        {row.availability && (
+                                          <p className="text-[10px] text-[#5E514C] mt-0.5">{row.availability}</p>
+                                        )}
+                                      </td>
+                                      <td className="py-2.5 px-3 font-mono text-[11px] text-[#5E514C] whitespace-nowrap">
+                                        {formatJoinDateLabel(row.submittedAtIso)}
+                                      </td>
+                                      <td className="py-2.5 px-3 whitespace-nowrap">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#14532D]/10 text-[#14532D] text-[11px] font-semibold">
+                                          <CheckCircle2 className="w-3 h-3" />
+                                          {row.accountCreatedOrLinked ? 'Website Account Ready' : 'Pending Link'}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Executive Admin: New Members & Dates Joined */}
                     <div
@@ -3376,7 +3900,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                               type="button"
                               onClick={() => {
                                 if (!data.analytics) return;
-                                setGmailTo('rithvik.shabari09@gmail.com');
+                                setGmailTo('nickdesail@gmail.com');
                                 setGmailSubject('All Hearts United — Live Executive Metrics Summary');
                                 setGmailBody(
                                   [

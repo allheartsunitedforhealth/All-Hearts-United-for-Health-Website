@@ -18,6 +18,11 @@ import {
   resolveOfficerRole,
 } from './rbac';
 import { parseLocationString } from './cardioDomain';
+import {
+  isSyntheticTestEmail,
+  isSyntheticTestVolunteerRecord,
+  TEST_VOLUNTEER_REJECT_MESSAGE,
+} from './testVolunteerFilter';
 
 let inMemoryServerSessionToken: string | null = null;
 const VISITOR_ID_STORAGE_KEY = 'ahu_visitor_id_v1';
@@ -190,6 +195,12 @@ function loadSeededLocalAccounts(): Record<string, LocalStaticAccount> {
   }
 
   let changed = false;
+  for (const [key, acc] of Object.entries(map)) {
+    if (!acc.preRegistered && isSyntheticTestVolunteerRecord(acc)) {
+      delete map[key];
+      changed = true;
+    }
+  }
   PRE_REGISTERED_MEMBERS.forEach((entry, idx) => {
     const email = normalizeMemberEmail(entry.email);
     if (!email || !email.includes('@')) return;
@@ -424,6 +435,9 @@ export async function registerServerEmailUser(params: {
   track?: MemberTrack;
   location?: string;
 }): Promise<AppSessionUser> {
+  if (isSyntheticTestEmail(params.email)) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
   let res: Response | null = null;
   try {
     res = await fetch('/api/auth/register', {
@@ -521,6 +535,9 @@ export async function setServerMemberPassword(params: {
   verificationCode?: string;
   location?: string;
 }): Promise<AppSessionUser> {
+  if (isSyntheticTestEmail(params.email)) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
   let res: Response | null = null;
   try {
     res = await fetch('/api/auth/set-password', {
@@ -807,6 +824,7 @@ export function upsertStaticMemberAccountRecord(params: {
   if (typeof window === 'undefined') return;
   const norm = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
   if (!norm || !norm.includes('@')) return;
+  if (isSyntheticTestEmail(norm)) return;
   if (findPreRegisteredMember(norm)) return;
   if (resolveOfficerRole(norm, DEFAULT_OFFICER_ROSTER) !== 'member') return;
 

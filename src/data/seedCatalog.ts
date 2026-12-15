@@ -432,6 +432,14 @@ export const SEED_LEADERSHIP_TEAM: PublicOfficerProfile[] = [
       'Guides overall organizational vision, chapter expansion, and nationwide cardiovascular advocacy.',
   },
   {
+    name: 'Kaushik Desai',
+    role: 'Main Executive Board Director & Legal Spokesman',
+    intro:
+      'Co-directs executive board governance, organizational compliance, and legal oversight alongside the Founder & President.',
+    initiativeIdea:
+      'Oversees governance standards, legal compliance, executive operations, and chapter accountability.',
+  },
+  {
     name: 'Rithvik Shabari',
     role: 'Vice President',
     intro:

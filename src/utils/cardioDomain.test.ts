@@ -8,6 +8,7 @@ import {
   buildMonthlyMemberReport,
   buildMonthlyReportCsv,
   buildPersonalizedDenialEmail,
+  buildScopedLocation,
   calculateAllottedHours,
   calculateVolunteerStats,
   canPublishHourLogWork,
@@ -34,6 +35,7 @@ import {
   selectDailyFunFact,
   SOCIAL_LINKS,
   SOCIAL_MEDIA_RELEASE_TERMS,
+  US_STATE_OPTIONS,
   validateChapterApplicationInput,
   validateHourLogInput,
   validatePartnershipInput,
@@ -41,6 +43,12 @@ import {
   validateVolunteerSignupInput,
   WRITING_RESEARCH_CATEGORIES,
 } from './cardioDomain';
+import {
+  DEFAULT_GOOGLE_FORM_ID,
+  filterGoogleFormResponses,
+  parseGoogleFormApiResponses,
+  parseGoogleFormsCsv,
+} from './googleFormsSync';
 import {
   findPreRegisteredMemberByEmail,
   inferLocationFromEmailDomain,
@@ -993,3 +1001,102 @@ test('FUN_FACT_BANK contains 5,000+ unique cardiovascular facts with zero repeat
   assert.ok(nextDayBank && nextDayBank.id !== 'fact_custom_today');
 });
 
+test('buildScopedLocation handles US vs Outside-US toggle, parseLocationString supports City+Country outside US, and Nick Desai is founder admin', () => {
+  assert.equal(US_STATE_OPTIONS.length, 51);
+
+  const usLoc = buildScopedLocation({ scope: 'us', city: 'Allen', state: 'TX' });
+  assert.equal(usLoc.valid, true);
+  assert.equal(usLoc.country, 'USA');
+  assert.equal(usLoc.state, 'TX');
+  assert.equal(usLoc.formatted, 'Allen, TX, USA');
+
+  const usMissingState = buildScopedLocation({ scope: 'us', city: 'Allen', state: '' });
+  assert.equal(usMissingState.valid, false);
+
+  const intlLocNoProvince = buildScopedLocation({ scope: 'international', city: 'Tokyo', country: 'Japan' });
+  assert.equal(intlLocNoProvince.valid, true);
+  assert.equal(intlLocNoProvince.country, 'Japan');
+  assert.equal(intlLocNoProvince.formatted, 'Tokyo, Japan');
+
+  const intlRejectsUsa = buildScopedLocation({ scope: 'international', city: 'Dallas', country: 'United States' });
+  assert.equal(intlRejectsUsa.valid, false);
+
+  const parsedIntl = parseLocationString('Tokyo, Japan');
+  assert.equal(parsedIntl.valid, true);
+  assert.equal(parsedIntl.country, 'Japan');
+
+  const invalidTwoPart = parseLocationString('Toronto, ON');
+  assert.equal(invalidTwoPart.valid, false);
+
+  assert.equal(isFounderAdminEmail('nickdesail@gmail.com'), true);
+  assert.equal(isFounderAdminEmail('rithvik.shabari09@gmail.com'), false);
+});
+
+test('googleFormsSync parses Google Forms API responses, CSV exports, and filters by US vs Outside-US and activity', () => {
+  const apiParsed = parseGoogleFormApiResponses({
+    formId: DEFAULT_GOOGLE_FORM_ID,
+    schema: {
+      formId: DEFAULT_GOOGLE_FORM_ID,
+      info: { title: 'All Hearts United Sign-Up Form' },
+      items: [
+        { title: 'Full Name', questionItem: { question: { questionId: 'q_name' } } },
+        { title: 'Email Address', questionItem: { question: { questionId: 'q_email' } } },
+        { title: 'United States or Outside the U.S.?', questionItem: { question: { questionId: 'q_scope' } } },
+        { title: 'City', questionItem: { question: { questionId: 'q_city' } } },
+        { title: 'State / Province', questionItem: { question: { questionId: 'q_state' } } },
+        { title: 'Country', questionItem: { question: { questionId: 'q_country' } } },
+        { title: 'Selected Activities', questionItem: { question: { questionId: 'q_act' } } },
+      ],
+    },
+    responses: [
+      {
+        responseId: 'resp_1',
+        createTime: '2026-03-10T14:00:00Z',
+        answers: {
+          q_name: { textAnswers: { answers: [{ value: 'Samir Patel' }] } },
+          q_email: { textAnswers: { answers: [{ value: 'samir.patel@example.org' }] } },
+          q_scope: { textAnswers: { answers: [{ value: 'United States' }] } },
+          q_city: { textAnswers: { answers: [{ value: 'Plano' }] } },
+          q_state: { textAnswers: { answers: [{ value: 'Texas' }] } },
+          q_country: { textAnswers: { answers: [{ value: 'United States' }] } },
+          q_act: { textAnswers: { answers: [{ value: 'Digital Graphic Design, Short Research Article' }] } },
+        },
+      },
+      {
+        responseId: 'resp_2',
+        createTime: '2026-03-11T09:00:00Z',
+        answers: {
+          q_name: { textAnswers: { answers: [{ value: 'Yuna Sato' }] } },
+          q_email: { textAnswers: { answers: [{ value: 'yuna.sato@example.jp' }] } },
+          q_scope: { textAnswers: { answers: [{ value: 'Outside the U.S.' }] } },
+          q_city: { textAnswers: { answers: [{ value: 'Osaka' }] } },
+          q_country: { textAnswers: { answers: [{ value: 'Japan' }] } },
+          q_act: { textAnswers: { answers: [{ value: 'PSA / Short Video Content' }] } },
+        },
+      },
+    ],
+  });
+
+  assert.equal(apiParsed.formTitle, 'All Hearts United Sign-Up Form');
+  assert.equal(apiParsed.records.length, 2);
+  assert.equal(apiParsed.records[0].locationScope, 'us');
+  assert.equal(apiParsed.records[0].location, 'Plano, TX, USA');
+  assert.equal(apiParsed.records[1].locationScope, 'international');
+  assert.equal(apiParsed.records[1].location, 'Osaka, Japan');
+
+  const csvRows = parseGoogleFormsCsv(
+    [
+      'Timestamp,Full Name,Email Address,Location',
+      '2026-03-12,Elena Cruz,elena.cruz@example.uk,"London, United Kingdom"',
+    ].join('\n')
+  );
+  assert.equal(csvRows.length, 1);
+  assert.equal(csvRows[0].locationScope, 'international');
+  assert.equal(csvRows[0].country, 'UK');
+
+  const all = [...apiParsed.records, ...csvRows];
+  assert.equal(filterGoogleFormResponses(all, { scope: 'us' }).length, 1);
+  assert.equal(filterGoogleFormResponses(all, { scope: 'international' }).length, 2);
+  assert.equal(filterGoogleFormResponses(all, { activity: 'PSA / Short Video' }).length, 1);
+  assert.equal(filterGoogleFormResponses(all, { search: 'london' }).length, 1);
+});

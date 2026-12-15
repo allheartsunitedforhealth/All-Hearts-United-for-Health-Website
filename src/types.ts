@@ -400,6 +400,7 @@ export interface PreRegisteredMember {
 
 export type OfficerRole =
   | 'executive_admin'
+  | 'vice_president'
   | 'research_publisher'
   | 'volunteer_coordinator'
   | 'member';
@@ -431,7 +432,8 @@ export type OfficerAuditAction =
   | 'updated_roster_config'
   | 'updated_user_record'
   | 'sent_biweekly_report'
-  | 'dispatched_biweekly_report';
+  | 'dispatched_biweekly_report'
+  | 'synced_google_form';
 
 export interface OfficerAuditLog {
   id: string;
@@ -449,6 +451,7 @@ export interface OfficerAuditLog {
     | 'report'
     | 'roster_config'
     | 'member_account'
+    | 'google_form'
     | 'system';
   targetId: string;
   targetTitle: string;
@@ -638,4 +641,39 @@ export interface OfficerMemberContact {
   role: OfficerRole;
   signupSource: string;
   createdAtIso?: string;
+}
+
+export type LocationScopeOption = 'us' | 'international';
+
+export interface GoogleFormResponseRecord {
+  id: string;
+  responseId: string;
+  formId: string;
+  fullName: string;
+  email: string;
+  locationScope: LocationScopeOption | 'unknown';
+  city: string;
+  state: string;
+  country: string;
+  location: string;
+  selectedActivities: string[];
+  availability: string;
+  notes: string;
+  submittedAtIso: string;
+  syncedAtIso: string;
+  sourceMethod: 'google_forms_api' | 'apps_script_webhook' | 'csv_import';
+  accountCreatedOrLinked: boolean;
+  accountId?: string;
+  rawAnswers?: Record<string, string>;
+}
+
+export interface GoogleFormSyncStatus {
+  formId: string;
+  formTitle: string;
+  viewUrl: string;
+  lastSyncedAtIso: string;
+  totalResponses: number;
+  usResponsesCount: number;
+  internationalResponsesCount: number;
+  accountsCreatedOrLinkedCount: number;
 }

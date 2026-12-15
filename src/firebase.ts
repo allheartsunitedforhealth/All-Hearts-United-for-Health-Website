@@ -29,12 +29,16 @@ export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
 
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
+export const FORMS_BODY_READONLY_SCOPE = 'https://www.googleapis.com/auth/forms.body.readonly';
+export const FORMS_RESPONSES_READONLY_SCOPE = 'https://www.googleapis.com/auth/forms.responses.readonly';
 
 export const memberGoogleProvider = new GoogleAuthProvider();
 memberGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.addScope(GMAIL_SEND_SCOPE);
+googleProvider.addScope(FORMS_BODY_READONLY_SCOPE);
+googleProvider.addScope(FORMS_RESPONSES_READONLY_SCOPE);
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Security requirement: store Google OAuth access token strictly in memory only.
@@ -176,7 +180,7 @@ export async function connectGoogleWithGmail(): Promise<{
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error(
-        'Google connected, but Gmail permission token was not granted. Please allow Gmail send access when prompted.'
+        'Google connected, but Workspace permission token was not granted. Please allow access when prompted.'
       );
     }
     cachedGmailAccessToken = credential.accessToken;
@@ -186,6 +190,13 @@ export async function connectGoogleWithGmail(): Promise<{
   } finally {
     isConnectingGoogle = false;
   }
+}
+
+export async function connectGoogleWithWorkspace(): Promise<{
+  user: User;
+  accessToken: string;
+}> {
+  return connectGoogleWithGmail();
 }
 
 export async function signOutMember(): Promise<void> {

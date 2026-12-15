@@ -1262,7 +1262,8 @@
             "self_registered",
             "volunteer_signup",
             "chapter_application",
-            "google"
+            "google",
+            "google_form"
           ]
         },
         "locationLabel": {
