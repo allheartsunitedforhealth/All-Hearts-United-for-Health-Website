@@ -20,6 +20,7 @@ import {
 import { parseLocationString } from './cardioDomain';
 import {
   isSyntheticTestEmail,
+  isSyntheticTestName,
   isSyntheticTestVolunteerRecord,
   TEST_VOLUNTEER_REJECT_MESSAGE,
 } from './testVolunteerFilter';
@@ -893,7 +894,22 @@ export function getStaticJoinOverrides(): Record<string, AdminJoinOverride> {
     const raw = window.localStorage?.getItem(LOCAL_JOIN_OVERRIDES_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, AdminJoinOverride>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const cleaned: Record<string, AdminJoinOverride> = {};
+    let scrubbed = false;
+    for (const [id, ov] of Object.entries(parsed)) {
+      if (ov && isSyntheticTestName(ov.displayName)) {
+        scrubbed = true;
+        continue;
+      }
+      if (ov) {
+        cleaned[id] = ov;
+      }
+    }
+    if (scrubbed) {
+      window.localStorage?.setItem(LOCAL_JOIN_OVERRIDES_KEY, JSON.stringify(cleaned));
+    }
+    return cleaned;
   } catch {
     return {};
   }
@@ -910,6 +926,14 @@ export function updateStaticUserAccountRecord(
   const normOrig = normalizeMemberEmail(rawOrig) || normalizeOfficerEmail(rawOrig);
   const rawNew = String(params.email || '').trim();
   const normNew = normalizeMemberEmail(rawNew) || normalizeOfficerEmail(rawNew);
+
+  const isPreReg = Boolean(
+    (normOrig && findPreRegisteredMember(normOrig)) ||
+      (normNew && findPreRegisteredMember(normNew))
+  );
+  if (!isPreReg && ((normNew && isSyntheticTestEmail(normNew)) || isSyntheticTestName(cleanName))) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
+  }
 
   const trimmedDate = String(params.joinedDate || '').trim();
   const explicitDateIso = /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)

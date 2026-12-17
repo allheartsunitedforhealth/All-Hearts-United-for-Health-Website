@@ -409,10 +409,14 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     };
     window.addEventListener('ahu:visitor-recorded', onLocalVisitRecorded);
     void handleRefreshLiveAnalytics();
+    const pollTimer = window.setInterval(() => {
+      void handleRefreshLiveAnalytics();
+    }, 30_000);
 
     return () => {
       unsubscribe();
       window.removeEventListener('ahu:visitor-recorded', onLocalVisitRecorded);
+      window.clearInterval(pollTimer);
     };
   }, [canWatchLiveAnalytics, handleRefreshLiveAnalytics]);
 

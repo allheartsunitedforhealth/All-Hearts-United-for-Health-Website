@@ -4,6 +4,7 @@ import { PRE_REGISTERED_MEMBERS } from '../data/preRegisteredMembers.ts';
 import { DEFAULT_OFFICER_ROSTER } from './rbac.ts';
 import {
   isSyntheticTestEmail,
+  isSyntheticTestName,
   isSyntheticTestVolunteerRecord,
 } from './testVolunteerFilter.ts';
 
@@ -32,6 +33,18 @@ test('isSyntheticTestEmail detects @example.* and synthetic test domains without
       assert.equal(isSyntheticTestEmail(em), false, `Real officer flagged: ${em}`);
     }
   }
+});
+
+test('isSyntheticTestName catches synthetic test names without flagging real volunteers or officers', () => {
+  assert.equal(isSyntheticTestName('Test Volunteer'), true);
+  assert.equal(isSyntheticTestName('Demo Member'), true);
+  assert.equal(isSyntheticTestName('Sample Account 2'), true);
+  assert.equal(isSyntheticTestName('Fake Student'), true);
+
+  assert.equal(isSyntheticTestName('Kaushik Desai'), false);
+  assert.equal(isSyntheticTestName('Pari Desai'), false);
+  assert.equal(isSyntheticTestName('Jane Doe'), false);
+  assert.equal(isSyntheticTestName(''), false);
 });
 
 test('isSyntheticTestVolunteerRecord detects synthetic emails, Oakridge demo chapter, and synthetic test names while respecting preRegistered', () => {

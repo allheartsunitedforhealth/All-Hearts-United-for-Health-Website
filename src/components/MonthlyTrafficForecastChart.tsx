@@ -56,10 +56,10 @@ export const MonthlyTrafficForecastChart: React.FC<MonthlyTrafficForecastChartPr
   }, [visiblePoints, selectedMonth]);
 
   // Chart SVG Geometry
-  const svgHeight = 228;
+  const svgHeight = 240;
   const padLeft = 40;
   const padRight = 18;
-  const padTop = 26;
+  const padTop = 38;
   const padBottom = 34;
   const plotHeight = svgHeight - padTop - padBottom;
   const colWidth = Math.max(54, Math.min(82, Math.floor(620 / Math.max(1, visiblePoints.length))));
@@ -283,7 +283,7 @@ export const MonthlyTrafficForecastChart: React.FC<MonthlyTrafficForecastChartPr
               <g>
                 <line
                   x1={padLeft + firstForecastIdx * colWidth}
-                  y1={padTop - 10}
+                  y1={padTop - 16}
                   x2={padLeft + firstForecastIdx * colWidth}
                   y2={baselineY + 4}
                   stroke="#C93262"
@@ -293,7 +293,7 @@ export const MonthlyTrafficForecastChart: React.FC<MonthlyTrafficForecastChartPr
                 />
                 <text
                   x={padLeft + firstForecastIdx * colWidth + 6}
-                  y={padTop - 10}
+                  y={16}
                   fontSize="9.5"
                   fontWeight="600"
                   fill="#801824"
@@ -322,8 +322,12 @@ export const MonthlyTrafficForecastChart: React.FC<MonthlyTrafficForecastChartPr
               return (
                 <g
                   key={pt.month}
-                  className="cursor-pointer"
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${pt.label}: ${pt.isForecast ? 'approximately ' : ''}${pt.views} views, ${pt.uniqueVisitors} unique visitors`}
+                  className="cursor-pointer focus:outline-none"
                   onMouseEnter={() => setSelectedMonth(pt.month)}
+                  onFocus={() => setSelectedMonth(pt.month)}
                   onClick={() => setSelectedMonth(pt.month)}
                 >
                   {/* Hover/Selected Column Highlight */}
@@ -373,7 +377,7 @@ export const MonthlyTrafficForecastChart: React.FC<MonthlyTrafficForecastChartPr
                   {/* Numeric Value Label above Bar/Pace */}
                   <text
                     x={colX + colWidth / 2}
-                    y={(projectedTop ?? barTop) - 6}
+                    y={Math.max(30, (projectedTop ?? barTop) - 6)}
                     textAnchor="middle"
                     fontSize="10"
                     fontWeight="600"

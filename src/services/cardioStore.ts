@@ -112,6 +112,7 @@ import {
 } from '../utils/certificates';
 import {
   isSyntheticTestEmail,
+  isSyntheticTestName,
   isSyntheticTestVolunteerRecord,
   TEST_VOLUNTEER_REJECT_MESSAGE,
 } from '../utils/testVolunteerFilter';
@@ -570,7 +571,20 @@ export async function getOrCreateMemberProfile(params: {
     if (typeof window !== 'undefined') {
       try {
         const raw = window.localStorage?.getItem(storageKey);
-        if (raw) storedProfiles = JSON.parse(raw) as Record<string, MemberProfile>;
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, MemberProfile>;
+          let scrubbed = false;
+          for (const [k, prof] of Object.entries(parsed || {})) {
+            if (prof && isSyntheticTestVolunteerRecord({ email: prof.email, displayName: prof.displayName })) {
+              scrubbed = true;
+              continue;
+            }
+            if (prof) storedProfiles[k] = prof;
+          }
+          if (scrubbed) {
+            window.localStorage?.setItem(storageKey, JSON.stringify(storedProfiles));
+          }
+        }
       } catch {
         storedProfiles = {};
       }
@@ -601,7 +615,10 @@ export async function getOrCreateMemberProfile(params: {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    if (typeof window !== 'undefined') {
+    const isSyntheticProfile =
+      !preReg &&
+      (isSyntheticTestEmail(cleanEmail) || isSyntheticTestName(fallbackProfile.displayName));
+    if (typeof window !== 'undefined' && !isSyntheticProfile) {
       try {
         storedProfiles[cleanEmail || params.uid] = fallbackProfile;
         window.localStorage?.setItem(storageKey, JSON.stringify(storedProfiles));
@@ -609,7 +626,7 @@ export async function getOrCreateMemberProfile(params: {
         // ignore storage quota errors
       }
     }
-    if (!preReg && cleanEmail.includes('@')) {
+    if (!preReg && !isSyntheticProfile && cleanEmail.includes('@')) {
       void syncMemberSignupToFirestore({
         email: cleanEmail,
         displayName: fallbackProfile.displayName,
@@ -798,7 +815,7 @@ export async function updateMemberPreferences(
       // Fallback to localStorage below
     }
 
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !isSyntheticTestName(updates.displayName)) {
       try {
         const storageKey = 'ahu_static_profiles_v1';
         const raw = window.localStorage?.getItem(storageKey);
@@ -811,17 +828,19 @@ export async function updateMemberPreferences(
           totalHours: 0,
           createdAt: new Date().toISOString(),
         };
-        map[matchKey] = {
-          ...prev,
-          displayName: updates.displayName.trim().slice(0, 80),
-          track: updates.track,
-          goalHours: Math.max(1, Math.min(500, Math.round(updates.goalHours))),
-          location: resolved.location,
-          state: resolved.state,
-          country: resolved.country,
-          updatedAt: new Date().toISOString(),
-        };
-        window.localStorage?.setItem(storageKey, JSON.stringify(map));
+        if (!isSyntheticTestEmail(prev.email)) {
+          map[matchKey] = {
+            ...prev,
+            displayName: updates.displayName.trim().slice(0, 80),
+            track: updates.track,
+            goalHours: Math.max(1, Math.min(500, Math.round(updates.goalHours))),
+            location: resolved.location,
+            state: resolved.state,
+            country: resolved.country,
+            updatedAt: new Date().toISOString(),
+          };
+          window.localStorage?.setItem(storageKey, JSON.stringify(map));
+        }
       } catch {
         // ignore storage errors
       }
@@ -2242,7 +2261,7 @@ export async function runDryRunAiReview(params: {
       trackRules: params.trackRules || params.activeTrack?.rules || [],
       trackRestrictions:
         params.trackRestrictions || params.activeTrack?.restrictions || [],
-      memberName: params.memberName || 'Test Volunteer (Jane Doe)',
+      memberName: params.memberName || 'Sample Review Submission',
       isDryRun: true,
     }),
   });
@@ -4793,6 +4812,16 @@ export async function adminUpdateUserProfile(params: AdminUpdateUserInput): Prom
   const cleanName = String(params.displayName || '').trim().slice(0, 80);
   if (!cleanName) {
     throw new Error('Please enter a name for this user.');
+  }
+  const isPreReg = Boolean(
+    findPreRegisteredMemberByEmail(params.originalEmail || '') ||
+      findPreRegisteredMemberByEmail(params.email || '')
+  );
+  if (
+    !isPreReg &&
+    ((params.email && isSyntheticTestEmail(params.email)) || isSyntheticTestName(cleanName))
+  ) {
+    throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
   }
 
   const headers = await getAuthHeaders();
