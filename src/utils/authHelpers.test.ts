@@ -46,8 +46,16 @@ test('formatGoogleAuthError formats helpful iframe and domain messages', () => {
 
   const domainMsg = formatGoogleAuthError(
     { code: 'auth/unauthorized-domain' },
-    { hostname: 'example.run.app' }
+    { hostname: 'allhearts.vercel.app' }
   );
-  assert.match(domainMsg, /example\.run\.app/);
+  assert.match(domainMsg, /allhearts\.vercel\.app/);
   assert.match(domainMsg, /Authorized domains/i);
+  assert.match(domainMsg, /heroic-visitor-cpd8p/);
+
+  const accessMsg = formatGoogleAuthError(
+    { code: 'auth/access-denied' },
+    { hostname: 'allhearts.vercel.app' }
+  );
+  assert.match(accessMsg, /Test User/i);
+  assert.match(accessMsg, /heroic-visitor-cpd8p/);
 });

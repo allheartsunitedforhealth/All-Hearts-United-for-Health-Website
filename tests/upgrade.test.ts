@@ -51,7 +51,8 @@ test('RBAC role resolution and portal permissions enforce exact officer boundari
   assert.equal(resolveOfficerRole('rithvik.shabari09@gmail.com'), 'vice_president');
   assert.equal(resolveOfficerRole('nikhilvallurupalli@gmail.com'), 'research_publisher');
   assert.equal(resolveOfficerRole('viniha1.sutariya@gmail.com'), 'volunteer_coordinator');
-  assert.equal(resolveOfficerRole('vini.sutariya@student.allenisd.org'), 'volunteer_coordinator');
+  assert.equal(resolveOfficerRole('vini.sutariya@student.allenisd.org'), 'member');
+  assert.equal(resolveOfficerRole('allheartsunited_official@gmail.com'), 'member');
   assert.equal(resolveOfficerRole('yuvrajkharadi10@gmail.com'), 'volunteer_coordinator');
   assert.equal(resolveOfficerRole('random.member@example.com'), 'member');
 
@@ -334,7 +335,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
     const viniReg = await api('/api/auth/register', {
       method: 'POST',
       body: {
-        email: 'vini.sutariya@student.allenisd.org',
+        email: 'viniha1.sutariya@gmail.com',
         password: 'ViniCoordPassword123',
       },
     });
@@ -559,7 +560,7 @@ test('Full end-to-end API suite: auth activation, RBAC submissions, 1-click link
       kind: 'review_decision',
       submissionId: flaggedGraphic.id,
       decision: 'denied',
-      recipientEmail: 'vini.sutariya@student.allenisd.org',
+      recipientEmail: 'viniha1.sutariya@gmail.com',
     });
     const oneClickDenyRes = await api(
       `/api/review/email-action?token=${encodeURIComponent(denyGraphicToken)}`

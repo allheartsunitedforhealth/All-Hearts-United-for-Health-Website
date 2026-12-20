@@ -470,15 +470,22 @@ export default function App() {
         // Ignore unauthenticated initial check
       });
 
-    consumeGoogleRedirectSignIn().catch((err) => {
-      if (!active) return;
-      const formatted = formatGoogleAuthError(err, {
-        inIframe: isEmbeddedIframe(),
-        hostname: window.location?.hostname || '',
+    consumeGoogleRedirectSignIn()
+      .then((redirectUser) => {
+        if (!active || !redirectUser) return;
+        setFirebaseUser(redirectUser);
+        setShowWelcomeModal(false);
+        setAuthError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const formatted = formatGoogleAuthError(err, {
+          inIframe: isEmbeddedIframe(),
+          hostname: window.location?.hostname || '',
+        });
+        setAuthError(formatted);
+        setShowWelcomeModal(true);
       });
-      setAuthError(formatted);
-      setShowWelcomeModal(true);
-    });
 
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
       setFirebaseUser(fbUser);

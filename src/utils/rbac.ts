@@ -21,7 +21,6 @@ export const DEFAULT_OFFICER_ROSTER: OfficerAccountConfig[] = [
     emails: [
       'pari.desaii18@gmail.com',
       'allheartsunited.official@gmail.com',
-      'allheartsunited_official@gmail.com',
     ],
   },
   {
@@ -50,7 +49,7 @@ export const DEFAULT_OFFICER_ROSTER: OfficerAccountConfig[] = [
     name: 'Vini Sutariya',
     roleTitle: 'Volunteer & Community Coordinator',
     accessRole: 'volunteer_coordinator',
-    emails: ['viniha1.sutariya@gmail.com', 'vini.sutariya@student.allenisd.org'],
+    emails: ['viniha1.sutariya@gmail.com'],
   },
   {
     id: 'officer_yuvi',

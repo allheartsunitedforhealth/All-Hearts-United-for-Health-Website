@@ -77,7 +77,9 @@ import {
   clearCachedGmailAccessToken,
   connectGoogleWithGmail,
   connectGoogleWithWorkspace,
+  GMAIL_TOKEN_CHANGED_EVENT,
   getCachedGmailAccessToken,
+  getCachedGmailConnectedEmail,
 } from '../firebase';
 import { sendEmailViaConnectedGmail } from '../utils/gmailClient';
 import { getOfficerRoleDisplayLabel, isAnyOfficerRole, isWritingOrResearchCategory } from '../utils/rbac';
@@ -202,7 +204,9 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
 
   // Client-side Google Gmail (gmail.send) in-memory session + confirmation modal
   const [gmailToken, setGmailToken] = useState<string | null>(() => getCachedGmailAccessToken());
-  const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string | null>(null);
+  const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string | null>(() =>
+    getCachedGmailConnectedEmail()
+  );
   const [gmailConnecting, setGmailConnecting] = useState(false);
   const [gmailTo, setGmailTo] = useState('nickdesail@gmail.com');
   const [gmailSubject, setGmailSubject] = useState('All Hearts United Executive Update');
@@ -421,11 +425,19 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   }, [canWatchLiveAnalytics, handleRefreshLiveAnalytics]);
 
   useEffect(() => {
-    const token = getCachedGmailAccessToken();
-    setGmailToken(token);
-    if (!token) {
-      setGmailConnectedEmail(null);
+    const syncGmailSession = () => {
+      const token = getCachedGmailAccessToken();
+      setGmailToken(token);
+      setGmailConnectedEmail(token ? getCachedGmailConnectedEmail() : null);
+    };
+    syncGmailSession();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(GMAIL_TOKEN_CHANGED_EVENT, syncGmailSession);
+      return () => {
+        window.removeEventListener(GMAIL_TOKEN_CHANGED_EVENT, syncGmailSession);
+      };
     }
+    return undefined;
   }, [currentUser]);
 
   // Support #officer-portal?submission=<id> deep linking from officer emails
@@ -705,7 +717,13 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     setGmailConnecting(true);
     setStatusMessage(null);
     try {
-      const connected = await connectGoogleWithGmail();
+      const connected = await connectGoogleWithGmail({
+        loginHint: currentUser?.email || undefined,
+      });
+      if (connected.status === 'redirecting') {
+        setStatusMessage('Redirecting to Google to grant Gmail send permission...');
+        return;
+      }
       setGmailToken(connected.accessToken);
       setGmailConnectedEmail(connected.user.email || 'Google Account');
       setStatusMessage(
@@ -778,7 +796,13 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     try {
       let token = gmailToken || getCachedGmailAccessToken();
       if (!token) {
-        const connected = await connectGoogleWithWorkspace();
+        const connected = await connectGoogleWithWorkspace({
+          loginHint: currentUser?.email || undefined,
+        });
+        if (connected.status === 'redirecting') {
+          setStatusMessage('Redirecting to Google to grant Forms & Gmail permission...');
+          return;
+        }
         token = connected.accessToken;
         setGmailToken(token);
         setGmailConnectedEmail(connected.user.email || 'Google Account');

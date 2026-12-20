@@ -25,7 +25,6 @@ import { normalizeMemberEmail } from '../data/preRegisteredMembers.ts';
 export const ADMIN_EMAIL = 'allheartsunited.official@gmail.com';
 export const FOUNDER_ADMIN_EMAILS = [
   'pari.desaii18@gmail.com',
-  'allheartsunited_official@gmail.com',
   'allheartsunited.official@gmail.com',
   'nickdesail@gmail.com',
 ] as const;

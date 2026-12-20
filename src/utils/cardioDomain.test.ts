@@ -336,7 +336,7 @@ test('branding constants reflect founder and official social handles', () => {
   assert.equal(SOCIAL_LINKS.instagram.handle, '@allheartsunited_official');
   assert.equal(SOCIAL_LINKS.tiktok.handle, '@allheartsunited');
   assert.equal(isFounderAdminEmail('pari.desaii18@gmail.com'), true);
-  assert.equal(isFounderAdminEmail('allheartsunited_official@gmail.com'), true);
+  assert.equal(isFounderAdminEmail('allheartsunited_official@gmail.com'), false);
   assert.equal(isFounderAdminEmail('allheartsunited.official@gmail.com'), true);
   assert.equal(isFounderAdminEmail('Pari.Desaii18@gmail.com'), true);
   assert.equal(isFounderAdminEmail('member@example.com'), false);

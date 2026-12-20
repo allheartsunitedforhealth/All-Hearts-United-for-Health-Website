@@ -5,8 +5,7 @@
       "id": "pre_pre_off_pari_desai",
       "email": "pari.desaii18@gmail.com",
       "altEmails": [
-        "allheartsunited.official@gmail.com",
-        "allheartsunited_official@gmail.com"
+        "allheartsunited.official@gmail.com"
       ],
       "displayName": "Pari Desai",
       "emailVerified": true,
@@ -133,9 +132,7 @@
     "pre_pre_off_vini_sutariya": {
       "id": "pre_pre_off_vini_sutariya",
       "email": "viniha1.sutariya@gmail.com",
-      "altEmails": [
-        "vini.sutariya@student.allenisd.org"
-      ],
+      "altEmails": [],
       "displayName": "Vini Sutariya",
       "emailVerified": true,
       "preRegistered": true,
@@ -2457,6 +2454,24 @@
       "authProvider": "email_password",
       "createdAtIso": "2026-12-11T01:22:20.076Z",
       "lastLoginAtIso": ""
+    },
+    "pre_pre_off_nick_desai": {
+      "id": "pre_pre_off_nick_desai",
+      "email": "nickdesail@gmail.com",
+      "altEmails": [],
+      "displayName": "Kaushik Desai",
+      "emailVerified": true,
+      "preRegistered": true,
+      "memberNumber": 2,
+      "track": "Community Outreach",
+      "location": "Allen, TX, USA",
+      "state": "TX",
+      "country": "USA",
+      "goalHours": 40,
+      "signupSource": "officer_roster",
+      "authProvider": "email_password",
+      "createdAtIso": "2026-12-20T04:17:57.327Z",
+      "lastLoginAtIso": ""
     }
   },
   "verificationCodes": {},
@@ -2469,15 +2484,23 @@
       "accessRole": "executive_admin",
       "emails": [
         "pari.desaii18@gmail.com",
-        "allheartsunited.official@gmail.com",
-        "allheartsunited_official@gmail.com"
+        "allheartsunited.official@gmail.com"
+      ]
+    },
+    {
+      "id": "officer_nick",
+      "name": "Kaushik Desai",
+      "roleTitle": "Main Executive Board Director & Legal Spokesman",
+      "accessRole": "executive_admin",
+      "emails": [
+        "nickdesail@gmail.com"
       ]
     },
     {
       "id": "officer_rithvik",
       "name": "Rithvik Shabari",
-      "roleTitle": "Vice President & Executive Admin",
-      "accessRole": "executive_admin",
+      "roleTitle": "Vice President",
+      "accessRole": "vice_president",
       "emails": [
         "rithvik.shabari09@gmail.com"
       ]
@@ -2497,8 +2520,7 @@
       "roleTitle": "Volunteer & Community Coordinator",
       "accessRole": "volunteer_coordinator",
       "emails": [
-        "viniha1.sutariya@gmail.com",
-        "vini.sutariya@student.allenisd.org"
+        "viniha1.sutariya@gmail.com"
       ]
     },
     {
@@ -2598,6 +2620,14 @@
       ],
       "signedInVisitorIds": []
     }
+  },
+  "joinOverrides": {},
+  "syncedFormResponses": {},
+  "googleFormConfig": {
+    "formId": "1MiD6P907zsWqTgziLyhUwRuoIVCsn4QcHfoAz-RwwyI",
+    "formTitle": "All Hearts United Official Volunteer & Research Sign-Up Form",
+    "viewUrl": "https://docs.google.com/forms/d/1MiD6P907zsWqTgziLyhUwRuoIVCsn4QcHfoAz-RwwyI/viewform",
+    "lastSyncedAtIso": ""
   },
   "lastBiweeklyReportSentIso": ""
 }

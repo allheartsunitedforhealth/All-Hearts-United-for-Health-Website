@@ -104,41 +104,42 @@ export function shouldFallbackToRedirect(
 
 export function formatGoogleAuthError(
   error: unknown,
-  options?: { inIframe?: boolean; hostname?: string }
+  options?: { inIframe?: boolean; hostname?: string; projectId?: string }
 ): string {
   const code = extractFirebaseAuthCode(error);
   const inIframe = Boolean(options?.inIframe);
   const hostname = options?.hostname || '';
+  const projectId = options?.projectId || 'heroic-visitor-cpd8p';
 
   switch (code) {
     case 'auth/popup-blocked':
       return inIframe
-        ? 'Your browser blocked the Google sign-in popup inside this preview. Open the site in a new tab or use Email + Password sign-in right above.'
-        : 'Your browser blocked the Google sign-in popup. Use Email + Password sign-in right above, or click "Try Redirect Sign-In".';
+        ? 'Your browser blocked the Google sign-in popup inside this preview. Open the site in a new tab or use Email + Password sign-in right below.'
+        : 'Your browser blocked the Google sign-in popup. Use Email + Password sign-in below, or click "Try Google Redirect Sign-In Instead".';
     case 'auth/popup-closed-by-user':
-      return 'The Google sign-in window was closed before finishing. Try again, or sign in instantly with Email + Password above.';
+      return 'The Google sign-in window was closed before finishing. Try again, or sign in instantly with Email + Password below.';
     case 'auth/cancelled-popup-request':
-      return 'Another sign-in popup was already open. Please wait a moment or sign in with Email + Password above.';
+      return 'Another sign-in popup was already open. Please wait a moment or sign in with Email + Password below.';
     case 'auth/unauthorized-domain':
-      return `Google Sign-In is unavailable on "${hostname || 'this domain'}" until it is added under Firebase Authorized domains. Use Email + Password or "Returning Member? Set / Reset Password" right above to sign in or register immediately.`;
+      return `Google Sign-In is blocked on "${hostname || 'this domain'}" until it is added under Firebase Console → Authentication → Settings → Authorized domains (project: ${projectId}). Sign in immediately using Email + Password below in the meantime.`;
     case 'auth/operation-not-allowed':
-      return 'Google Sign-In is disabled in Firebase Console. Sign in immediately using Email + Password above.';
+      return `Google Sign-In is disabled in Firebase Console (project: ${projectId}). Sign in immediately using Email + Password below.`;
     case 'auth/operation-not-supported-in-this-environment':
-      return 'Google popups are restricted in this embedded browser view. Use Email + Password sign-in right above.';
+      return 'Google popups are restricted in this embedded browser view. Open the site in a new tab or use Email + Password sign-in below.';
     case 'auth/network-request-failed':
-      return 'Network error while reaching Google Sign-In. You can use Email + Password sign-in above instead.';
+      return 'Network error while reaching Google Sign-In. Check your connection or use Email + Password sign-in below.';
     case 'auth/user-disabled':
       return 'This Google account has been disabled in Firebase Authentication.';
     case 'auth/access-denied':
-      return 'Google Sign-In is currently restricted to approved Google Cloud OAuth test users. Sign in or register immediately using Email + Password above.';
+      return `Google OAuth denied access. Make sure your Gmail address is added as a Test User on the Google Cloud OAuth consent screen (project: ${projectId}), or sign in immediately with Email + Password below.`;
     default: {
       if (error instanceof Error && error.message.trim()) {
         if (/verification process|access blocked|access_denied/i.test(error.message)) {
-          return 'Google Sign-In is restricted to approved Google Cloud OAuth test users. Sign in immediately using Email + Password above.';
+          return `Google OAuth is restricted to approved Test Users on the Google Cloud OAuth consent screen (project: ${projectId}). Add your Gmail address as a Test User or use Email + Password below.`;
         }
         return error.message;
       }
-      return 'Google sign-in could not be completed. Use Email + Password sign-in above for instant access.';
+      return 'Google sign-in could not be completed. Use Email + Password sign-in below for instant access.';
     }
   }
 }
@@ -244,7 +245,9 @@ function loadSeededLocalAccounts(): Record<string, LocalStaticAccount> {
   DEFAULT_OFFICER_ROSTER.forEach((off) => {
     const primary = normalizeOfficerEmail(off.emails[0]);
     if (!primary) return;
-    const alts = off.emails.slice(1).map(normalizeOfficerEmail);
+    const alts = Array.from(new Set(off.emails.slice(1).map(normalizeOfficerEmail))).filter(
+      (e) => e && e !== primary
+    );
     if (!map[primary]) {
       map[primary] = {
         id: `off_${off.id}`,
@@ -255,9 +258,11 @@ function loadSeededLocalAccounts(): Record<string, LocalStaticAccount> {
       };
       changed = true;
     } else {
-      const mergedAlts = Array.from(new Set([...(map[primary].altEmails || []), ...alts]));
-      if (mergedAlts.length !== (map[primary].altEmails || []).length) {
-        map[primary].altEmails = mergedAlts;
+      const existingAlts = map[primary].altEmails || [];
+      const sameLength = existingAlts.length === alts.length;
+      const sameOrder = sameLength && existingAlts.every((e, i) => e === alts[i]);
+      if (!sameOrder) {
+        map[primary].altEmails = alts;
         changed = true;
       }
     }

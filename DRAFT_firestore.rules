@@ -32,7 +32,6 @@ service cloud.firestore {
       return isVerifiedUser() && (
         request.auth.token.email in [
           'allheartsunited.official@gmail.com',
-          'allheartsunited_official@gmail.com',
           'pari.desaii18@gmail.com',
           'nickdesail@gmail.com'
         ] ||

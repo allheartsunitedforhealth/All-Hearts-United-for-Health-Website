@@ -177,14 +177,10 @@ export interface ServerStoreState {
 }
 
 function getDefaultRosterWithEnv(): OfficerAccountConfig[] {
-  const yuvrajEnv = normalizeOfficerEmail(process.env.YUVRAJ_EMAIL);
-  return DEFAULT_OFFICER_ROSTER.map((entry) => {
-    if (entry.id === 'officer_yuvi' && yuvrajEnv && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(yuvrajEnv)) {
-      const mergedEmails = Array.from(new Set([yuvrajEnv, ...entry.emails.map(normalizeOfficerEmail)]));
-      return { ...entry, emails: mergedEmails };
-    }
-    return { ...entry, emails: [...entry.emails] };
-  });
+  return DEFAULT_OFFICER_ROSTER.map((entry) => ({
+    ...entry,
+    emails: [...entry.emails],
+  }));
 }
 
 function isValidEmailAddress(email: string): boolean {
@@ -323,11 +319,19 @@ export function seedPreRegisteredAccounts(state: ServerStoreState): boolean {
       null;
 
     if (existing) {
-      const mergedAlts = Array.from(
-        new Set([...(existing.altEmails || []).map(normalizeOfficerEmail), ...altEmails])
-      ).filter((e) => e && e !== normalizeOfficerEmail(existing.email));
-      if (mergedAlts.length !== (existing.altEmails || []).length) {
-        existing.altEmails = mergedAlts;
+      const normalizedPrimary = normalizeOfficerEmail(existing.email);
+      const exactAlts = Array.from(
+        new Set(
+          officer.emails
+            .map(normalizeOfficerEmail)
+            .filter((e) => isValidEmailAddress(e) && e !== normalizedPrimary)
+        )
+      );
+      const existingAlts = existing.altEmails || [];
+      const sameLength = existingAlts.length === exactAlts.length;
+      const sameItems = sameLength && existingAlts.every((e, i) => e === exactAlts[i]);
+      if (!sameItems) {
+        existing.altEmails = exactAlts;
         state.users[existing.id] = existing;
         changed = true;
       }
@@ -397,6 +401,12 @@ function createInitialState(): ServerStoreState {
 
 let cachedState: ServerStoreState | null = null;
 
+const LEGACY_REMOVED_OFFICER_EMAILS = new Set([
+  'allheartsunited_official@gmail.com',
+  'vini.sutariya@student.allenisd.org',
+  'yuvi.kharadi@allheartsunited.org',
+]);
+
 function migrateOfficerRoster(
   existingRoster: OfficerAccountConfig[] | undefined,
   baseRoster: OfficerAccountConfig[]
@@ -404,46 +414,64 @@ function migrateOfficerRoster(
   if (!Array.isArray(existingRoster) || existingRoster.length === 0) {
     return baseRoster;
   }
+  const baseById = new Map(baseRoster.map((e) => [e.id, e]));
   const migrated = existingRoster.map((entry) => {
+    const cleanedEmails = Array.from(
+      new Set(
+        (entry.emails || [])
+          .map(normalizeOfficerEmail)
+          .filter((e) => isValidEmailAddress(e) && !LEGACY_REMOVED_OFFICER_EMAILS.has(e))
+      )
+    );
+    const baseEntry = baseById.get(entry.id);
     if (entry.id === 'officer_yuvi') {
-      const hasPlaceholderOnly =
-        entry.emails.length === 1 &&
-        normalizeOfficerEmail(entry.emails[0]) === 'yuvi.kharadi@allheartsunited.org';
-      if (hasPlaceholderOnly || entry.emails.length === 0) {
-        return { ...entry, emails: ['yuvrajkharadi10@gmail.com'] };
-      }
-    }
-    if (
-      entry.id === 'officer_vini' &&
-      !entry.emails.some((e) => normalizeOfficerEmail(e) === 'viniha1.sutariya@gmail.com')
-    ) {
       return {
         ...entry,
-        emails: ['viniha1.sutariya@gmail.com', ...entry.emails],
+        emails: cleanedEmails.length > 0 ? cleanedEmails : ['yuvrajkharadi10@gmail.com'],
       };
+    }
+    if (entry.id === 'officer_vini') {
+      const next =
+        cleanedEmails.length > 0 ? cleanedEmails : ['viniha1.sutariya@gmail.com'];
+      if (!next.includes('viniha1.sutariya@gmail.com')) {
+        next.unshift('viniha1.sutariya@gmail.com');
+      }
+      return { ...entry, emails: next };
     }
     if (entry.id === 'officer_rithvik') {
       return {
         ...entry,
         roleTitle: 'Vice President',
         accessRole: 'vice_president' as OfficerRole,
+        emails:
+          cleanedEmails.length > 0 ? cleanedEmails : ['rithvik.shabari09@gmail.com'],
       };
     }
     if (entry.id === 'officer_nick') {
-      const nickEmails = entry.emails.some(
-        (e) => normalizeOfficerEmail(e) === 'nickdesail@gmail.com'
-      )
-        ? entry.emails
-        : ['nickdesail@gmail.com', ...entry.emails];
+      const next = cleanedEmails.includes('nickdesail@gmail.com')
+        ? cleanedEmails
+        : ['nickdesail@gmail.com', ...cleanedEmails];
       return {
         ...entry,
         name: 'Kaushik Desai',
         roleTitle: 'Main Executive Board Director & Legal Spokesman',
         accessRole: 'executive_admin' as OfficerRole,
-        emails: nickEmails,
+        emails: next,
       };
     }
-    return entry;
+    if (entry.id === 'officer_pari') {
+      return {
+        ...entry,
+        emails:
+          cleanedEmails.length > 0
+            ? cleanedEmails
+            : [...(baseEntry?.emails || ['pari.desaii18@gmail.com', 'allheartsunited.official@gmail.com'])],
+      };
+    }
+    return {
+      ...entry,
+      emails: cleanedEmails.length > 0 ? cleanedEmails : [...(baseEntry?.emails || [])],
+    };
   });
 
   if (!migrated.some((e) => e.id === 'officer_nick')) {
@@ -603,9 +631,19 @@ export function updateOfficerRosterConfig(
           .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
       )
     );
+    const finalEmails = cleaned.length > 0 ? cleaned : officer.emails;
+    const matchedUser =
+      finalEmails.map((em) => findUserInStateByEmail(state.users, em)).find(Boolean) ||
+      officer.emails.map((em) => findUserInStateByEmail(state.users, em)).find(Boolean) ||
+      null;
+    if (matchedUser) {
+      matchedUser.email = finalEmails[0];
+      matchedUser.altEmails = finalEmails.slice(1);
+      state.users[matchedUser.id] = matchedUser;
+    }
     return {
       ...officer,
-      emails: cleaned.length > 0 ? cleaned : officer.emails,
+      emails: finalEmails,
     };
   });
   saveState(state);

@@ -20,7 +20,7 @@ test('firestore.rules enforces default-deny catch-all and email_verified admin g
   assert.ok(rules.includes('allow read, write: if false;'));
   assert.ok(rules.includes('request.auth.token.email_verified == true'));
   assert.ok(rules.includes("'allheartsunited.official@gmail.com'"));
-  assert.ok(rules.includes("'allheartsunited_official@gmail.com'"));
+  assert.ok(!rules.includes("'allheartsunited_official@gmail.com'"));
   assert.ok(rules.includes("'pari.desaii18@gmail.com'"));
 });
 
