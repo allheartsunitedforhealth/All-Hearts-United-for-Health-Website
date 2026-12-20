@@ -549,6 +549,19 @@ export default function App() {
     }
   };
 
+  const handleInlineGoogleAuth = async () => {
+    setAuthError(null);
+    setIsAuthenticating(true);
+    try {
+      const outcome = await signInWithGoogle();
+      if (outcome.status === 'signed_in') {
+        dismissWelcomeModal();
+      }
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
   const handleGoogleRedirectAuth = async () => {
     setAuthError(null);
     setIsAuthenticating(true);
@@ -904,6 +917,8 @@ export default function App() {
                   selectedCategory={selectedProjectCategory}
                   onSaveTrack={handleSaveTrack}
                   onSelectProjectCategory={(category) => setSelectedProjectCategory(category)}
+                  onSignInWithGoogle={handleInlineGoogleAuth}
+                  isGoogleSigningIn={isAuthenticating}
                   onSubmitSignup={async (input) => {
                     const res = await submitVolunteerSignup({
                       uid: firebaseUser?.uid || 'guest',
@@ -933,6 +948,8 @@ export default function App() {
                   isLoadingLogs={isLoadingLogs}
                   onOpenAuthModal={() => openAuthModal('signup')}
                   onOpenExistingMemberModal={() => openAuthModal('existing')}
+                  onSignInWithGoogle={handleInlineGoogleAuth}
+                  isGoogleSigningIn={isAuthenticating}
                   onLogHours={handleLogHours}
                   onDeleteLog={handleDeleteLog}
                   onUpdateGoal={handleUpdateGoal}
