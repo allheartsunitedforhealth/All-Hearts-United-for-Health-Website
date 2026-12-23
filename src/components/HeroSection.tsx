@@ -173,7 +173,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 <BrandLogo className="w-11 h-11" />
                 <div className="text-xs text-[#5E514C]">
                   <p className="font-mono text-xs font-medium uppercase tracking-widest text-[#801824] tabular-nums">
-                    {sectionNumber}. All Hearts United
+                    {sectionNumber}. AHU Health
                   </p>
                   <p className="mt-0.5">
                     Student-led cardiovascular nonprofit · Founded by <span className="font-semibold text-[#1D1716]">{FOUNDER_NAME}</span>
@@ -185,8 +185,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 className="font-serif text-3xl sm:text-5xl lg:text-[3.05rem] font-semibold text-[#1D1716] leading-[1.1] sm:leading-[1.08] tracking-tight"
                 style={{ textWrap: 'balance' }}
               >
-                Heart health education, outreach, and student research.
+                Welcome to All Hearts United for Health
               </h1>
+              <p className="font-serif italic text-lg sm:text-xl font-medium text-[#801824] leading-snug">
+                From our hearts to yours — spreading warmth, care, and heart health together.
+              </p>
               <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed max-w-2xl">
                 We connect volunteers, high school chapters, and local clinics to share CPR training, blood pressure literacy, and cardiovascular research—free to join for everyone.
               </p>
