@@ -16,6 +16,7 @@ const MOBILE_NAV_LINKS = [
   { href: '#home', label: 'Home' },
   { href: '#reach-map', label: 'Reach Map' },
   { href: '#chapters', label: 'Start a Chapter' },
+  { href: '#officers', label: 'Officers' },
   { href: '#partnerships', label: 'Partnerships' },
   { href: '#donate', label: 'Donate' },
   { href: '#events-competitions', label: 'Events & Competitions' },
@@ -53,13 +54,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         <nav
           aria-label="Primary navigation"
-          className="hidden lg:flex items-center gap-4 text-sm font-medium text-[#5E514C]"
+          className="hidden lg:flex items-center gap-3 xl:gap-4 text-xs xl:text-sm font-medium text-[#5E514C]"
         >
           <a
             href="#reach-map"
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
             Reach Map
+          </a>
+          <a
+            href="#officers"
+            className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          >
+            Officers
           </a>
           <a
             href="#events-competitions"

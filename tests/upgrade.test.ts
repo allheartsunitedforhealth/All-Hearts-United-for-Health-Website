@@ -1340,16 +1340,17 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
       '01:home',
       '02:reach-map',
       '03:chapters',
-      '04:partnerships',
-      '05:donate',
-      '06:events-competitions',
-      '07:sponsors',
-      '08:volunteer',
-      '09:member-portal',
-      '10:published-works',
-      '11:courses',
-      '12:games-leaderboard',
-      '13:fun-facts-suggestions',
+      '04:officers',
+      '05:partnerships',
+      '06:donate',
+      '07:events-competitions',
+      '08:sponsors',
+      '09:volunteer',
+      '10:member-portal',
+      '11:published-works',
+      '12:courses',
+      '13:games-leaderboard',
+      '14:fun-facts-suggestions',
     ]
   );
 
@@ -1361,24 +1362,28 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
       '01:home',
       '02:reach-map',
       '03:chapters',
-      '04:partnerships',
-      '05:donate',
-      '06:events-competitions',
-      '07:sponsors',
-      '08:volunteer',
-      '09:member-portal',
-      '10:published-works',
-      '11:courses',
-      '12:games-leaderboard',
-      '13:fun-facts-suggestions',
-      '14:officer-portal',
+      '04:officers',
+      '05:partnerships',
+      '06:donate',
+      '07:events-competitions',
+      '08:sponsors',
+      '09:volunteer',
+      '10:member-portal',
+      '11:published-works',
+      '12:courses',
+      '13:games-leaderboard',
+      '14:fun-facts-suggestions',
+      '15:officer-portal',
     ]
   );
+  const chaptersIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'chapters');
+  const officersIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'officers');
   const eventsIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'events-competitions');
   const sponsorsIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'sponsors');
   const officerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'officer-portal');
   const volunteerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'volunteer');
   const memberPortalIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'member-portal');
+  assert.equal(officersIdx, chaptersIdx + 1);
   assert.equal(sponsorsIdx, eventsIdx + 1);
   assert.equal(officerIdx, ORDERED_TOC_SECTIONS.length - 1);
   assert.equal(memberPortalIdx, volunteerIdx + 1);

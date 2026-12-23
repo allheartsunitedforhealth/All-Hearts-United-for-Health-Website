@@ -10,10 +10,8 @@ import {
   MapPin,
   ShieldCheck,
   Sparkles,
-  Users,
 } from 'lucide-react';
 import type { ChapterDirectoryEntry } from '../types';
-import { SEED_LEADERSHIP_TEAM } from '../data/seedCatalog';
 import {
   ADMIN_EMAIL,
   SOCIAL_LINKS,
@@ -758,44 +756,16 @@ export const ChaptersSection: React.FC<ChaptersSectionProps> = ({
           </div>
         </div>
 
-        {/* Founder & Executive Officer Roster (Synced with Official Sheet & Instagram) */}
-        <div
-          id="officers"
-          data-testid="officers-roster"
-          className="bg-white border border-[#EBD8CE] rounded-2xl p-6 space-y-4 scroll-mt-24"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EBD8CE] pb-3">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[#801824]">
-              <Users className="w-4 h-4" aria-hidden="true" />
-              <span>
-                Founder &amp; Executive Officers ({SEED_LEADERSHIP_TEAM.length})
-              </span>
-            </div>
-            <a
-              href={SOCIAL_LINKS.instagram.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs font-semibold text-[#801824] hover:underline underline-offset-4 whitespace-nowrap"
-            >
-              Instagram {SOCIAL_LINKS.instagram.handle} &rarr;
-            </a>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-            {SEED_LEADERSHIP_TEAM.map((officer) => (
-              <div
-                key={`${officer.name}-${officer.role}`}
-                className="p-3.5 rounded-xl bg-[#FFF9F6] border border-[#EBD8CE]/80"
-              >
-                <p className="font-semibold text-[#1D1716]">
-                  {officer.name}{' '}
-                  <span className="text-[#801824]">· {officer.role}</span>
-                </p>
-                <p className="text-[#5E514C] mt-1 leading-relaxed">
-                  {officer.initiativeIdea}
-                </p>
-              </div>
-            ))}
-          </div>
+        <div className="bg-white border border-[#EBD8CE] rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <p className="text-[#5E514C]">
+            Want to meet the student leaders guiding our mission and chapters?
+          </p>
+          <a
+            href="#officers"
+            className="text-xs font-semibold text-[#801824] hover:underline underline-offset-4 whitespace-nowrap"
+          >
+            View Our Officers Tab &rarr;
+          </a>
         </div>
       </div>
     </section>

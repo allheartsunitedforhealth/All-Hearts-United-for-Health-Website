@@ -117,6 +117,7 @@ import { PublishedWorksSection } from './components/PublishedWorksSection';
 import { VolunteerSlideSection } from './components/VolunteerSlideSection';
 import { PartnershipsAndDonateSection } from './components/PartnershipsAndDonateSection';
 import { ChaptersSection } from './components/ChaptersSection';
+import { OfficersSection } from './components/OfficersSection';
 import { SuggestionsSection } from './components/SuggestionsSection';
 import { GamesLeaderboardSection } from './components/GamesLeaderboardSection';
 import { OfficerPortalSection } from './components/OfficerPortalSection';
@@ -903,16 +904,18 @@ export default function App() {
                 }}
               />
 
+              <OfficersSection sectionNumber={fmtSec(4)} />
+
               <PartnershipsAndDonateSection
-                partnershipsNumber={fmtSec(4)}
-                donateNumber={fmtSec(5)}
+                partnershipsNumber={fmtSec(5)}
+                donateNumber={fmtSec(6)}
                 onSubmitPartnership={(input) => submitPartnershipRequest(input)}
               />
 
               {/* Events & Competitions */}
               <div id="events-competitions" className="scroll-mt-36">
                 <UpcomingEventsSection
-                  sectionNumber={fmtSec(6)}
+                  sectionNumber={fmtSec(7)}
                   events={upcomingEvents}
                   currentUser={currentUser}
                   isAdmin={canManageEvents}
@@ -936,7 +939,7 @@ export default function App() {
 
               {/* Sponsors & Thank You Wall */}
               <SponsorsSection
-                sectionNumber={fmtSec(7)}
+                sectionNumber={fmtSec(8)}
                 sponsors={sponsors}
                 events={upcomingEvents}
                 isOfficer={canManageEvents}
@@ -947,7 +950,7 @@ export default function App() {
               {/* Volunteer Hub: Opportunities, Tutorials, Sign-Up & Service Hours Together */}
               <div id="volunteer-hub" className="scroll-mt-28">
                 <VolunteerSlideSection
-                  sectionNumber={fmtSec(8)}
+                  sectionNumber={fmtSec(9)}
                   tracks={tracks}
                   user={currentUser}
                   isAdmin={isAdmin}
@@ -973,7 +976,7 @@ export default function App() {
                 />
 
                 <MemberHoursPortal
-                  sectionNumber={fmtSec(9)}
+                  sectionNumber={fmtSec(10)}
                   user={currentUser}
                   profile={profile}
                   isAdmin={isAdmin}
@@ -999,7 +1002,7 @@ export default function App() {
               {/* Published Research & Learning Resources */}
               <div id="research-submissions" className="scroll-mt-28">
                 <PublishedWorksSection
-                  sectionNumber={fmtSec(10)}
+                  sectionNumber={fmtSec(11)}
                   works={publishedWorks}
                   isAdmin={canUnpublishWorks}
                   onUnpublish={async (workId) => {
@@ -1009,7 +1012,7 @@ export default function App() {
                 />
 
                 <CoursesSection
-                  sectionNumber={fmtSec(11)}
+                  sectionNumber={fmtSec(12)}
                   courses={courses}
                   isAdmin={isAdmin}
                   onSaveCourse={handleSaveCourse}
@@ -1020,7 +1023,7 @@ export default function App() {
               {/* Games & Leaderboard */}
               <div id="games-leaderboard" className="scroll-mt-36">
                 <GamesLeaderboardSection
-                  sectionNumber={fmtSec(12)}
+                  sectionNumber={fmtSec(13)}
                   currentUser={currentUser}
                 />
               </div>
@@ -1028,7 +1031,7 @@ export default function App() {
               {/* Fun Facts & Suggestions */}
               <div id="fun-facts-suggestions" className="scroll-mt-36">
                 <SuggestionsSection
-                  sectionNumber={fmtSec(13)}
+                  sectionNumber={fmtSec(14)}
                   user={currentUser}
                   onSubmitSuggestion={(input: {
                     authorName: string;
@@ -1049,7 +1052,7 @@ export default function App() {
               {/* Officer Portal placed as the last section (Strictly hidden from public visitors & non-officer members) */}
               {isOfficer && (
                 <OfficerPortalSection
-                  sectionNumber={fmtSec(14)}
+                  sectionNumber={fmtSec(15)}
                   currentUser={currentUser}
                   onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
                   onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
@@ -1085,6 +1088,9 @@ export default function App() {
                 </a>
                 <a href="#chapters" className="hover:text-[#1D1716]">
                   Start a Chapter
+                </a>
+                <a href="#officers" className="hover:text-[#1D1716]">
+                  Officers
                 </a>
                 <a href="#partnerships" className="hover:text-[#1D1716]">
                   Partnerships
