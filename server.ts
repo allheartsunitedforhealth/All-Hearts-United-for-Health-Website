@@ -21,10 +21,11 @@ import type {
   HourLog,
   MemberTrack,
   OfficerRole,
+  SponsorRecord,
   SuggestionCategory,
   UpcomingEvent,
 } from './src/types.ts';
-import { isVisualSocialCategory } from './src/utils/cardioDomain.ts';
+import { ACTIVITY_ALLOTMENTS, isVisualSocialCategory } from './src/utils/cardioDomain.ts';
 import {
   canAccessExecutiveAdmin,
   canAccessFunFactPortal,
@@ -73,6 +74,7 @@ import {
   createOfficerInviteCode,
   deletePublishedWork,
   deleteServerEvent,
+  deleteServerSponsor,
   ensureMemberAccountFromSignup,
   findStoredUserByEmail,
   getAdminMemberAccountsSummary,
@@ -90,6 +92,8 @@ import {
   getOrUpdateStoredMemberProfile,
   getPublishedWorks,
   getServerEvents,
+  getServerSponsors,
+  getSponsorById,
   getSubmissionById,
   getSuggestions,
   getVolunteerEventNotificationRecipients,
@@ -98,6 +102,8 @@ import {
   loginOrActivateWithEmailCode,
   loginWithEmailPasswordUser,
   markBiweeklyReportSent,
+  normalizeSponsorsList,
+  saveServerSponsor,
   markEventIdeaAsAdopted,
   promoteFunFact,
   publishWorkFromSubmission,
@@ -147,10 +153,10 @@ try {
 }
 
 function getEmailTransportConfig() {
-  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
   const port = Number(process.env.SMTP_PORT || 465);
-  const user = process.env.SMTP_USER || '';
-  const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '';
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
   return { host, port, user, pass, configured: Boolean(user && pass) };
 }
 
@@ -416,6 +422,136 @@ async function sendWebsiteEmail(params: {
   });
 
   return { emailed: true, recipientEmail: targetEmail };
+}
+
+const REMOTE_ACTIVITY_COUNT = ACTIVITY_ALLOTMENTS.filter(
+  (a) => a.category !== 'Social Event Attendance'
+).length;
+const TOTAL_ACTIVITY_COUNT = ACTIVITY_ALLOTMENTS.length;
+
+async function sendAutomatedWelcomeEmail(params: {
+  recipientEmail: string;
+  memberName: string;
+  selectedActivities?: string;
+  availability?: string;
+  location?: string;
+  biweeklyEmailOptIn?: boolean;
+  eventReminderOptIn?: boolean;
+  sourceLabel?: string;
+  notifyFounder?: boolean;
+}): Promise<{
+  emailed: boolean;
+  reason?: string;
+  recipientEmail: string;
+  subject: string;
+  founderNotified?: boolean;
+}> {
+  const safeEmail = String(params.recipientEmail || '').trim().slice(0, 120);
+  const safeName = String(params.memberName || 'Official Volunteer').trim().slice(0, 100);
+  const chosenLabel = String(
+    params.selectedActivities || 'No Preference (All Volunteer & Research Opportunities)'
+  ).slice(0, 350);
+  const availLabel = String(
+    params.availability || 'Remote / Anytime (No Time Constraints)'
+  ).slice(0, 160);
+  const safeLocation = String(params.location || '').trim().slice(0, 140);
+  const biweeklyOn = params.biweeklyEmailOptIn !== false;
+  const eventOn = params.eventReminderOptIn !== false;
+  const sourceLabel = String(params.sourceLabel || 'Website Sign-Up').trim().slice(0, 80);
+
+  const welcomeCert = buildCertificateContent({
+    templateId: 'volunteer_welcome',
+    volunteerName: safeName,
+    dateIssued: formatCertificateDate(),
+  });
+  const welcomeCertPayload = buildCertificateEmailPayload(welcomeCert);
+
+  const subject =
+    'Welcome to All Hearts United for Health! Your Official Welcome Certificate & Preferences';
+
+  const welcomeHtml = `
+<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:660px;margin:0 auto;color:#1D1716;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United for Health · Free Member &amp; Volunteer Welcome</p>
+  <h2 style="margin:0 0 10px 0;font-size:20px;color:#1D1716;">Welcome, ${escapeHtml(safeName)}!</h2>
+  <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;">Your free All Hearts United for Health membership is confirmed—and your <strong>Official Volunteer Welcome</strong> certificate is enclosed below and attached as a printable sheet.</p>
+  <div style="background:#FFFFFF;border:1px solid #EBD8CE;padding:14px 16px;border-radius:8px;margin-bottom:14px;font-size:13px;line-height:1.6;">
+    <p style="margin:0 0 6px 0;"><b>Selected Activities:</b> ${escapeHtml(chosenLabel)}</p>
+    ${safeLocation ? `<p style="margin:0 0 6px 0;"><b>Location:</b> ${escapeHtml(safeLocation)}</p>` : ''}
+    <p style="margin:0 0 6px 0;"><b>Remote &amp; Flexibility:</b> ${REMOTE_ACTIVITY_COUNT} of ${TOTAL_ACTIVITY_COUNT} activities work 100% remotely with zero time constraints (${escapeHtml(availLabel)}).</p>
+    <p style="margin:0;"><b>Automated Reminders:</b> Biweekly Activity Digest (${biweeklyOn ? 'Enabled' : 'Paused'}) · Event Countdowns (${eventOn ? 'Enabled' : 'Paused'})</p>
+  </div>
+  <div style="background:#F6EBDC;border:4px solid #4E2E1D;border-radius:10px;padding:6px;margin-bottom:14px;">
+    <div style="background:#FBF4E8;border:1.5px solid #9E734B;border-radius:6px;padding:18px;text-align:center;">
+      <p style="margin:0 0 4px 0;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#6E4427;font-weight:700;">${escapeHtml(welcomeCert.badgeTitle)}</p>
+      <p style="margin:0 0 6px 0;font-size:12px;text-transform:uppercase;letter-spacing:1.1px;color:#6D4C37;font-weight:600;">${escapeHtml(welcomeCert.leadIn)}</p>
+      <p style="margin:0 0 10px 0;font-family:Georgia,serif;font-size:26px;font-weight:700;color:#4A2816;border-bottom:2px solid #8B5E3C;display:inline-block;padding-bottom:4px;">${escapeHtml(welcomeCert.primaryRecipient)}</p>
+      <p style="margin:6px 0 6px 0;font-size:13px;line-height:1.6;color:#382216;">${escapeHtml(welcomeCert.bodyText)}</p>
+      ${welcomeCert.secondaryText ? `<p style="margin:0 0 10px 0;font-size:12px;line-height:1.5;color:#5E4231;">${escapeHtml(welcomeCert.secondaryText)}</p>` : ''}
+      <p style="margin:10px 0 0 0;font-size:12px;color:#6D4C37;"><strong>${escapeHtml(welcomeCert.dateLabel)}:</strong> ${escapeHtml(welcomeCert.dateIssued)} · <strong>${escapeHtml(welcomeCert.signatureLine)}</strong></p>
+    </div>
+  </div>
+  <p style="margin:0;font-size:12px;color:#5E514C;">Open the attached printable certificate (${escapeHtml(welcomeCertPayload.attachment.filename)}) in any browser to print or save as PDF.</p>
+</div>`.trim();
+
+  const welcomeText = [
+    `Hi ${safeName},`,
+    '',
+    'Welcome to All Hearts United for Health! Your free membership and Volunteer & Research access are confirmed.',
+    `Selected Activities: ${chosenLabel}`,
+    ...(safeLocation ? [`Location: ${safeLocation}`] : []),
+    `Flexibility: ${REMOTE_ACTIVITY_COUNT} of ${TOTAL_ACTIVITY_COUNT} activities work 100% remotely with no time constraints (${availLabel}).`,
+    `Automated Reminders: Biweekly Activity Digest (${biweeklyOn ? 'Enabled' : 'Paused'}) · Event Countdowns (${eventOn ? 'Enabled' : 'Paused'})`,
+    '',
+    welcomeCert.renderedPlainText,
+  ].join('\n');
+
+  const welcomeRes = await sendWebsiteEmail({
+    to: safeEmail,
+    subject,
+    text: welcomeText,
+    html: welcomeHtml,
+    replyTo: RECIPIENT_EMAIL,
+    attachments: [welcomeCertPayload.attachment],
+  });
+
+  let founderNotified = false;
+  if (params.notifyFounder && safeEmail.toLowerCase() !== RECIPIENT_EMAIL.toLowerCase()) {
+    try {
+      const founderRes = await sendWebsiteEmail({
+        to: RECIPIENT_EMAIL,
+        subject: `[New Member Sign-Up] ${safeName} (${sourceLabel})`,
+        text: [
+          `A new member joined All Hearts United for Health via ${sourceLabel}.`,
+          `Name: ${safeName}`,
+          `Email: ${safeEmail}`,
+          ...(safeLocation ? [`Location: ${safeLocation}`] : []),
+          `Selected Activities: ${chosenLabel}`,
+          `Welcome Email Delivered: ${welcomeRes.emailed ? 'Yes' : `No (${welcomeRes.reason || 'smtp_not_configured'})`}`,
+        ].join('\n'),
+        html: `
+<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#FFF9F6;padding:20px;border:1px solid #EBD8CE;border-radius:10px;color:#1D1716;">
+  <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:#801824;font-weight:700;">All Hearts United · New Member Sign-Up</p>
+  <h2 style="margin:0 0 12px 0;font-size:18px;">${escapeHtml(safeName)} joined via ${escapeHtml(sourceLabel)}</h2>
+  <p style="margin:0 0 6px 0;font-size:13px;"><b>Email:</b> ${escapeHtml(safeEmail)}</p>
+  ${safeLocation ? `<p style="margin:0 0 6px 0;font-size:13px;"><b>Location:</b> ${escapeHtml(safeLocation)}</p>` : ''}
+  <p style="margin:0 0 6px 0;font-size:13px;"><b>Activities:</b> ${escapeHtml(chosenLabel)}</p>
+  <p style="margin:12px 0 0 0;font-size:11px;color:#5E514C;">Welcome email status: ${welcomeRes.emailed ? 'Delivered to inbox' : escapeHtml(welcomeRes.reason || 'queued')}</p>
+</div>`,
+        replyTo: safeEmail,
+      });
+      founderNotified = founderRes.emailed;
+    } catch (founderErr) {
+      console.warn('Founder signup alert skipped:', founderErr);
+    }
+  }
+
+  return {
+    emailed: welcomeRes.emailed,
+    reason: welcomeRes.reason,
+    recipientEmail: welcomeRes.recipientEmail,
+    subject,
+    founderNotified,
+  };
 }
 
 function escapeHtml(text: string): string {
@@ -804,7 +940,7 @@ export async function createAppServer(): Promise<express.Express> {
     res.json({ ok: true, user: result.user, sessionToken: result.sessionToken });
   });
 
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', async (req, res) => {
     const email = normalizeMemberEmail(req.body?.email) || normalizeOfficerEmail(req.body?.email);
     const result = registerEmailPasswordUser({
       email,
@@ -832,7 +968,34 @@ export async function createAppServer(): Promise<express.Express> {
       return;
     }
     setSessionCookie(req, res, result.sessionToken);
-    res.json({ ok: true, user: result.user, sessionToken: result.sessionToken });
+
+    let welcomeEmailed = false;
+    let welcomeEmailReason: string | undefined;
+    if (result.isNewAccount && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.user.email)) {
+      try {
+        const welcomeRes = await sendAutomatedWelcomeEmail({
+          recipientEmail: result.user.email,
+          memberName: result.user.displayName || 'Official Volunteer',
+          location: typeof req.body?.location === 'string' ? req.body.location : undefined,
+          sourceLabel: 'Email Sign-Up',
+          notifyFounder: true,
+        });
+        welcomeEmailed = welcomeRes.emailed;
+        welcomeEmailReason = welcomeRes.reason;
+      } catch (welcomeErr) {
+        console.warn('Register welcome email dispatch skipped:', welcomeErr);
+        welcomeEmailReason = 'send_error';
+      }
+    }
+
+    res.json({
+      ok: true,
+      user: result.user,
+      sessionToken: result.sessionToken,
+      isNewAccount: result.isNewAccount,
+      welcomeEmailed,
+      welcomeEmailReason,
+    });
   });
 
   app.post('/api/auth/set-password', (req, res) => {
@@ -1176,6 +1339,7 @@ export async function createAppServer(): Promise<express.Express> {
       });
 
       let welcomeEmailed = false;
+      let welcomeEmailReason: string | undefined;
       if (
         safeChannel === 'Volunteer & Research Sign-ups' &&
         /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeSenderEmail)
@@ -1188,65 +1352,27 @@ export async function createAppServer(): Promise<express.Express> {
           eventReminderOptIn: safeFields.eventReminderOptIn !== false,
         });
 
-        const chosenLabel = String(
-          safeFields.selectedActivities || 'No Preference (All Volunteer & Research Opportunities)'
-        ).slice(0, 350);
-        const availLabel = String(
-          safeFields.availability || 'Remote / Anytime (No Time Constraints)'
-        ).slice(0, 160);
-        const biweeklyOn = safeFields.biweeklyEmailOptIn !== false;
-        const eventOn = safeFields.eventReminderOptIn !== false;
-
-        const welcomeCert = buildCertificateContent({
-          templateId: 'volunteer_welcome',
-          volunteerName: safeSenderName,
-          dateIssued: formatCertificateDate(),
-        });
-        const welcomeCertPayload = buildCertificateEmailPayload(welcomeCert);
-
-        const welcomeHtml = `
-<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:660px;margin:0 auto;color:#1D1716;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:12px;">
-  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United for Health · Free Member &amp; Volunteer Welcome</p>
-  <h2 style="margin:0 0 10px 0;font-size:20px;color:#1D1716;">Welcome, ${escapeHtml(safeSenderName)}!</h2>
-  <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;">Your free Volunteer &amp; Research sign-up is confirmed—and your official <strong>Official Volunteer Welcome</strong> certificate is enclosed below and attached as a printable sheet.</p>
-  <div style="background:#FFFFFF;border:1px solid #EBD8CE;padding:14px 16px;border-radius:8px;margin-bottom:14px;font-size:13px;line-height:1.6;">
-    <p style="margin:0 0 6px 0;"><b>Selected Activities:</b> ${escapeHtml(chosenLabel)}</p>
-    <p style="margin:0 0 6px 0;"><b>Remote &amp; Flexibility:</b> 9 of 10 activities work 100% remotely with zero time constraints (${escapeHtml(availLabel)}).</p>
-    <p style="margin:0;"><b>Automated Reminders:</b> Biweekly Activity Digest (${biweeklyOn ? 'Enabled' : 'Paused'}) · Event Countdowns (${eventOn ? 'Enabled' : 'Paused'})</p>
-  </div>
-  <div style="background:#F6EBDC;border:4px solid #4E2E1D;border-radius:10px;padding:6px;margin-bottom:14px;">
-    <div style="background:#FBF4E8;border:1.5px solid #9E734B;border-radius:6px;padding:18px;text-align:center;">
-      <p style="margin:0 0 4px 0;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#6E4427;font-weight:700;">${escapeHtml(welcomeCert.badgeTitle)}</p>
-      <p style="margin:0 0 6px 0;font-size:12px;text-transform:uppercase;letter-spacing:1.1px;color:#6D4C37;font-weight:600;">${escapeHtml(welcomeCert.leadIn)}</p>
-      <p style="margin:0 0 10px 0;font-family:Georgia,serif;font-size:26px;font-weight:700;color:#4A2816;border-bottom:2px solid #8B5E3C;display:inline-block;padding-bottom:4px;">${escapeHtml(welcomeCert.primaryRecipient)}</p>
-      <p style="margin:6px 0 6px 0;font-size:13px;line-height:1.6;color:#382216;">${escapeHtml(welcomeCert.bodyText)}</p>
-      ${welcomeCert.secondaryText ? `<p style="margin:0 0 10px 0;font-size:12px;line-height:1.5;color:#5E4231;">${escapeHtml(welcomeCert.secondaryText)}</p>` : ''}
-      <p style="margin:10px 0 0 0;font-size:12px;color:#6D4C37;"><strong>${escapeHtml(welcomeCert.dateLabel)}:</strong> ${escapeHtml(welcomeCert.dateIssued)} · <strong>${escapeHtml(welcomeCert.signatureLine)}</strong></p>
-    </div>
-  </div>
-  <p style="margin:0;font-size:12px;color:#5E514C;">Open the attached printable certificate (${escapeHtml(welcomeCertPayload.attachment.filename)}) in any browser to print or save as PDF.</p>
-</div>`.trim();
-
-        const welcomeText = [
-          `Hi ${safeSenderName},`,
-          '',
-          'Welcome to All Hearts United for Health! Your free Volunteer & Research sign-up is confirmed.',
-          `Selected Activities: ${chosenLabel}`,
-          welcomeCert.renderedPlainText,
-        ].join('\n');
-
         try {
-          const welcomeRes = await sendWebsiteEmail({
-            to: safeSenderEmail,
-            subject: 'Welcome to All Hearts United for Health! Your Official Welcome Certificate & Preferences',
-            text: welcomeText,
-            html: welcomeHtml,
-            replyTo: RECIPIENT_EMAIL,
-            attachments: [welcomeCertPayload.attachment],
+          const welcomeRes = await sendAutomatedWelcomeEmail({
+            recipientEmail: safeSenderEmail,
+            memberName: safeSenderName,
+            selectedActivities:
+              typeof safeFields.selectedActivities === 'string'
+                ? safeFields.selectedActivities
+                : undefined,
+            availability:
+              typeof safeFields.availability === 'string' ? safeFields.availability : undefined,
+            location: typeof safeFields.location === 'string' ? safeFields.location : undefined,
+            biweeklyEmailOptIn: safeFields.biweeklyEmailOptIn !== false,
+            eventReminderOptIn: safeFields.eventReminderOptIn !== false,
+            sourceLabel: 'Volunteer & Research Sign-Up',
+            notifyFounder: false, // founder notification already sent above
           });
           welcomeEmailed = welcomeRes.emailed;
+          welcomeEmailReason = welcomeRes.reason;
         } catch (welcomeErr) {
           console.warn('Welcome email dispatch skipped:', welcomeErr);
+          welcomeEmailReason = 'send_error';
         }
       }
 
@@ -1255,6 +1381,7 @@ export async function createAppServer(): Promise<express.Express> {
         deliveryStatus: result.emailed ? 'emailed' : 'queued',
         emailed: result.emailed,
         welcomeEmailed,
+        welcomeEmailReason,
         certificateEmailed: welcomeEmailed,
         recipientEmail: result.recipientEmail,
         routedOfficers: recipientTargets,
@@ -2266,6 +2393,7 @@ export async function createAppServer(): Promise<express.Express> {
       flyerUrl: sanitizeSafeHttpOrUploadUrl(b.flyerUrl, true),
       flyerLink: sanitizeSafeHttpOrUploadUrl(b.flyerLink, false),
       rsvpUrl: sanitizeSafeHttpOrUploadUrl(b.rsvpUrl, false),
+      sponsors: normalizeSponsorsList(b.sponsors),
     };
     const saved = saveServerEvent(eventObj);
 
@@ -2387,6 +2515,103 @@ export async function createAppServer(): Promise<express.Express> {
       });
     }
     res.json({ ok, events: getServerEvents() });
+  });
+
+  app.get('/api/sponsors', (_req, res) => {
+    res.json({ ok: true, sponsors: getServerSponsors({ includeOfficerEmail: false }) });
+  });
+
+  app.post('/api/sponsors', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canCreateOrManageEvents(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Signed-in officer account required to add or update sponsors.',
+      });
+      return;
+    }
+    const b = req.body ?? {};
+    const sponsorName = String(b.sponsorName || '').trim().slice(0, 140);
+    const eventName = String(b.eventName || 'General / All Events').trim().slice(0, 160);
+    const contribution = String(b.contribution || '').trim().slice(0, 800);
+    if (sponsorName.length < 2) {
+      res.status(400).json({ ok: false, error: 'Sponsor name is required (at least 2 characters).' });
+      return;
+    }
+    if (contribution.length < 3) {
+      res.status(400).json({
+        ok: false,
+        error: 'Please describe how this sponsor helped.',
+      });
+      return;
+    }
+    const rawId = String(b.id || `spn_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`)
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 128);
+    const sponsorId = rawId || `spn_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+    const existing = getSponsorById(sponsorId);
+    const sponsorObj: SponsorRecord = {
+      id: sponsorId,
+      sponsorName,
+      eventId: String(b.eventId || '').trim().slice(0, 128),
+      eventName: eventName || 'General / All Events',
+      contribution,
+      createdByOfficerName: existing?.createdByOfficerName || user.displayName,
+      createdByOfficerEmail: existing?.createdByOfficerEmail || user.email,
+      createdAtIso:
+        existing?.createdAtIso ||
+        (typeof b.createdAtIso === 'string' && b.createdAtIso.trim()
+          ? b.createdAtIso.trim().slice(0, 40)
+          : new Date().toISOString()),
+    };
+    const saved = saveServerSponsor(sponsorObj);
+    const { createdByOfficerEmail: _omitted, ...publicSaved } = saved;
+
+    appendAuditLog({
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+      action: existing ? 'updated_sponsor' : 'created_sponsor',
+      targetType: 'sponsor',
+      targetId: saved.id,
+      targetTitle: saved.sponsorName,
+      summary: `${saved.eventName} · ${saved.contribution.slice(0, 120)}`,
+      source: 'officer_portal',
+    });
+
+    res.json({
+      ok: true,
+      sponsor: publicSaved,
+      sponsors: getServerSponsors({ includeOfficerEmail: false }),
+    });
+  });
+
+  app.delete('/api/sponsors/:id', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canCreateOrManageEvents(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Signed-in officer account required to delete sponsors.',
+      });
+      return;
+    }
+    const existing = getSponsorById(req.params.id);
+    const ok = deleteServerSponsor(req.params.id);
+    if (ok && existing) {
+      appendAuditLog({
+        officerName: user.displayName,
+        officerEmail: user.email,
+        officerRole: user.role,
+        action: 'deleted_sponsor',
+        targetType: 'sponsor',
+        targetId: existing.id,
+        targetTitle: existing.sponsorName,
+        summary: existing.eventName,
+        source: 'officer_portal',
+      });
+    }
+    res.json({ ok, sponsors: getServerSponsors({ includeOfficerEmail: false }) });
   });
 
   app.post('/api/events/rsvp', async (req, res) => {
@@ -3116,7 +3341,24 @@ export async function createAppServer(): Promise<express.Express> {
       formTitle: typeof body.formTitle === 'string' ? body.formTitle : undefined,
       records: filteredRecords,
     });
-    res.json({ ok: true, mode: 'apps_script_webhook', ...outcome });
+    let welcomeEmailsSent = 0;
+    for (const acc of outcome.newAccounts) {
+      try {
+        const resWelcome = await sendAutomatedWelcomeEmail({
+          recipientEmail: acc.email,
+          memberName: acc.fullName,
+          selectedActivities: acc.selectedActivities,
+          availability: acc.availability,
+          location: acc.location,
+          sourceLabel: 'Google Form Sign-Up',
+          notifyFounder: true,
+        });
+        if (resWelcome.emailed) welcomeEmailsSent += 1;
+      } catch (welcomeErr) {
+        console.warn('Google Form welcome email dispatch skipped:', welcomeErr);
+      }
+    }
+    res.json({ ok: true, mode: 'apps_script_webhook', welcomeEmailsSent, ...outcome });
   });
 
   app.get('/api/reports/biweekly', async (req, res) => {
@@ -3664,6 +3906,23 @@ export async function createAppServer(): Promise<express.Express> {
     const emailPayload = buildCertificateEmailPayload(cert, { triggerNote });
 
     try {
+      if (templateId === 'volunteer_welcome' && body.triggerReason === 'new_member_join') {
+        const welcomeRes = await sendAutomatedWelcomeEmail({
+          recipientEmail: user.email,
+          memberName: volunteerName,
+          sourceLabel: user.authProvider === 'google' ? 'Google Sign-In' : 'Website Sign-Up',
+          notifyFounder: true,
+        });
+        res.json({
+          ok: true,
+          emailed: welcomeRes.emailed,
+          reason: welcomeRes.reason,
+          recipientEmail: user.email,
+          subject: welcomeRes.subject,
+        });
+        return;
+      }
+
       const result = await sendWebsiteEmail({
         to: user.email,
         cc: templateId === 'individual_hours' ? RECIPIENT_EMAIL : undefined,

@@ -374,6 +374,19 @@ export interface UpcomingEvent {
   flyerUrl: string;
   flyerLink: string;
   rsvpUrl: string;
+  sponsors?: string[];
+  updatedAt?: unknown;
+}
+
+export interface SponsorRecord {
+  id: string;
+  sponsorName: string;
+  eventId?: string;
+  eventName: string;
+  contribution: string;
+  createdByOfficerName?: string;
+  createdByOfficerEmail?: string;
+  createdAtIso: string;
   updatedAt?: unknown;
 }
 
@@ -425,6 +438,9 @@ export type OfficerAuditAction =
   | 'created_event'
   | 'updated_event'
   | 'deleted_event'
+  | 'created_sponsor'
+  | 'updated_sponsor'
+  | 'deleted_sponsor'
   | 'adopted_event_idea'
   | 'sent_event_blast'
   | 'tested_email_delivery'
@@ -448,6 +464,7 @@ export interface OfficerAuditLog {
     | 'fun_fact'
     | 'event_rsvp'
     | 'event'
+    | 'sponsor'
     | 'report'
     | 'roster_config'
     | 'member_account'

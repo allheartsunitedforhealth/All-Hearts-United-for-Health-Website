@@ -7,6 +7,7 @@ import {
   Clock,
   Edit3,
   ExternalLink,
+  HeartHandshake,
   Image as ImageIcon,
   Mail,
   MapPin,
@@ -86,6 +87,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
   const [flyerUrl, setFlyerUrl] = useState('');
   const [flyerLink, setFlyerLink] = useState('');
   const [rsvpUrl, setRsvpUrl] = useState('');
+  const [sponsorsInput, setSponsorsInput] = useState('');
   const [notifyVolunteers, setNotifyVolunteers] = useState(true);
   const [customEmailNote, setCustomEmailNote] = useState('');
   const [uploadingFlyer, setUploadingFlyer] = useState(false);
@@ -131,6 +133,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     setFlyerUrl('');
     setFlyerLink('');
     setRsvpUrl('');
+    setSponsorsInput('');
     setNotifyVolunteers(true);
     setCustomEmailNote('');
     setEditorError(null);
@@ -148,6 +151,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
     setFlyerUrl(evt.flyerUrl);
     setFlyerLink(evt.flyerLink);
     setRsvpUrl(evt.rsvpUrl);
+    setSponsorsInput(Array.isArray(evt.sponsors) ? evt.sponsors.join(', ') : '');
     setNotifyVolunteers(false);
     setCustomEmailNote('');
     setEditorError(null);
@@ -190,6 +194,16 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
         ? ''
         : new Date(eventDateTimeLocal).toISOString();
 
+    const parsedSponsors = Array.from(
+      new Set(
+        sponsorsInput
+          .split(/[,;\n]/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 30)
+      )
+    );
+
     setSaving(true);
     try {
       const saveResult = await onSaveEvent({
@@ -203,6 +217,7 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
         flyerUrl,
         flyerLink,
         rsvpUrl,
+        sponsors: parsedSponsors,
         notifyVolunteers,
         customEmailNote: customEmailNote.trim() || undefined,
       });
@@ -526,6 +541,23 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
               </div>
             </div>
 
+            <div>
+              <label htmlFor="evt-sponsors" className="block text-xs font-semibold mb-1">
+                Event Sponsors (Optional — separate multiple names with commas)
+              </label>
+              <input
+                id="evt-sponsors"
+                type="text"
+                value={sponsorsInput}
+                onChange={(e) => setSponsorsInput(e.target.value)}
+                placeholder="e.g. Cornerstone Bakery, The Patel Family, Local Print Shop"
+                className="w-full px-3.5 py-2 text-sm bg-white border border-[#EBD8CE] rounded-lg"
+              />
+              <p className="mt-1 text-[11px] text-[#7A6B66]">
+                Sponsors listed here automatically appear on the event card and unlock the Thank You banner on the Sponsors tab.
+              </p>
+            </div>
+
             <div className="p-3.5 rounded-xl bg-white border border-[#EBD8CE] space-y-2.5 text-xs">
               <label className="flex items-start gap-2.5 cursor-pointer">
                 <input
@@ -619,6 +651,22 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
               <p className="text-sm text-[#5E514C] leading-relaxed">
                 {classified.closestUpcoming.description}
               </p>
+
+              {classified.closestUpcoming.sponsors && classified.closestUpcoming.sponsors.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E514C] pt-1">
+                  <HeartHandshake className="w-3.5 h-3.5 text-[#801824] shrink-0" aria-hidden="true" />
+                  <span>
+                    <strong className="text-[#1D1716]">Sponsored by:</strong>{' '}
+                    {classified.closestUpcoming.sponsors.join(', ')}
+                  </span>
+                  <a
+                    href="#sponsors"
+                    className="font-semibold text-[#801824] hover:underline underline-offset-4"
+                  >
+                    Thank You Wall &rarr;
+                  </a>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 {classified.closestUpcoming.eventType === 'Competition' ? (
@@ -817,6 +865,16 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                         {evt.description}
                       </p>
 
+                      {evt.sponsors && evt.sponsors.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#5E514C]">
+                          <HeartHandshake className="w-3.5 h-3.5 text-[#801824] shrink-0" aria-hidden="true" />
+                          <span>
+                            <strong className="text-[#1D1716]">Sponsored by:</strong>{' '}
+                            {evt.sponsors.join(', ')}
+                          </span>
+                        </div>
+                      )}
+
                       {evt.flyerUrl && (
                         <button
                           type="button"
@@ -985,6 +1043,15 @@ export const UpcomingEventsSection: React.FC<UpcomingEventsSectionProps> = ({
                     <p className="text-xs text-[#5E514C] leading-relaxed">
                       {evt.description}
                     </p>
+                    {evt.sponsors && evt.sponsors.length > 0 && (
+                      <p className="text-[11px] text-[#5E514C] flex items-center gap-1.5 pt-0.5">
+                        <HeartHandshake className="w-3 h-3 text-[#801824] shrink-0" aria-hidden="true" />
+                        <span>
+                          <strong className="text-[#1D1716]">Sponsored by:</strong>{' '}
+                          {evt.sponsors.join(', ')}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   {evt.flyerUrl && (

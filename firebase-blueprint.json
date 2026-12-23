@@ -1013,6 +1013,14 @@
           "type": "string",
           "maxLength": 400
         },
+        "sponsors": {
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -1028,6 +1036,58 @@
         "flyerUrl",
         "flyerLink",
         "rsvpUrl",
+        "updatedAt"
+      ]
+    },
+    "SponsorRecord": {
+      "title": "SponsorRecord",
+      "description": "Public sponsor recognition entry listing who sponsored All Hearts United, which event they helped with, and what they contributed (non-PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sponsorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "eventId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "eventName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "contribution": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 800
+        },
+        "createdByOfficerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sponsorName",
+        "eventName",
+        "contribution",
+        "createdAtIso",
         "updatedAt"
       ]
     },
@@ -1370,6 +1430,10 @@
     "/member_join_events/{joinId}": {
       "schema": { "$ref": "#/entities/MemberJoinEvent" },
       "description": "Publicly listable non-PII split collection tracking new member join dates and locations across deployments."
+    },
+    "/sponsors/{sponsorId}": {
+      "schema": { "$ref": "#/entities/SponsorRecord" },
+      "description": "Public sponsor recognition wall listing sponsors, supported events, and contributions (officer/admin editable only)."
     }
   }
 }

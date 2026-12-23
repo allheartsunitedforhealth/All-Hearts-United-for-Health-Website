@@ -25,6 +25,7 @@ import {
   getVisibleTocSections,
   ORDERED_TOC_SECTIONS,
 } from '../src/components/PageTableOfContents.tsx';
+import { SEED_LEADERSHIP_TEAM } from '../src/data/seedCatalog.ts';
 import { issueActionToken, resetServerStoreForTests } from '../server/store.ts';
 import { createAppServer } from '../server.ts';
 
@@ -1342,12 +1343,13 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
       '04:partnerships',
       '05:donate',
       '06:events-competitions',
-      '07:volunteer',
-      '08:member-portal',
-      '09:published-works',
-      '10:courses',
-      '11:games-leaderboard',
-      '12:fun-facts-suggestions',
+      '07:sponsors',
+      '08:volunteer',
+      '09:member-portal',
+      '10:published-works',
+      '11:courses',
+      '12:games-leaderboard',
+      '13:fun-facts-suggestions',
     ]
   );
 
@@ -1362,22 +1364,223 @@ test('makeMemberJoinId produces deterministic non-PII IDs and TOC positions Offi
       '04:partnerships',
       '05:donate',
       '06:events-competitions',
-      '07:volunteer',
-      '08:member-portal',
-      '09:published-works',
-      '10:courses',
-      '11:games-leaderboard',
-      '12:fun-facts-suggestions',
-      '13:officer-portal',
+      '07:sponsors',
+      '08:volunteer',
+      '09:member-portal',
+      '10:published-works',
+      '11:courses',
+      '12:games-leaderboard',
+      '13:fun-facts-suggestions',
+      '14:officer-portal',
     ]
   );
+  const eventsIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'events-competitions');
+  const sponsorsIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'sponsors');
   const officerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'officer-portal');
   const volunteerIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'volunteer');
   const memberPortalIdx = ORDERED_TOC_SECTIONS.findIndex((s) => s.id === 'member-portal');
+  assert.equal(sponsorsIdx, eventsIdx + 1);
   assert.equal(officerIdx, ORDERED_TOC_SECTIONS.length - 1);
   assert.equal(memberPortalIdx, volunteerIdx + 1);
   const suggestionsSec = officerSections.find((s) => s.id === 'fun-facts-suggestions');
   assert.equal(suggestionsSec?.label, 'Fun Facts & Suggestions');
+});
+
+test('Alexandra Dunlap is removed from officer leadership team and Sponsors API enforces officer-only mutations', async () => {
+  assert.equal(
+    SEED_LEADERSHIP_TEAM.some((m) => m.name.toLowerCase().includes('alexandra')),
+    false
+  );
+  assert.equal(resolveOfficerRole('alexandra_dunlap@icloud.com'), 'member');
+  assert.equal(resolveOfficerRole('alexandra.dunlap@student.allenisd.org'), 'member');
+
+  resetServerStoreForTests();
+  const app = await createAppServer();
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    s.once('error', reject);
+  });
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const publicGet = await fetch(`${baseUrl}/api/sponsors`);
+    assert.equal(publicGet.status, 200);
+    const initialJson = (await publicGet.json()) as { ok: boolean; sponsors: unknown[] };
+    assert.equal(initialJson.ok, true);
+    assert.equal(initialJson.sponsors.length, 0);
+
+    // Unauthenticated write is forbidden
+    const anonPost = await fetch(`${baseUrl}/api/sponsors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sponsorName: 'Unauthorized Donor',
+        eventName: 'Heart Walk',
+        contribution: 'Snacks',
+      }),
+    });
+    assert.equal(anonPost.status, 403);
+
+    // Non-officer member (including Alexandra Dunlap) is forbidden
+    const alexReg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'alexandra_dunlap@icloud.com',
+        password: 'AlexMemberPassword123',
+      }),
+    });
+    assert.equal(alexReg.status, 200);
+    const alexJson = (await alexReg.json()) as {
+      sessionToken: string;
+      user: { role: string };
+    };
+    assert.equal(alexJson.user.role, 'member');
+
+    const alexPost = await fetch(`${baseUrl}/api/sponsors`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${alexJson.sessionToken}`,
+      },
+      body: JSON.stringify({
+        sponsorName: 'Unauthorized Member Donor',
+        eventName: 'Heart Walk',
+        contribution: 'Snacks & drinks',
+      }),
+    });
+    assert.equal(alexPost.status, 403);
+
+    // Register officer account (Pari Desai · Executive Admin)
+    const officerReg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'pari.desaii18@gmail.com',
+        password: 'PariOfficerPassword123',
+      }),
+    });
+    assert.equal(officerReg.status, 200);
+    const officerJson = (await officerReg.json()) as {
+      sessionToken: string;
+      user: { role: string };
+    };
+    assert.equal(officerJson.user.role, 'executive_admin');
+    const officerToken = officerJson.sessionToken;
+
+    // Officer creates an event with sponsors list
+    const evRes = await fetch(`${baseUrl}/api/events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${officerToken}`,
+      },
+      body: JSON.stringify({
+        id: 'evt_sponsor_test',
+        title: 'Heart Health Walk',
+        description: 'Community heart walk fundraiser',
+        location: 'Allen Community Park',
+        eventDateTime: '2026-08-10T10:00:00.000Z',
+        status: 'scheduled',
+        eventType: 'Social Event',
+        sponsors: ['Allen Bakery', 'allen bakery', 'Corner Coffee Shop'],
+        notifyVolunteers: false,
+      }),
+    });
+    assert.equal(evRes.status, 200);
+    const evJson = (await evRes.json()) as {
+      ok: boolean;
+      event: { sponsors?: string[] };
+    };
+    assert.deepEqual(evJson.event.sponsors, ['Allen Bakery', 'Corner Coffee Shop']);
+
+    // Officer creates a sponsor record
+    const createSpRes = await fetch(`${baseUrl}/api/sponsors`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${officerToken}`,
+      },
+      body: JSON.stringify({
+        id: 'spn_test_bakery',
+        sponsorName: 'Allen Bakery',
+        eventId: 'evt_sponsor_test',
+        eventName: 'Heart Health Walk',
+        contribution: 'Donated snacks & refreshments for 80 volunteers',
+      }),
+    });
+    assert.equal(createSpRes.status, 200);
+    const createdSpJson = (await createSpRes.json()) as {
+      ok: boolean;
+      sponsor: { id: string; sponsorName: string; createdByOfficerEmail?: string };
+      sponsors: Array<{ id: string }>;
+    };
+    assert.equal(createdSpJson.ok, true);
+    assert.equal(createdSpJson.sponsor.sponsorName, 'Allen Bakery');
+    assert.equal(createdSpJson.sponsor.createdByOfficerEmail, undefined);
+    assert.equal(createdSpJson.sponsors.length, 1);
+
+    // Non-officer delete is forbidden
+    const anonDel = await fetch(`${baseUrl}/api/sponsors/spn_test_bakery`, {
+      method: 'DELETE',
+    });
+    assert.equal(anonDel.status, 403);
+
+    // Officer delete succeeds
+    const delRes = await fetch(`${baseUrl}/api/sponsors/spn_test_bakery`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${officerToken}` },
+    });
+    assert.equal(delRes.status, 200);
+    const delJson = (await delRes.json()) as { ok: boolean; sponsors: unknown[] };
+    assert.equal(delJson.ok, true);
+    assert.equal(delJson.sponsors.length, 0);
+
+    // Brand-new email signup triggers automated welcome email flow (isNewAccount: true);
+    // repeat login via /api/auth/register does NOT re-trigger it (isNewAccount: false)
+    const newSignupRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'brand.new.welcome@example.com',
+        password: 'WelcomeTestPassword123',
+        displayName: 'New Welcome Volunteer',
+        location: 'Austin, TX, United States',
+      }),
+    });
+    assert.equal(newSignupRes.status, 200);
+    const newSignupJson = (await newSignupRes.json()) as {
+      ok: boolean;
+      isNewAccount: boolean;
+      welcomeEmailed: boolean;
+      welcomeEmailReason?: string;
+    };
+    assert.equal(newSignupJson.ok, true);
+    assert.equal(newSignupJson.isNewAccount, true);
+    assert.equal(newSignupJson.welcomeEmailed, false);
+    assert.equal(newSignupJson.welcomeEmailReason, 'smtp_not_configured');
+
+    const repeatSignupRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'brand.new.welcome@example.com',
+        password: 'WelcomeTestPassword123',
+      }),
+    });
+    assert.equal(repeatSignupRes.status, 200);
+    const repeatSignupJson = (await repeatSignupRes.json()) as {
+      ok: boolean;
+      isNewAccount: boolean;
+      welcomeEmailed: boolean;
+    };
+    assert.equal(repeatSignupJson.ok, true);
+    assert.equal(repeatSignupJson.isNewAccount, false);
+    assert.equal(repeatSignupJson.welcomeEmailed, false);
+  } finally {
+    server.close();
+  }
 });
 
 

@@ -504,14 +504,6 @@ export const SEED_LEADERSHIP_TEAM: PublicOfficerProfile[] = [
       'Strengthens member communication, external outreach, and community partner connections.',
   },
   {
-    name: 'Alexandra Dunlap',
-    role: 'Event Coordinator',
-    intro:
-      'Plans interactive workshops, volunteer drives, and community bonding events.',
-    initiativeIdea:
-      'Plans and coordinates educational workshops, volunteer drives, and community events.',
-  },
-  {
     name: 'Sharanya Banerjee',
     role: 'Event Coordinator',
     intro:

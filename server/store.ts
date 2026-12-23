@@ -32,6 +32,7 @@ import type {
   OfficerRole,
   PublishedWork,
   ServerMemberProfileRecord,
+  SponsorRecord,
   SuggestionCategory,
   UpcomingEvent,
 } from '../src/types.ts';
@@ -161,6 +162,7 @@ export interface ServerStoreState {
   funFacts: Record<string, FunFact>;
   events: Record<string, UpcomingEvent>;
   eventRsvps: Record<string, EventRsvpRecord>;
+  sponsors?: Record<string, SponsorRecord>;
   auditLogs: OfficerAuditLog[];
   gameScores: StoredGameScore[];
   visitors: Record<string, StoredVisitorRecord>;
@@ -274,6 +276,12 @@ export function seedPreRegisteredAccounts(state: ServerStoreState): boolean {
       if (!existing.signupSource) {
         existing.signupSource = entry.id.startsWith('pre_off_') ? 'officer_roster' : 'tab3_roster';
         rowChanged = true;
+      } else if (
+        entry.id === 'pre_mem_alexandra_dunlap' &&
+        existing.signupSource === 'officer_roster'
+      ) {
+        existing.signupSource = 'tab3_roster';
+        rowChanged = true;
       }
       if (rowChanged) {
         state.users[existing.id] = existing;
@@ -381,6 +389,7 @@ function createInitialState(): ServerStoreState {
     funFacts,
     events: {},
     eventRsvps: {},
+    sponsors: {},
     auditLogs: [],
     gameScores: [],
     visitors: {},
@@ -515,6 +524,7 @@ function ensureLoaded(): ServerStoreState {
             : base.funFacts,
         events: parsed.events || {},
         eventRsvps: parsed.eventRsvps || {},
+        sponsors: parsed.sponsors || {},
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
         gameScores: Array.isArray(parsed.gameScores) ? parsed.gameScores : [],
         visitors: parsed.visitors || {},
@@ -928,7 +938,7 @@ export function registerEmailPasswordUser(params: {
   track?: MemberTrack;
   location?: string;
 }):
-  | { ok: true; user: AppSessionUser; sessionToken: string }
+  | { ok: true; user: AppSessionUser; sessionToken: string; isNewAccount: boolean }
   | { ok: false; status: number; error: string; requiresOfficerVerification?: boolean } {
   const normalized = normalizeMemberEmail(params.email) || normalizeOfficerEmail(params.email);
   if (!isValidEmailAddress(normalized)) {
@@ -953,6 +963,7 @@ export function registerEmailPasswordUser(params: {
         ok: true,
         user: toAppSessionUser(existing, state.officerRoster),
         sessionToken: issueSessionToken({ id: existing.id, email: existing.email }),
+        isNewAccount: false,
       };
     }
     return {
@@ -1018,6 +1029,7 @@ export function registerEmailPasswordUser(params: {
     ok: true,
     user: sessionUser,
     sessionToken: issueSessionToken({ id: stored.id, email: stored.email }),
+    isNewAccount: !existing,
   };
 }
 
@@ -2597,6 +2609,22 @@ export function getVolunteerEventNotificationRecipients(): Array<{
   return out;
 }
 
+export function normalizeSponsorsList(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    const clean = String(raw ?? '').trim().slice(0, 100);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
 export function saveServerEvent(input: UpcomingEvent): UpcomingEvent {
   const state = ensureLoaded();
   const eventType: EventTypeTag =
@@ -2604,6 +2632,7 @@ export function saveServerEvent(input: UpcomingEvent): UpcomingEvent {
   const normalized: UpcomingEvent = {
     ...input,
     eventType,
+    sponsors: normalizeSponsorsList(input.sponsors),
   };
   state.events[normalized.id] = normalized;
   saveState(state);
@@ -2628,7 +2657,61 @@ export function getServerEvents(): UpcomingEvent[] {
   return Object.values(state.events).map((ev) => ({
     ...ev,
     eventType: ev.eventType || 'Social Event',
+    sponsors: normalizeSponsorsList(ev.sponsors),
   }));
+}
+
+export function getServerSponsors(options?: { includeOfficerEmail?: boolean }): SponsorRecord[] {
+  const state = ensureLoaded();
+  const list = Object.values(state.sponsors || {}).map((sp) => {
+    if (options?.includeOfficerEmail) return { ...sp };
+    const { createdByOfficerEmail: _omitted, ...publicRecord } = sp;
+    return publicRecord;
+  });
+  return list.sort((a, b) =>
+    String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))
+  );
+}
+
+export function getSponsorById(sponsorId: string): SponsorRecord | null {
+  const state = ensureLoaded();
+  return (state.sponsors || {})[sponsorId] || null;
+}
+
+export function saveServerSponsor(input: SponsorRecord): SponsorRecord {
+  const state = ensureLoaded();
+  if (!state.sponsors) state.sponsors = {};
+  const existing = state.sponsors[input.id];
+  const nowIso = new Date().toISOString();
+  const normalized: SponsorRecord = {
+    id: input.id.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128),
+    sponsorName: String(input.sponsorName || '').trim().slice(0, 140),
+    eventId: String(input.eventId || '').trim().slice(0, 128),
+    eventName: String(input.eventName || 'General / All Events').trim().slice(0, 160),
+    contribution: String(input.contribution || '').trim().slice(0, 800),
+    createdByOfficerName: String(
+      input.createdByOfficerName || existing?.createdByOfficerName || ''
+    )
+      .trim()
+      .slice(0, 100),
+    createdByOfficerEmail: String(
+      input.createdByOfficerEmail || existing?.createdByOfficerEmail || ''
+    )
+      .trim()
+      .slice(0, 120),
+    createdAtIso: String(input.createdAtIso || existing?.createdAtIso || nowIso).slice(0, 40),
+  };
+  state.sponsors[normalized.id] = normalized;
+  saveState(state);
+  return normalized;
+}
+
+export function deleteServerSponsor(sponsorId: string): boolean {
+  const state = ensureLoaded();
+  if (!state.sponsors || !state.sponsors[sponsorId]) return false;
+  delete state.sponsors[sponsorId];
+  saveState(state);
+  return true;
 }
 
 export function getActiveCompetitions(eventsList?: UpcomingEvent[]): UpcomingEvent[] {
@@ -3403,6 +3486,13 @@ export function upsertGoogleFormResponses(params: {
   addedCount: number;
   updatedCount: number;
   accountsCreatedCount: number;
+  newAccounts: Array<{
+    email: string;
+    fullName: string;
+    location: string;
+    selectedActivities: string;
+    availability: string;
+  }>;
   status: GoogleFormSyncStatus;
   responses: GoogleFormResponseRecord[];
 } {
@@ -3414,6 +3504,13 @@ export function upsertGoogleFormResponses(params: {
   let addedCount = 0;
   let updatedCount = 0;
   let accountsCreatedCount = 0;
+  const newAccounts: Array<{
+    email: string;
+    fullName: string;
+    location: string;
+    selectedActivities: string;
+    availability: string;
+  }> = [];
 
   for (const incoming of params.records) {
     const normEmail = normalizeMemberEmail(incoming.email) || normalizeOfficerEmail(incoming.email);
@@ -3435,6 +3532,16 @@ export function upsertGoogleFormResponses(params: {
     });
     if (!existingBefore && acc) {
       accountsCreatedCount += 1;
+      newAccounts.push({
+        email: normEmail,
+        fullName: incoming.fullName || acc.displayName || 'Heart Volunteer',
+        location: incoming.location || '',
+        selectedActivities:
+          Array.isArray(incoming.selectedActivities) && incoming.selectedActivities.length > 0
+            ? incoming.selectedActivities.join(', ')
+            : 'No Preference (All Volunteer & Research Opportunities)',
+        availability: incoming.availability || 'Remote / Anytime (No Time Constraints)',
+      });
     }
 
     const existingResponses: GoogleFormResponseRecord[] = Object.values(state.syncedFormResponses);
@@ -3481,6 +3588,7 @@ export function upsertGoogleFormResponses(params: {
     addedCount,
     updatedCount,
     accountsCreatedCount,
+    newAccounts,
     status: dashboard.status,
     responses: dashboard.responses,
   };

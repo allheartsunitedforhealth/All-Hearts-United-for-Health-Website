@@ -180,7 +180,7 @@
       "state": "TX",
       "country": "USA",
       "goalHours": 40,
-      "signupSource": "officer_roster",
+      "signupSource": "tab3_roster",
       "authProvider": "email_password",
       "createdAtIso": "2026-12-11T01:22:20.076Z",
       "lastLoginAtIso": ""

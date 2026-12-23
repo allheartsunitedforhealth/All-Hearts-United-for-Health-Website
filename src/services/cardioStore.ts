@@ -55,6 +55,7 @@ import type {
   PublishedWork,
   SiteMediaItem,
   SiteStats,
+  SponsorRecord,
   SuggestionCategory,
   UpcomingEvent,
   VolunteerSignup,
@@ -745,13 +746,18 @@ export async function getOrCreateMemberProfile(params: {
         typeof window !== 'undefined' &&
         window.localStorage?.getItem(welcomeSentKey) === '1';
       if (!alreadySent && newProfile.email.includes('@')) {
-        if (typeof window !== 'undefined') {
-          window.localStorage?.setItem(welcomeSentKey, '1');
-        }
         void triggerAutoCertificateEmail({
           templateId: 'volunteer_welcome',
           volunteerName: newProfile.displayName,
           triggerReason: 'new_member_join',
+        }).then((sent) => {
+          if (sent?.emailed && typeof window !== 'undefined') {
+            try {
+              window.localStorage?.setItem(welcomeSentKey, '1');
+            } catch {
+              // ignore storage errors
+            }
+          }
         });
       }
     } catch {
@@ -2584,14 +2590,34 @@ export async function uploadFounderMediaFile(
   return json.url;
 }
 
+function normalizeClientSponsors(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    const clean = String(raw ?? '').trim().slice(0, 100);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
 export async function fetchUpcomingEvents(): Promise<UpcomingEvent[]> {
   let firestoreEvents: UpcomingEvent[] = [];
   try {
     const snap = await getDocs(collection(db, 'upcoming_events'));
-    firestoreEvents = snap.docs.map((d) => ({
-      ...(d.data() as UpcomingEvent),
-      eventType: (d.data() as UpcomingEvent).eventType || 'Social Event',
-    }));
+    firestoreEvents = snap.docs.map((d) => {
+      const data = d.data() as UpcomingEvent;
+      return {
+        ...data,
+        eventType: data.eventType || 'Social Event',
+        sponsors: normalizeClientSponsors(data.sponsors),
+      };
+    });
   } catch (error) {
     console.warn('Error loading Firestore upcoming events:', error);
   }
@@ -2599,9 +2625,15 @@ export async function fetchUpcomingEvents(): Promise<UpcomingEvent[]> {
   let serverEvents: UpcomingEvent[] = [];
   try {
     const res = await fetch('/api/events');
-    if (res.ok) {
+    if (res.ok && !isNonJsonBackendFallback(res)) {
       const json = (await res.json()) as { ok?: boolean; events?: UpcomingEvent[] };
-      serverEvents = Array.isArray(json.events) ? json.events : [];
+      serverEvents = Array.isArray(json.events)
+        ? json.events.map((ev) => ({
+            ...ev,
+            eventType: ev.eventType || 'Social Event',
+            sponsors: normalizeClientSponsors(ev.sponsors),
+          }))
+        : [];
     }
   } catch {
     // Ignore when offline
@@ -2609,7 +2641,17 @@ export async function fetchUpcomingEvents(): Promise<UpcomingEvent[]> {
 
   const byId = new Map<string, UpcomingEvent>();
   for (const ev of firestoreEvents) byId.set(ev.id, ev);
-  for (const ev of serverEvents) byId.set(ev.id, { ...byId.get(ev.id), ...ev });
+  for (const ev of serverEvents) {
+    const prev = byId.get(ev.id);
+    byId.set(ev.id, {
+      ...prev,
+      ...ev,
+      sponsors:
+        ev.sponsors && ev.sponsors.length > 0
+          ? ev.sponsors
+          : prev?.sponsors || [],
+    });
+  }
   return Array.from(byId.values());
 }
 
@@ -2647,6 +2689,7 @@ export async function saveUpcomingEvent(
     flyerUrl: event.flyerUrl.trim().slice(0, 500),
     flyerLink: event.flyerLink.trim().slice(0, 300),
     rsvpUrl: event.rsvpUrl.trim().slice(0, 300),
+    sponsors: normalizeClientSponsors(event.sponsors),
     ...(typeof event.notifyVolunteers === 'boolean'
       ? { notifyVolunteers: event.notifyVolunteers }
       : {}),
@@ -2699,6 +2742,7 @@ export async function saveUpcomingEvent(
         flyerUrl: payload.flyerUrl,
         flyerLink: payload.flyerLink,
         rsvpUrl: payload.rsvpUrl,
+        sponsors: payload.sponsors,
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
@@ -2764,6 +2808,167 @@ export async function deleteUpcomingEvent(eventId: string): Promise<void> {
       await deleteDoc(doc(db, 'upcoming_events', eventId));
     } catch (error) {
       console.warn('Firestore upcoming_events delete note:', error);
+    }
+  }
+}
+
+const STATIC_SPONSORS_KEY = 'ahu_sponsors_v1';
+
+function readStaticSponsors(): SponsorRecord[] {
+  try {
+    const raw = localStorage.getItem(STATIC_SPONSORS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SponsorRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStaticSponsors(list: SponsorRecord[]): void {
+  try {
+    localStorage.setItem(STATIC_SPONSORS_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchSponsors(): Promise<SponsorRecord[]> {
+  let firestoreSponsors: SponsorRecord[] = [];
+  try {
+    const snap = await getDocs(collection(db, 'sponsors'));
+    firestoreSponsors = snap.docs.map((d) => d.data() as SponsorRecord);
+  } catch (error) {
+    console.warn('Error loading Firestore sponsors:', error);
+  }
+
+  let serverSponsors: SponsorRecord[] = [];
+  let gotServerResponse = false;
+  try {
+    const res = await fetch('/api/sponsors');
+    if (res.ok && !isNonJsonBackendFallback(res)) {
+      const json = (await res.json()) as { ok?: boolean; sponsors?: SponsorRecord[] };
+      serverSponsors = Array.isArray(json.sponsors) ? json.sponsors : [];
+      gotServerResponse = true;
+    }
+  } catch {
+    // Ignore when offline
+  }
+
+  const localSponsors = gotServerResponse ? [] : readStaticSponsors();
+  const byId = new Map<string, SponsorRecord>();
+  for (const sp of firestoreSponsors) {
+    if (sp?.id) byId.set(sp.id, sp);
+  }
+  for (const sp of localSponsors) {
+    if (sp?.id) byId.set(sp.id, { ...byId.get(sp.id), ...sp });
+  }
+  for (const sp of serverSponsors) {
+    if (sp?.id) byId.set(sp.id, { ...byId.get(sp.id), ...sp });
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))
+  );
+}
+
+export type SaveSponsorInput = Omit<SponsorRecord, 'updatedAt' | 'createdAtIso'> & {
+  createdAtIso?: string;
+};
+
+export async function saveSponsor(input: SaveSponsorInput): Promise<SponsorRecord> {
+  const cleanId = input.id.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const nowIso = new Date().toISOString();
+  const payload: SponsorRecord = {
+    id: cleanId || `spn_${Date.now()}`,
+    sponsorName: input.sponsorName.trim().slice(0, 140),
+    eventId: (input.eventId || '').trim().slice(0, 128),
+    eventName: (input.eventName || 'General / All Events').trim().slice(0, 160),
+    contribution: input.contribution.trim().slice(0, 800),
+    createdByOfficerName: (
+      input.createdByOfficerName ||
+      auth.currentUser?.displayName ||
+      ''
+    )
+      .trim()
+      .slice(0, 100),
+    createdAtIso: (input.createdAtIso || nowIso).trim().slice(0, 40),
+  };
+
+  let savedSponsor: SponsorRecord | undefined;
+  const headers = await getAuthHeaders();
+  let res: Response | null = null;
+  try {
+    res = await fetch('/api/sponsors', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    res = null;
+  }
+
+  if (res && !isNonJsonBackendFallback(res)) {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      sponsor?: SponsorRecord;
+    };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error || 'Unable to save sponsor.');
+    }
+    savedSponsor = json.sponsor;
+  } else {
+    const current = readStaticSponsors().filter((sp) => sp.id !== payload.id);
+    writeStaticSponsors([payload, ...current]);
+  }
+
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
+    try {
+      await setDoc(doc(db, 'sponsors', payload.id), {
+        id: payload.id,
+        sponsorName: payload.sponsorName,
+        eventId: payload.eventId || '',
+        eventName: payload.eventName,
+        contribution: payload.contribution,
+        createdByOfficerName: payload.createdByOfficerName || '',
+        createdAtIso: payload.createdAtIso,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      console.warn('Firestore sponsors write note:', error);
+    }
+  }
+
+  return savedSponsor || payload;
+}
+
+export async function deleteSponsor(sponsorId: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  try {
+    const res = await fetch(`/api/sponsors/${encodeURIComponent(sponsorId)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'same-origin',
+    });
+    if (isNonJsonBackendFallback(res)) {
+      writeStaticSponsors(readStaticSponsors().filter((sp) => sp.id !== sponsorId));
+    } else if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(json.error || 'Unable to delete sponsor.');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message !== 'Failed to fetch') {
+      throw err;
+    }
+    writeStaticSponsors(readStaticSponsors().filter((sp) => sp.id !== sponsorId));
+  }
+
+  if (auth.currentUser?.emailVerified && isFounderAdminEmail(auth.currentUser.email)) {
+    try {
+      await deleteDoc(doc(db, 'sponsors', sponsorId));
+    } catch (error) {
+      console.warn('Firestore sponsors delete note:', error);
     }
   }
 }

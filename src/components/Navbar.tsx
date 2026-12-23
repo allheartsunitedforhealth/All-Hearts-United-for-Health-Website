@@ -19,6 +19,7 @@ const MOBILE_NAV_LINKS = [
   { href: '#partnerships', label: 'Partnerships' },
   { href: '#donate', label: 'Donate' },
   { href: '#events-competitions', label: 'Events & Competitions' },
+  { href: '#sponsors', label: 'Sponsors' },
   { href: '#volunteer', label: 'Volunteer Sign-Up' },
   { href: '#member-portal', label: 'Volunteer Hours' },
   { href: '#published-works', label: 'Published Works' },
@@ -65,6 +66,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
             Events
+          </a>
+          <a
+            href="#sponsors"
+            className="hover:text-[#1D1716] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          >
+            Sponsors
           </a>
           <a
             href="#volunteer"

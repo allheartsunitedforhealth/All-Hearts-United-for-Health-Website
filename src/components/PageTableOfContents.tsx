@@ -13,13 +13,14 @@ export const ORDERED_TOC_SECTIONS: TocSection[] = [
   { id: 'partnerships', number: '04', label: 'Partnerships' },
   { id: 'donate', number: '05', label: 'Donate' },
   { id: 'events-competitions', number: '06', label: 'Events' },
-  { id: 'volunteer', number: '07', label: 'Volunteer Sign-Up' },
-  { id: 'member-portal', number: '08', label: 'Volunteer Hours' },
-  { id: 'published-works', number: '09', label: 'Published Works' },
-  { id: 'courses', number: '10', label: 'Courses' },
-  { id: 'games-leaderboard', number: '11', label: 'Arcade' },
-  { id: 'fun-facts-suggestions', number: '12', label: 'Fun Facts & Suggestions' },
-  { id: 'officer-portal', number: '13', label: 'Officer Portal' },
+  { id: 'sponsors', number: '07', label: 'Sponsors' },
+  { id: 'volunteer', number: '08', label: 'Volunteer Sign-Up' },
+  { id: 'member-portal', number: '09', label: 'Volunteer Hours' },
+  { id: 'published-works', number: '10', label: 'Published Works' },
+  { id: 'courses', number: '11', label: 'Courses' },
+  { id: 'games-leaderboard', number: '12', label: 'Arcade' },
+  { id: 'fun-facts-suggestions', number: '13', label: 'Fun Facts & Suggestions' },
+  { id: 'officer-portal', number: '14', label: 'Officer Portal' },
 ];
 
 export function getVisibleTocSections(isOfficer: boolean): TocSection[] {

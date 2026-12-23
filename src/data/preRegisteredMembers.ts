@@ -74,7 +74,7 @@ interface RawSeedTuple {
 }
 
 const RAW_PRE_REGISTERED_TUPLES: RawSeedTuple[] = [
-  // Official Leadership Roster (11 Officers)
+  // Official Leadership Roster
   {
     id: 'pre_off_pari_desai',
     fullName: 'Pari Desai',
@@ -155,16 +155,6 @@ const RAW_PRE_REGISTERED_TUPLES: RawSeedTuple[] = [
     roleOrTrack: 'Community Outreach',
   },
   {
-    id: 'pre_off_alexandra_dunlap',
-    fullName: 'Alexandra Dunlap',
-    email: 'alexandra_dunlap@icloud.com',
-    altEmails: ['alexandra.dunlap@student.allenisd.org'],
-    location: 'Allen, TX, USA',
-    state: 'TX',
-    country: 'USA',
-    roleOrTrack: 'Event Coordinator',
-  },
-  {
     id: 'pre_off_sharanya_banerjee',
     fullName: 'Sharanya Banerjee',
     email: 'sharanyab014@gmail.com',
@@ -175,6 +165,15 @@ const RAW_PRE_REGISTERED_TUPLES: RawSeedTuple[] = [
   },
 
   // Pre-Registered Community Member Emails & Locations (Master Spreadsheet Form Responses 3 — Pages 1-3)
+  {
+    id: 'pre_mem_alexandra_dunlap',
+    fullName: 'Alexandra Dunlap',
+    email: 'alexandra_dunlap@icloud.com',
+    altEmails: ['alexandra.dunlap@student.allenisd.org'],
+    location: 'Allen, TX, USA',
+    state: 'TX',
+    country: 'USA',
+  },
   { id: 'pre_001', email: 'shriyansvpati@gmail.com', fullName: 'Shriyans Pati', location: 'Frisco, TX, USA', state: 'TX', country: 'USA' },
   { id: 'pre_002', email: 'isla.phan@gmail.com', fullName: 'Isla Phan', location: 'McKinney, TX, USA', state: 'TX', country: 'USA' },
   { id: 'pre_003', email: 'nimalanmanimuthu@gmail.com', fullName: 'Sanjeeva Manimuthu', location: 'Frisco, TX, USA', state: 'TX', country: 'USA' },

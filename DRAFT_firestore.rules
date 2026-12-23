@@ -310,7 +310,7 @@ service cloud.firestore {
 
     function isValidUpcomingEvent(data) {
       return data.keys().hasAll(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'eventType', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'location', 'eventDateTime', 'status', 'eventType', 'flyerUrl', 'flyerLink', 'rsvpUrl', 'sponsors', 'updatedAt'])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
         && data.description is string && data.description.size() >= 2 && data.description.size() <= 1000
@@ -321,6 +321,20 @@ service cloud.firestore {
         && data.flyerUrl is string && data.flyerUrl.size() <= 500
         && data.flyerLink is string && data.flyerLink.size() <= 400
         && data.rsvpUrl is string && data.rsvpUrl.size() <= 400
+        && (!('sponsors' in data) || isValidStringList(data.sponsors, 30))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSponsorRecord(data) {
+      return data.keys().hasAll(['id', 'sponsorName', 'eventName', 'contribution', 'createdAtIso', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'sponsorName', 'eventId', 'eventName', 'contribution', 'createdByOfficerName', 'createdAtIso', 'updatedAt'])
+        && isValidId(data.id)
+        && data.sponsorName is string && data.sponsorName.size() >= 2 && data.sponsorName.size() <= 140
+        && (!('eventId' in data) || (data.eventId is string && data.eventId.size() <= 128))
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 160
+        && data.contribution is string && data.contribution.size() >= 3 && data.contribution.size() <= 800
+        && (!('createdByOfficerName' in data) || (data.createdByOfficerName is string && data.createdByOfficerName.size() <= 100))
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
         && data.updatedAt is timestamp;
     }
 
@@ -648,6 +662,19 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    // 15b. Sponsors & Thank You Wall (Publicly readable; founder/admin editable)
+    match /sponsors/{sponsorId} {
+      allow get: if isValidId(sponsorId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(sponsorId) && isValidSponsorRecord(incoming())
+        && incoming().id == sponsorId
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(sponsorId) && isValidSponsorRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(sponsorId);
     }
 
     // 16. Editable Website Photographs (Publicly readable; founder editable)

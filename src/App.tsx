@@ -30,6 +30,7 @@ import {
   deleteCourseItem,
   deleteHourLogEntry,
   deleteSiteMedia,
+  deleteSponsor,
   deleteUpcomingEvent,
   fetchChapterDirectory,
   fetchCourses,
@@ -41,6 +42,7 @@ import {
   fetchServerPublishedWorks,
   fetchSiteMedia,
   fetchSiteStats,
+  fetchSponsors,
   fetchUpcomingEvents,
   fetchVolunteerTracks,
   getOrCreateMemberProfile,
@@ -49,6 +51,8 @@ import {
   recordAnalyticsVisitToServer,
   saveCourseItem,
   saveSiteMedia,
+  saveSponsor,
+  type SaveSponsorInput,
   saveUpcomingEvent,
   type SaveUpcomingEventInput,
   saveVolunteerTrack,
@@ -81,6 +85,7 @@ import type {
   PublishedWork,
   SiteMediaItem,
   SiteStats,
+  SponsorRecord,
   SuggestionCategory,
   UpcomingEvent,
   VolunteerTrack,
@@ -106,6 +111,7 @@ import { HeroSection } from './components/HeroSection';
 import { ReachMapSection } from './components/ReachMapSection';
 import { MemberHoursPortal } from './components/MemberHoursPortal';
 import { UpcomingEventsSection } from './components/UpcomingEventsSection';
+import { SponsorsSection } from './components/SponsorsSection';
 import { CoursesSection } from './components/CoursesSection';
 import { PublishedWorksSection } from './components/PublishedWorksSection';
 import { VolunteerSlideSection } from './components/VolunteerSlideSection';
@@ -151,6 +157,7 @@ export default function App() {
   const [upcomingEvents, setUpcomingEvents] = useState<UpcomingEvent[]>(
     SEED_UPCOMING_EVENTS
   );
+  const [sponsors, setSponsors] = useState<SponsorRecord[]>([]);
   const [siteMedia, setSiteMedia] = useState<SiteMediaItem[]>(SEED_SITE_MEDIA);
   const [publishedWorks, setPublishedWorks] = useState<PublishedWork[]>([]);
 
@@ -341,6 +348,7 @@ export default function App() {
       reachRes,
       chapterRes,
       remoteEvents,
+      remoteSponsors,
       remoteMedia,
       remotePublishedWorks,
       serverPublishedWorks,
@@ -353,6 +361,7 @@ export default function App() {
       fetchGeographicReach(),
       fetchChapterDirectory(),
       fetchUpcomingEvents(),
+      fetchSponsors(),
       fetchSiteMedia(),
       fetchPublishedWorks(),
       fetchServerPublishedWorks(),
@@ -386,6 +395,7 @@ export default function App() {
     setUpcomingEvents(
       cleanedRemoteEvents.length > 0 ? cleanedRemoteEvents : SEED_UPCOMING_EVENTS
     );
+    setSponsors(remoteSponsors);
     setSiteMedia(mergeSiteMedia(remoteMedia));
 
     const workById = new Map<string, PublishedWork>();
@@ -739,6 +749,26 @@ export default function App() {
     setUpcomingEvents((prev) => prev.filter((e) => e.id !== eventId));
   };
 
+  const handleSaveSponsor = async (sponsor: SaveSponsorInput) => {
+    const saved = await saveSponsor(sponsor);
+    const refreshed = await fetchSponsors();
+    if (refreshed.length > 0) {
+      setSponsors(refreshed);
+    } else {
+      setSponsors((prev) => {
+        const exists = prev.some((s) => s.id === saved.id);
+        return exists
+          ? prev.map((s) => (s.id === saved.id ? saved : s))
+          : [saved, ...prev];
+      });
+    }
+  };
+
+  const handleDeleteSponsor = async (sponsorId: string) => {
+    await deleteSponsor(sponsorId);
+    setSponsors((prev) => prev.filter((s) => s.id !== sponsorId));
+  };
+
   const handleSaveSiteMedia = async (media: Omit<SiteMediaItem, 'updatedAt'>) => {
     await saveSiteMedia(media);
     const remoteMedia = await fetchSiteMedia();
@@ -904,10 +934,20 @@ export default function App() {
                 />
               </div>
 
+              {/* Sponsors & Thank You Wall */}
+              <SponsorsSection
+                sectionNumber={fmtSec(7)}
+                sponsors={sponsors}
+                events={upcomingEvents}
+                isOfficer={canManageEvents}
+                onSaveSponsor={handleSaveSponsor}
+                onDeleteSponsor={handleDeleteSponsor}
+              />
+
               {/* Volunteer Hub: Opportunities, Tutorials, Sign-Up & Service Hours Together */}
               <div id="volunteer-hub" className="scroll-mt-28">
                 <VolunteerSlideSection
-                  sectionNumber={fmtSec(7)}
+                  sectionNumber={fmtSec(8)}
                   tracks={tracks}
                   user={currentUser}
                   isAdmin={isAdmin}
@@ -933,7 +973,7 @@ export default function App() {
                 />
 
                 <MemberHoursPortal
-                  sectionNumber={fmtSec(8)}
+                  sectionNumber={fmtSec(9)}
                   user={currentUser}
                   profile={profile}
                   isAdmin={isAdmin}
@@ -959,7 +999,7 @@ export default function App() {
               {/* Published Research & Learning Resources */}
               <div id="research-submissions" className="scroll-mt-28">
                 <PublishedWorksSection
-                  sectionNumber={fmtSec(9)}
+                  sectionNumber={fmtSec(10)}
                   works={publishedWorks}
                   isAdmin={canUnpublishWorks}
                   onUnpublish={async (workId) => {
@@ -969,7 +1009,7 @@ export default function App() {
                 />
 
                 <CoursesSection
-                  sectionNumber={fmtSec(10)}
+                  sectionNumber={fmtSec(11)}
                   courses={courses}
                   isAdmin={isAdmin}
                   onSaveCourse={handleSaveCourse}
@@ -980,7 +1020,7 @@ export default function App() {
               {/* Games & Leaderboard */}
               <div id="games-leaderboard" className="scroll-mt-36">
                 <GamesLeaderboardSection
-                  sectionNumber={fmtSec(11)}
+                  sectionNumber={fmtSec(12)}
                   currentUser={currentUser}
                 />
               </div>
@@ -988,7 +1028,7 @@ export default function App() {
               {/* Fun Facts & Suggestions */}
               <div id="fun-facts-suggestions" className="scroll-mt-36">
                 <SuggestionsSection
-                  sectionNumber={fmtSec(12)}
+                  sectionNumber={fmtSec(13)}
                   user={currentUser}
                   onSubmitSuggestion={(input: {
                     authorName: string;
@@ -1009,7 +1049,7 @@ export default function App() {
               {/* Officer Portal placed as the last section (Strictly hidden from public visitors & non-officer members) */}
               {isOfficer && (
                 <OfficerPortalSection
-                  sectionNumber={fmtSec(13)}
+                  sectionNumber={fmtSec(14)}
                   currentUser={currentUser}
                   onOpenAuthModal={(mode) => openAuthModal(mode || 'existing')}
                   onOpenAdminHub={(tab) => openOrganizerHub(tab || 'reports')}
@@ -1054,6 +1094,9 @@ export default function App() {
                 </a>
                 <a href="#events-competitions" className="hover:text-[#1D1716]">
                   Events &amp; Competitions
+                </a>
+                <a href="#sponsors" className="hover:text-[#1D1716]">
+                  Sponsors
                 </a>
                 <a href="#volunteer" className="hover:text-[#1D1716]">
                   Volunteer Sign-Up
