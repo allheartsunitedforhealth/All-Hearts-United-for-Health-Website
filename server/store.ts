@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
@@ -79,10 +80,25 @@ let inMemorySigningSecret: string | null = null;
 function getSigningSecret(): string {
   const envSecret = String(process.env.SESSION_SECRET || '').trim();
   if (envSecret.length >= 16) return envSecret;
-  if (!inMemorySigningSecret) {
+  if (inMemorySigningSecret) return inMemorySigningSecret;
+
+  const secretFile = path.join(os.tmpdir(), '.ahu-session-secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const saved = fs.readFileSync(secretFile, 'utf8').trim();
+      if (saved.length >= 32) {
+        inMemorySigningSecret = saved;
+        return saved;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    inMemorySigningSecret = generated;
+    return generated;
+  } catch {
     inMemorySigningSecret = crypto.randomBytes(32).toString('hex');
+    return inMemorySigningSecret;
   }
-  return inMemorySigningSecret;
 }
 
 export interface StoredAuthUser {

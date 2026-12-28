@@ -2298,6 +2298,7 @@ export async function runDryRunAiReview(params: {
   const res = await fetch('/api/review-submission', {
     method: 'POST',
     headers,
+    credentials: 'same-origin',
     body: JSON.stringify({
       opportunityTitle: params.opportunityTitle,
       category: params.category,
@@ -3179,12 +3180,23 @@ export async function sendCertificateEmail(params: {
   recipientEmail: string;
   subject: string;
 }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/send-certificate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
+  const doRequest = async (forceRefresh: boolean) => {
+    const headers = await getAuthHeaders();
+    if (forceRefresh && auth.currentUser) {
+      const fresh = await auth.currentUser.getIdToken(true).catch(() => null);
+      if (fresh) headers.Authorization = `Bearer ${fresh}`;
+    }
+    return fetch('/api/send-certificate', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(params),
+    });
+  };
+  let res = await doRequest(false);
+  if ((res.status === 401 || res.status === 403) && auth.currentUser) {
+    res = await doRequest(true);
+  }
   const json = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     error?: string;
@@ -3258,12 +3270,23 @@ export async function sendPreviewTemplateEmail(params: {
   attachedPdfFilename?: string;
   attachedPdfBase64?: string;
 }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/send-preview-email', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
+  const doRequest = async (forceRefresh: boolean) => {
+    const headers = await getAuthHeaders();
+    if (forceRefresh && auth.currentUser) {
+      const fresh = await auth.currentUser.getIdToken(true).catch(() => null);
+      if (fresh) headers.Authorization = `Bearer ${fresh}`;
+    }
+    return fetch('/api/admin/send-preview-email', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(params),
+    });
+  };
+  let res = await doRequest(false);
+  if ((res.status === 401 || res.status === 403) && auth.currentUser) {
+    res = await doRequest(true);
+  }
   const json = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     error?: string;

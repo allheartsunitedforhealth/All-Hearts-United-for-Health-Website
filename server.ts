@@ -4211,7 +4211,15 @@ export async function createAppServer(): Promise<express.Express> {
 
   app.post('/api/admin/send-preview-email', async (req, res) => {
     const user = await authenticateRequest(req);
-    if (!user || !canAccessExecutiveAdmin(user.role)) {
+    if (!user) {
+      res.status(401).json({
+        ok: false,
+        error:
+          'Your admin session expired—please sign out and sign back in with allheartsunited.official@gmail.com to send practice or preview emails.',
+      });
+      return;
+    }
+    if (!canAccessExecutiveAdmin(user.role)) {
       res.status(403).json({
         ok: false,
         error: 'Executive Admin sign-in required to send practice or preview emails.',
