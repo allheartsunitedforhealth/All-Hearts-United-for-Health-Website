@@ -295,7 +295,7 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
   const securePart = isRequestHttps(req) ? '; Secure; SameSite=None; Partitioned' : '; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${14 * 24 * 3600}${securePart}`
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${365 * 24 * 3600}${securePart}`
   );
 }
 
@@ -1137,11 +1137,14 @@ export async function createAppServer(): Promise<express.Express> {
       res.json({ ok: true, user: null, bootstrapAdminAvailable: false });
       return;
     }
-    // Issue a fresh bearer token in memory when hydrated from HttpOnly cookie
+    // Slide/refresh persistent 365-day session token & cookie so active users stay signed in until explicit Sign Out
     const freshToken =
       user.authProvider !== 'google'
         ? (await import('./server/store.ts')).issueSessionToken({ id: user.uid, email: user.email })
         : undefined;
+    if (freshToken) {
+      setSessionCookie(req, res, freshToken);
+    }
     res.json({ ok: true, user, sessionToken: freshToken });
   });
 

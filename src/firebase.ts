@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -27,6 +29,7 @@ const firestoreDatabaseId =
   'ai-studio-3d8624e9-40c8-4b0b-9a1b-d4447fa48cb9';
 export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
+void setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 export const FORMS_BODY_READONLY_SCOPE = 'https://www.googleapis.com/auth/forms.body.readonly';

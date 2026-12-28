@@ -747,7 +747,7 @@ export function issueSessionToken(user: { id: string; email: string }): string {
     uid: user.id,
     email: normalizeOfficerEmail(user.email),
     iat: nowSec,
-    exp: nowSec + 14 * 24 * 3600,
+    exp: nowSec + 365 * 24 * 3600,
   });
 }
 

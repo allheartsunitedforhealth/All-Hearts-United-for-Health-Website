@@ -26,6 +26,7 @@ import {
 } from './testVolunteerFilter';
 
 let inMemoryServerSessionToken: string | null = null;
+const SERVER_SESSION_TOKEN_KEY = 'ahu_server_session_token_v1';
 const VISITOR_ID_STORAGE_KEY = 'ahu_visitor_id_v1';
 const LOCAL_ACCOUNTS_STORAGE_KEY = 'ahu_static_accounts_v1';
 const LOCAL_SESSION_STORAGE_KEY = 'ahu_static_session_v1';
@@ -48,10 +49,36 @@ interface LocalStaticAccount {
 }
 
 export function setServerSessionToken(token: string | null): void {
-  inMemoryServerSessionToken = token && token.trim() ? token.trim() : null;
+  const clean = token && token.trim() ? token.trim() : null;
+  inMemoryServerSessionToken = clean;
+  if (typeof window !== 'undefined') {
+    try {
+      if (clean && !clean.startsWith('local_')) {
+        window.localStorage?.setItem(SERVER_SESSION_TOKEN_KEY, clean);
+      } else if (!clean) {
+        window.localStorage?.removeItem(SERVER_SESSION_TOKEN_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
 }
 
 export function getServerSessionToken(): string | null {
+  if (inMemoryServerSessionToken && !inMemoryServerSessionToken.startsWith('local_')) {
+    return inMemoryServerSessionToken;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage?.getItem(SERVER_SESSION_TOKEN_KEY);
+      if (saved && saved.trim() && !saved.startsWith('local_')) {
+        inMemoryServerSessionToken = saved.trim();
+        return inMemoryServerSessionToken;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
   return inMemoryServerSessionToken;
 }
 
@@ -355,8 +382,9 @@ function loadLocalSession(): AppSessionUser | null {
 export async function fetchCurrentServerSession(): Promise<AppSessionUser | null> {
   try {
     const headers: Record<string, string> = {};
-    if (inMemoryServerSessionToken) {
-      headers.Authorization = `Bearer ${inMemoryServerSessionToken}`;
+    const token = getServerSessionToken();
+    if (token && !token.startsWith('local_')) {
+      headers.Authorization = `Bearer ${token}`;
     }
     const res = await fetch('/api/auth/me', { headers, credentials: 'same-origin' });
     if (isNonJsonBackendFallback(res)) {
