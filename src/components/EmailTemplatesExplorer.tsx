@@ -26,6 +26,8 @@ import {
   type EmailCatalogDefinition,
   type EmailCatalogSampleVars,
 } from '../utils/emailTemplates';
+import { sendPreviewTemplateEmail } from '../services/cardioStore';
+import { PdfAttachmentPreview } from './PdfAttachmentPreview';
 
 interface CadenceDispatchParams {
   mode: 'biweekly' | 'event_mon_thu';
@@ -47,6 +49,7 @@ interface CadenceDispatchParams {
 
 interface EmailTemplatesExplorerProps {
   isAdmin?: boolean;
+  canSendPreview?: boolean;
   members?: MemberProfile[];
   signups?: VolunteerSignup[];
   events?: UpcomingEvent[];
@@ -62,6 +65,7 @@ interface EmailTemplatesExplorerProps {
 
 export const EmailTemplatesExplorer: React.FC<EmailTemplatesExplorerProps> = ({
   isAdmin = false,
+  canSendPreview,
   members = [],
   signups = [],
   events = [],
@@ -69,6 +73,7 @@ export const EmailTemplatesExplorer: React.FC<EmailTemplatesExplorerProps> = ({
   onDispatchCadenceBatch,
   onAfterDispatch,
 }) => {
+  const allowPreviewSend = canSendPreview ?? isAdmin;
   const [selectedId, setSelectedId] = useState<EmailCatalogDefinition['id']>(
     'biweekly_opportunity_digest'
   );
@@ -81,6 +86,18 @@ export const EmailTemplatesExplorer: React.FC<EmailTemplatesExplorerProps> = ({
   >(null);
   const [dispatchNotice, setDispatchNotice] = useState<string | null>(null);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
+  const [previewToEmail, setPreviewToEmail] = useState('allheartsunited.official@gmail.com');
+  const [sendingPreviewMode, setSendingPreviewMode] = useState<'practice' | 'exact' | null>(null);
+  const [previewSendNotice, setPreviewSendNotice] = useState<string | null>(null);
+  const [previewSendError, setPreviewSendError] = useState<string | null>(null);
+  const [previewSendResult, setPreviewSendResult] = useState<{
+    emailed: boolean;
+    reason?: string;
+    recipientEmail: string;
+    subject: string;
+    attachedPdfFilename?: string;
+    attachedPdfBase64?: string;
+  } | null>(null);
 
   const visibleTemplates = useMemo(
     () =>
@@ -242,6 +259,49 @@ export const EmailTemplatesExplorer: React.FC<EmailTemplatesExplorerProps> = ({
       );
     } finally {
       setDispatchingMode(null);
+    }
+  };
+
+  const handleSendCurrentPreview = async (isPractice: boolean) => {
+    const cleanTo = previewToEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTo)) {
+      setPreviewSendError('Please enter a valid recipient email address.');
+      return;
+    }
+    setPreviewSendError(null);
+    setPreviewSendNotice(null);
+    setPreviewSendResult(null);
+    setSendingPreviewMode(isPractice ? 'practice' : 'exact');
+    try {
+      const res = await sendPreviewTemplateEmail({
+        toEmail: cleanTo,
+        subject: rendered.subject,
+        text: rendered.plainTextBody,
+        html: rendered.htmlBody,
+        templateId: activeTemplate.id,
+        isPractice,
+        volunteerName: vars.memberName,
+        chapterName: vars.chapterName,
+        leaderName: vars.leaderName,
+        hours: vars.certificateHours,
+      });
+      setPreviewSendResult(res);
+      const pdfSuffix = res.attachedPdfFilename ? ` (with ${res.attachedPdfFilename} attached)` : '';
+      if (res.emailed) {
+        setPreviewSendNotice(
+          `${isPractice ? 'Practice email' : 'Email'} sent to ${res.recipientEmail}${pdfSuffix}!`
+        );
+      } else {
+        setPreviewSendError(
+          `Could not deliver live (${res.reason || 'smtp_not_configured'}), so the exact email${pdfSuffix} is ready to inspect and download below.`
+        );
+      }
+    } catch (err) {
+      setPreviewSendError(
+        err instanceof Error ? err.message : 'Unable to send this email right now.'
+      );
+    } finally {
+      setSendingPreviewMode(null);
     }
   };
 
@@ -722,6 +782,101 @@ export const EmailTemplatesExplorer: React.FC<EmailTemplatesExplorerProps> = ({
               </pre>
             )}
           </div>
+
+          {/* Send Practice / Pre-Send This Exact Preview Email */}
+          {allowPreviewSend && (
+            <div className="p-4 rounded-xl bg-white border border-[#EBD8CE] space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-[#1D1716]">
+                  <Send className="w-4 h-4 text-[#801824]" aria-hidden="true" />
+                  <span>Send Practice Test or Pre-Send This Email</span>
+                </div>
+                <span className="text-[11px] text-[#5E514C]">
+                  {activeTemplate.channel === 'Certificates'
+                    ? 'Includes live PDF certificate attachment'
+                    : 'Sends this exact preview with your sample values'}
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5 sm:items-end">
+                <div className="flex-1">
+                  <label htmlFor="preview-send-to" className="block text-[11px] font-semibold mb-1">
+                    Send To Email Address
+                  </label>
+                  <input
+                    id="preview-send-to"
+                    type="email"
+                    value={previewToEmail}
+                    onChange={(e) => setPreviewToEmail(e.target.value)}
+                    placeholder="allheartsunited.official@gmail.com"
+                    className="w-full px-3 py-2 bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewToEmail('allheartsunited.official@gmail.com')}
+                    className="px-2.5 py-2 rounded-lg border border-[#EBD8CE] bg-[#FFF9F6] text-[11px] font-semibold text-[#5E514C] hover:text-[#1D1716] hover:border-[#801824]/50"
+                  >
+                    AHU Inbox
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewToEmail(vars.memberEmail)}
+                    className="px-2.5 py-2 rounded-lg border border-[#EBD8CE] bg-[#FFF9F6] text-[11px] font-semibold text-[#5E514C] hover:text-[#1D1716] hover:border-[#801824]/50"
+                  >
+                    Sample Member
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  disabled={sendingPreviewMode !== null}
+                  onClick={() => handleSendCurrentPreview(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#801824] text-white font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {sendingPreviewMode === 'practice'
+                      ? 'Sending Practice Email...'
+                      : 'Send Practice Test ([TEST])'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={sendingPreviewMode !== null}
+                  onClick={() => handleSendCurrentPreview(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#801824]/40 text-[#801824] font-semibold rounded-lg hover:bg-[#FFF9F6] disabled:opacity-60"
+                >
+                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {sendingPreviewMode === 'exact'
+                      ? 'Sending Email...'
+                      : 'Pre-Send Now (Exact Subject)'}
+                  </span>
+                </button>
+              </div>
+
+              {previewSendNotice && (
+                <p className="text-[#14532D] flex items-start gap-1.5 font-medium">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{previewSendNotice}</span>
+                </p>
+              )}
+              {previewSendError && (
+                <p className="text-[#801824] font-medium">{previewSendError}</p>
+              )}
+              {previewSendResult?.attachedPdfFilename &&
+                previewSendResult?.attachedPdfBase64 && (
+                  <PdfAttachmentPreview
+                    filename={previewSendResult.attachedPdfFilename}
+                    base64={previewSendResult.attachedPdfBase64}
+                  />
+                )}
+            </div>
+          )}
 
           {/* Founder-Only Cadence Dispatch Controls */}
           {isAdmin && onDispatchCadenceBatch && (

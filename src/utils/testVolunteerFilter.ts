@@ -18,6 +18,7 @@ const SYNTHETIC_TEST_DOMAINS = new Set([
   'dummy.com',
   'sample.com',
   'tempmail.com',
+  'metroheart.org',
 ]);
 
 const SYNTHETIC_DOMAIN_SUFFIXES = [
@@ -111,6 +112,15 @@ export function isSyntheticTestVolunteerRecord(record: {
 
   const chapterLower = String(record.chapterName || '').trim().toLowerCase();
   if (chapterLower === 'oakridge heart chapter') {
+    return true;
+  }
+  const orgLower = String((record as { organizationName?: string | null }).organizationName || '')
+    .trim()
+    .toLowerCase();
+  const contactLower = String((record as { contactName?: string | null }).contactName || '')
+    .trim()
+    .toLowerCase();
+  if (orgLower === 'metro heart clinic' || contactLower === 'dr. elena ortiz') {
     return true;
   }
 

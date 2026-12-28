@@ -601,7 +601,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(requestId);
     }
 
-    // 12. Community Suggestions (Write-only public intake; read isolated to admin)
+    // 12. Community Suggestions (Signed-in verified members only; read isolated to admin)
     match /suggestions/{suggestionId} {
       allow get: if isAdmin();
       allow list: if isAdmin();
@@ -609,7 +609,8 @@ service cloud.firestore {
         && incoming().id == suggestionId
         && incoming().status == 'submitted'
         && incoming().createdAt == request.time
-        && (incoming().uid == 'guest' || (isVerifiedUser() && incoming().uid == request.auth.uid));
+        && isVerifiedUser()
+        && incoming().uid == request.auth.uid;
       allow update: if isAdmin() && isValidId(suggestionId) && isValidSuggestion(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt

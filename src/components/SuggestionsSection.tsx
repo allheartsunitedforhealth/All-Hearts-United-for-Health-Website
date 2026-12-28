@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Lightbulb } from 'lucide-react';
+import { CheckCircle2, Lightbulb, Lock, UserPlus } from 'lucide-react';
 import type { AppSessionUser, SuggestionCategory } from '../types';
 import { validateSuggestionInput } from '../utils/cardioDomain';
 
 interface SuggestionsSectionProps {
   user: AppSessionUser | null;
+  onOpenAuthModal?: (mode?: 'signup' | 'existing') => void;
   onSubmitSuggestion: (input: {
     authorName: string;
     authorEmail: string;
@@ -24,6 +25,7 @@ const CATEGORIES: SuggestionCategory[] = [
 
 export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
   user,
+  onOpenAuthModal,
   onSubmitSuggestion,
   sectionNumber = '12',
 }) => {
@@ -40,14 +42,25 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (user?.displayName && !authorName) setAuthorName(user.displayName);
-    if (user?.email && !authorEmail) setAuthorEmail(user.email);
-  }, [user?.displayName, user?.email]);
+    if (user) {
+      setAuthorName(user.displayName || '');
+      setAuthorEmail(user.email || '');
+    } else {
+      setAuthorName('');
+      setAuthorEmail('');
+    }
+  }, [user?.uid, user?.displayName, user?.email]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setConfirmation(null);
+
+    if (!user) {
+      setError('Please sign in or join as a member to submit a fun fact or suggestion.');
+      onOpenAuthModal?.('signup');
+      return;
+    }
 
     const err = validateSuggestionInput({
       authorName,
@@ -77,7 +90,7 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
       setResearchCitation('');
       setConfirmation(
         category === 'Research-Backed Fun Fact'
-          ? 'Thank you! Your fun fact suggestion was emailed immediately to Yuvi, Vini, and Nikhil (Fun Fact Portal).'
+          ? 'Thank you! Your fun fact suggestion was emailed immediately to Yuvi, Vini, and Nikhil (Fun Fact Portal). We will credit and email you if it is featured!'
           : 'Thank you! Your suggestion was emailed immediately to Yuvi & Vini for review.'
       );
     } catch (submitErr) {
@@ -104,7 +117,7 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
               Suggest Fun Facts, Events &amp; Volunteer Ideas
             </h2>
             <p className="text-sm sm:text-base text-[#5E514C] leading-relaxed">
-              Share a heart health fun fact, suggest a community event, or propose a new volunteer activity. Fun facts go to Nikhil for review, and event or volunteer ideas go to Yuvi &amp; Vini.
+              Members can share a heart health fun fact, suggest a community event, or propose a new volunteer activity. Fun facts go to Nikhil for review, and event or volunteer ideas go to Yuvi &amp; Vini.
             </p>
             <ul className="space-y-2.5 pt-2 text-xs text-[#5E514C]">
               <li>
@@ -119,138 +132,178 @@ export const SuggestionsSection: React.FC<SuggestionsSectionProps> = ({
             </ul>
           </div>
 
-          <form
-            onSubmit={handleSubmit}
-            className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-8 space-y-4"
-          >
-            <div className="flex items-center gap-2 mb-1">
-              <Lightbulb className="w-5 h-5 text-[#801824]" aria-hidden="true" />
-              <h3 className="font-serif text-2xl font-semibold text-[#1D1716]">
-                Submit a Suggestion
-              </h3>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 p-1 bg-[#FDF2EC] rounded-lg">
-              {CATEGORIES.map((cat) => (
+          {!user ? (
+            <div
+              data-testid="suggestions-members-only"
+              className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-6 sm:p-10 space-y-5"
+            >
+              <div className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-[#FDF2EC] text-[#801824]">
+                <Lock className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#1D1716]">
+                  Members Only · Join or Sign In to Suggest
+                </h3>
+                <p className="text-sm text-[#5E514C] leading-relaxed max-w-xl">
+                  Only registered All Hearts United for Health members can submit fun facts, event ideas, or volunteer suggestions. Signing in lets us give you public credit on the homepage and email you whenever your fun fact is featured.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
-                  key={cat}
                   type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`py-2.5 px-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors ${
-                    category === cat
-                      ? 'bg-white text-[#1D1716] shadow-xs'
-                      : 'text-[#5E514C] hover:text-[#1D1716]'
-                  }`}
+                  onClick={() => onOpenAuthModal?.('signup')}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[44px] bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] transition-colors"
                 >
-                  {cat}
+                  <UserPlus className="w-4 h-4" aria-hidden="true" />
+                  <span>Join as a Member (Free)</span>
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthModal?.('existing')}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-[#FFF9F6] border border-[#EBD8CE] text-[#1D1716] text-sm font-semibold rounded-lg hover:bg-[#FDF2EC] transition-colors"
+                >
+                  <span>Sign In</span>
+                </button>
+              </div>
             </div>
+          ) : (
+            <form
+              onSubmit={handleSubmit}
+              className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-4 sm:p-8 space-y-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2 mb-1">
+                <div className="flex items-center gap-2">
+                  <Lightbulb className="w-5 h-5 text-[#801824]" aria-hidden="true" />
+                  <h3 className="font-serif text-2xl font-semibold text-[#1D1716]">
+                    Submit a Suggestion
+                  </h3>
+                </div>
+                <p className="text-[11px] text-[#5E514C]">
+                  Posting as <strong className="text-[#1D1716]">{user.displayName}</strong> ({user.email})
+                </p>
+              </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 p-1 bg-[#FDF2EC] rounded-lg">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategory(cat)}
+                    className={`py-2.5 px-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors ${
+                      category === cat
+                        ? 'bg-white text-[#1D1716] shadow-xs'
+                        : 'text-[#5E514C] hover:text-[#1D1716]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="sugg-name" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                    Your Name (for public credit)
+                  </label>
+                  <input
+                    id="sugg-name"
+                    type="text"
+                    required
+                    value={authorName}
+                    onChange={(e) => setAuthorName(e.target.value)}
+                    placeholder="Jane Doe"
+                    className="w-full px-3.5 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="sugg-email" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                    Member Email Address
+                  </label>
+                  <input
+                    id="sugg-email"
+                    type="email"
+                    required
+                    readOnly
+                    value={authorEmail}
+                    className="w-full px-3.5 py-2 text-sm bg-[#FDF2EC]/70 border border-[#EBD8CE] rounded-lg text-[#5E514C]"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label htmlFor="sugg-name" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                  Your Name
+                <label htmlFor="sugg-title" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Suggestion Headline
                 </label>
                 <input
-                  id="sugg-name"
+                  id="sugg-title"
                   type="text"
                   required
-                  value={authorName}
-                  onChange={(e) => setAuthorName(e.target.value)}
-                  placeholder="Jane Doe"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={
+                    category === 'Research-Backed Fun Fact'
+                      ? 'e.g. Resting heart rate recovery after aerobic training'
+                      : 'e.g. Multilingual blood pressure wallet cards for clinics'
+                  }
                   className="w-full px-3.5 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
                 />
               </div>
+
               <div>
-                <label htmlFor="sugg-email" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                  Email Address (required so officers can follow up) *
+                <label htmlFor="sugg-details" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Details
+                </label>
+                <textarea
+                  id="sugg-details"
+                  rows={3}
+                  required
+                  value={details}
+                  onChange={(e) => setDetails(e.target.value)}
+                  placeholder="Write the fun fact, event format, or volunteer activity description..."
+                  className="w-full px-3.5 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="sugg-citation" className="block text-xs font-semibold text-[#1D1716] mb-1">
+                  Research Source / Citation{' '}
+                  {category === 'Research-Backed Fun Fact' ? '(required)' : '(optional)'}
                 </label>
                 <input
-                  id="sugg-email"
-                  type="email"
-                  required
-                  value={authorEmail}
-                  onChange={(e) => setAuthorEmail(e.target.value)}
-                  placeholder="jane.doe@example.com"
+                  id="sugg-citation"
+                  type="text"
+                  required={category === 'Research-Backed Fun Fact'}
+                  value={researchCitation}
+                  onChange={(e) => setResearchCitation(e.target.value)}
+                  placeholder="e.g. Circulation (2025), DOI or AHA/NHLBI publication"
                   className="w-full px-3.5 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
                 />
               </div>
-            </div>
 
-            <div>
-              <label htmlFor="sugg-title" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                Suggestion Headline
-              </label>
-              <input
-                id="sugg-title"
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={
-                  category === 'Research-Backed Fun Fact'
-                    ? 'e.g. Resting heart rate recovery after aerobic training'
-                    : 'e.g. Multilingual blood pressure wallet cards for clinics'
-                }
-                className="w-full px-3.5 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
-              />
-            </div>
+              {error && (
+                <p role="alert" className="text-xs text-[#801824]">
+                  {error}
+                </p>
+              )}
+              {confirmation && (
+                <div
+                  role="status"
+                  className="p-3 rounded-lg bg-[#14532D]/8 border border-[#14532D]/20 text-xs text-[#14532D] flex items-start gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{confirmation}</span>
+                </div>
+              )}
 
-            <div>
-              <label htmlFor="sugg-details" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                Details
-              </label>
-              <textarea
-                id="sugg-details"
-                rows={3}
-                required
-                value={details}
-                onChange={(e) => setDetails(e.target.value)}
-                placeholder="Write the fun fact, event format, or volunteer activity description..."
-                className="w-full px-3.5 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="sugg-citation" className="block text-xs font-semibold text-[#1D1716] mb-1">
-                Research Source / Citation{' '}
-                {category === 'Research-Backed Fun Fact' ? '(required)' : '(optional)'}
-              </label>
-              <input
-                id="sugg-citation"
-                type="text"
-                required={category === 'Research-Backed Fun Fact'}
-                value={researchCitation}
-                onChange={(e) => setResearchCitation(e.target.value)}
-                placeholder="e.g. Circulation (2025), DOI or AHA/NHLBI publication"
-                className="w-full px-3.5 py-2 text-sm bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
-              />
-            </div>
-
-            {error && (
-              <p role="alert" className="text-xs text-[#801824]">
-                {error}
-              </p>
-            )}
-            {confirmation && (
-              <div
-                role="status"
-                className="p-3 rounded-lg bg-[#14532D]/8 border border-[#14532D]/20 text-xs text-[#14532D] flex items-start gap-2"
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="px-6 py-2.5 bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60 transition-colors"
               >
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{confirmation}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-6 py-2.5 bg-[#801824] text-white text-sm font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60 transition-colors"
-            >
-              {isSubmitting ? 'Submitting...' : 'Submit Suggestion'}
-            </button>
-          </form>
+                {isSubmitting ? 'Submitting...' : 'Submit Suggestion'}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </section>

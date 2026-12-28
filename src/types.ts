@@ -142,6 +142,8 @@ export interface FunFact {
   activeDate: string;
   isFeatured: boolean;
   promotedByOfficerName?: string;
+  suggestedByName?: string;
+  suggestedByEmail?: string;
   createdAt?: unknown;
 }
 

@@ -90,6 +90,7 @@ import {
   sanitizeId,
 } from '../utils/cardioDomain';
 import { EMAIL_TEMPLATE_CATALOG } from '../utils/emailTemplates';
+import { PdfAttachmentPreview } from './PdfAttachmentPreview';
 import { FUN_FACT_BANK_SIZE } from '../data/funFactBank';
 import {
   DEFAULT_GOOGLE_FORM_VIEW_URL,
@@ -178,6 +179,9 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
   const [newFactText, setNewFactText] = useState('');
   const [newFactSource, setNewFactSource] = useState('');
   const [newFactCategory, setNewFactCategory] = useState('Cardiovascular Science');
+  const [newFactScheduleMode, setNewFactScheduleMode] = useState<'today' | 'next' | 'queue'>('next');
+  const [newFactCreditName, setNewFactCreditName] = useState('');
+  const [newFactCreditEmail, setNewFactCreditEmail] = useState('');
 
   // Executive admin roster editor
   const [rosterDrafts, setRosterDrafts] = useState<Record<string, string>>({});
@@ -261,6 +265,9 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     volunteerRecipientCount?: number;
     previewSubject: string;
     previewText: string;
+    previewHtml?: string;
+    attachedPdfFilename?: string;
+    attachedPdfBase64?: string;
   } | null>(null);
   const [liveAnalyticsConnected, setLiveAnalyticsConnected] = useState(false);
   const [liveAnalyticsUpdatedAt, setLiveAnalyticsUpdatedAt] = useState('');
@@ -553,19 +560,58 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     }
   };
 
+  const formatFactScheduleNote = (
+    activeDate: string,
+    mode: 'today' | 'next' | 'queue',
+    creditName?: string,
+    creditEmail?: string,
+    creditEmailSent?: boolean,
+    creditEmailReason?: string
+  ) => {
+    const when =
+      mode === 'today'
+        ? `for today (${activeDate})`
+        : mode === 'next'
+          ? `as the next fun fact (${activeDate})`
+          : `in the upcoming queue (${activeDate})`;
+    const creditPart = creditName ? ` Credited to ${creditName}.` : '';
+    const emailPart = creditEmail
+      ? creditEmailSent
+        ? ` Emailed ${creditEmail} to let them know their fact is being featured!`
+        : ` Credit email prepared for ${creditEmail} (${creditEmailReason || 'configure SMTP to deliver live email'}).`
+      : '';
+    return `Scheduled fun fact ${when}.${creditPart}${emailPart}`;
+  };
+
   const handlePromoteFunFact = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionBusyId('promote_fact');
     setStatusMessage(null);
     try {
-      await promoteFunFactViaOfficer({
+      const creditName = newFactCreditName.trim() || undefined;
+      const creditEmail = newFactCreditEmail.trim() || undefined;
+      const res = await promoteFunFactViaOfficer({
         fact: newFactText,
         sourceCitation: newFactSource,
         category: newFactCategory,
+        scheduleMode: newFactScheduleMode,
+        suggestedByName: creditName,
+        suggestedByEmail: creditEmail,
       });
       setNewFactText('');
       setNewFactSource('');
-      setStatusMessage('Fun fact promoted into the Daily Fun Fact spotlight!');
+      setNewFactCreditName('');
+      setNewFactCreditEmail('');
+      setStatusMessage(
+        formatFactScheduleNote(
+          res.funFact.activeDate,
+          newFactScheduleMode,
+          res.funFact.suggestedByName || creditName,
+          creditEmail,
+          res.creditEmailSent,
+          res.creditEmailReason
+        )
+      );
       await loadPortal();
       await onCatalogUpdated?.();
     } catch (err) {
@@ -575,17 +621,32 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
     }
   };
 
-  const handlePromoteSuggestionAsFact = async (sugId: string, fact: string, citation: string) => {
-    setActionBusyId(sugId);
+  const handlePromoteSuggestionAsFact = async (
+    sug: CommunitySuggestion,
+    scheduleMode: 'today' | 'next' | 'queue'
+  ) => {
+    setActionBusyId(`${sug.id}_${scheduleMode}`);
     setStatusMessage(null);
     try {
-      await promoteFunFactViaOfficer({
-        fact,
-        sourceCitation: citation || 'Member Research-Backed Fun Fact',
+      const res = await promoteFunFactViaOfficer({
+        fact: `${sug.title}: ${sug.details}`.slice(0, 480),
+        sourceCitation: sug.researchCitation || 'Member Research-Backed Fun Fact',
         category: 'Community Suggestion Spotlight',
-        suggestionId: sugId,
+        suggestionId: sug.id,
+        suggestedByName: sug.authorName,
+        suggestedByEmail: sug.authorEmail,
+        scheduleMode,
       });
-      setStatusMessage('Promoted suggested fun fact into the Daily Spotlight!');
+      setStatusMessage(
+        formatFactScheduleNote(
+          res.funFact.activeDate,
+          scheduleMode,
+          res.funFact.suggestedByName || sug.authorName,
+          sug.authorEmail,
+          res.creditEmailSent,
+          res.creditEmailReason
+        )
+      );
       await loadPortal();
       await onCatalogUpdated?.();
     } catch (err) {
@@ -1641,132 +1702,269 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                 )}
 
                 {/* TAB: FUN FACT PORTAL (Nikhil + Exec Admin) */}
-                {activeTab === 'fun_facts' && data.capabilities.canAccessFunFactPortal && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    <form
-                      onSubmit={handlePromoteFunFact}
-                      className="lg:col-span-5 bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-3"
-                    >
-                      <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
-                        Add Directly to Daily Heart Fun Facts
-                      </h3>
-                      <p className="text-[11px] text-[#5E514C]">
-                        Rotates automatically every day across{' '}
-                        <strong className="text-[#801824]">
-                          {FUN_FACT_BANK_SIZE.toLocaleString()}+
-                        </strong>{' '}
-                        built-in cardiovascular facts—publishing a fact here pins your custom submission for today.
-                      </p>
-                      <div>
-                        <label htmlFor="ofc-fact-text" className="block text-xs font-semibold mb-1">
-                          Fact Statement
-                        </label>
-                        <textarea
-                          id="ofc-fact-text"
-                          rows={3}
-                          required
-                          value={newFactText}
-                          onChange={(e) => setNewFactText(e.target.value)}
-                          placeholder="Evidence-backed cardiovascular health fact..."
-                          className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="ofc-fact-source" className="block text-xs font-semibold mb-1">
-                          Citation / Journal Source
-                        </label>
-                        <input
-                          id="ofc-fact-source"
-                          type="text"
-                          required
-                          value={newFactSource}
-                          onChange={(e) => setNewFactSource(e.target.value)}
-                          placeholder="American Heart Association (2025)"
-                          className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="ofc-fact-cat" className="block text-xs font-semibold mb-1">
-                          Topic Tag
-                        </label>
-                        <input
-                          id="ofc-fact-cat"
-                          type="text"
-                          value={newFactCategory}
-                          onChange={(e) => setNewFactCategory(e.target.value)}
-                          className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={actionBusyId === 'promote_fact'}
-                        className="w-full py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B]"
-                      >
-                        Publish Fun Fact
-                      </button>
-                    </form>
+                {activeTab === 'fun_facts' && data.capabilities.canAccessFunFactPortal && (() => {
+                  const todayIso = new Date().toISOString().slice(0, 10);
+                  const tomorrowDate = new Date();
+                  tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
+                  const tomorrowIso = tomorrowDate.toISOString().slice(0, 10);
+                  const queuedFacts = [...(data.funFacts || [])]
+                    .filter((f) => f.activeDate >= todayIso && !f.id.startsWith('bank_fact_'))
+                    .sort((a, b) => a.activeDate.localeCompare(b.activeDate));
 
-                    <div className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-3">
-                      <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
-                        Member Research-Backed Fun Fact Suggestions
-                      </h3>
-                      {funFactSuggestions.length === 0 ? (
-                        <p className="text-xs text-[#5E514C]">
-                          No Research-Backed Fun Fact suggestions submitted yet.
-                        </p>
-                      ) : (
-                        <div className="space-y-3">
-                          {funFactSuggestions.map((sug) => (
-                            <div key={sug.id} className="p-3.5 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl space-y-2 text-xs">
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <p className="font-semibold text-[#1D1716]">{sug.title}</p>
-                                  <p className="text-[11px] text-[#5E514C]">
-                                    From <strong>{sug.authorName}</strong>
-                                    {sug.authorEmail ? (
-                                      <>
-                                        {' '}
-                                        (
-                                        <a
-                                          href={`mailto:${sug.authorEmail}`}
-                                          className="font-mono text-[#801824] underline underline-offset-2"
-                                        >
-                                          {sug.authorEmail}
-                                        </a>
-                                        )
-                                      </>
-                                    ) : null}
-                                  </p>
-                                </div>
-                                <span className="px-2 py-0.5 bg-white border border-[#EBD8CE] rounded uppercase text-[10px] font-mono">
-                                  {sug.status}
-                                </span>
-                              </div>
-                              <p className="text-[#5E514C]">{sug.details}</p>
-                              {sug.researchCitation && (
-                                <p className="text-[#801824] font-medium">Citation: {sug.researchCitation}</p>
-                              )}
-                              <button
-                                type="button"
-                                disabled={actionBusyId === sug.id}
-                                onClick={() =>
-                                  void handlePromoteSuggestionAsFact(
-                                    sug.id,
-                                    `${sug.title}: ${sug.details}`.slice(0, 480),
-                                    sug.researchCitation || ''
+                  return (
+                    <div className="space-y-6">
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        <form
+                          onSubmit={handlePromoteFunFact}
+                          className="lg:col-span-5 bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-3"
+                        >
+                          <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
+                            Schedule a Daily Heart Fun Fact
+                          </h3>
+                          <p className="text-[11px] text-[#5E514C]">
+                            Rotates automatically every day across{' '}
+                            <strong className="text-[#801824]">
+                              {FUN_FACT_BANK_SIZE.toLocaleString()}+
+                            </strong>{' '}
+                            built-in facts—schedule custom facts for tomorrow, add them to the upcoming line, or publish right away.
+                          </p>
+                          <div>
+                            <label htmlFor="ofc-fact-text" className="block text-xs font-semibold mb-1">
+                              Fact Statement
+                            </label>
+                            <textarea
+                              id="ofc-fact-text"
+                              rows={3}
+                              required
+                              value={newFactText}
+                              onChange={(e) => setNewFactText(e.target.value)}
+                              placeholder="Evidence-backed cardiovascular health fact..."
+                              className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="ofc-fact-source" className="block text-xs font-semibold mb-1">
+                              Citation / Journal Source
+                            </label>
+                            <input
+                              id="ofc-fact-source"
+                              type="text"
+                              required
+                              value={newFactSource}
+                              onChange={(e) => setNewFactSource(e.target.value)}
+                              placeholder="American Heart Association (2025)"
+                              className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label htmlFor="ofc-fact-cat" className="block text-xs font-semibold mb-1">
+                                Topic Tag
+                              </label>
+                              <input
+                                id="ofc-fact-cat"
+                                type="text"
+                                value={newFactCategory}
+                                onChange={(e) => setNewFactCategory(e.target.value)}
+                                className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="ofc-fact-schedule" className="block text-xs font-semibold mb-1">
+                                When to Publish
+                              </label>
+                              <select
+                                id="ofc-fact-schedule"
+                                value={newFactScheduleMode}
+                                onChange={(e) =>
+                                  setNewFactScheduleMode(
+                                    e.target.value as 'today' | 'next' | 'queue'
                                   )
                                 }
-                                className="px-3 py-1.5 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90"
+                                className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
                               >
-                                Promote to Daily Fun Fact Spotlight
-                              </button>
+                                <option value="next">Set as Next (Tomorrow)</option>
+                                <option value="queue">Add to Line (Next Open Day)</option>
+                                <option value="today">Publish Today</option>
+                              </select>
                             </div>
-                          ))}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label htmlFor="ofc-fact-credit-name" className="block text-xs font-semibold mb-1">
+                                Credit Name (optional)
+                              </label>
+                              <input
+                                id="ofc-fact-credit-name"
+                                type="text"
+                                value={newFactCreditName}
+                                onChange={(e) => setNewFactCreditName(e.target.value)}
+                                placeholder="e.g. Maya Patel"
+                                className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="ofc-fact-credit-email" className="block text-xs font-semibold mb-1">
+                                Credit Email (optional)
+                              </label>
+                              <input
+                                id="ofc-fact-credit-email"
+                                type="email"
+                                value={newFactCreditEmail}
+                                onChange={(e) => setNewFactCreditEmail(e.target.value)}
+                                placeholder="Emails them credit"
+                                className="w-full px-3 py-2 text-xs bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                              />
+                            </div>
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={actionBusyId === 'promote_fact'}
+                            className="w-full py-2.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                          >
+                            {newFactScheduleMode === 'today'
+                              ? 'Publish Fun Fact Today'
+                              : newFactScheduleMode === 'queue'
+                                ? 'Add Fun Fact to Upcoming Line'
+                                : 'Set Fun Fact as Next (Tomorrow)'}
+                          </button>
+                        </form>
+
+                        <div className="lg:col-span-7 bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-3">
+                          <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
+                            Member Research-Backed Fun Fact Suggestions
+                          </h3>
+                          <p className="text-[11px] text-[#5E514C]">
+                            Clicking <strong>Set as Next</strong>, <strong>Add to Line</strong>, or <strong>Use Today</strong> automatically gives the member public credit on the homepage and emails them that their fact is being featured.
+                          </p>
+                          {funFactSuggestions.length === 0 ? (
+                            <p className="text-xs text-[#5E514C]">
+                              No Research-Backed Fun Fact suggestions submitted yet.
+                            </p>
+                          ) : (
+                            <div className="space-y-3">
+                              {funFactSuggestions.map((sug) => (
+                                <div key={sug.id} className="p-3.5 bg-[#FFF9F6] border border-[#EBD8CE] rounded-xl space-y-2.5 text-xs">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div>
+                                      <p className="font-semibold text-[#1D1716]">{sug.title}</p>
+                                      <p className="text-[11px] text-[#5E514C]">
+                                        From <strong>{sug.authorName}</strong>
+                                        {sug.authorEmail ? (
+                                          <>
+                                            {' '}
+                                            (
+                                            <a
+                                              href={`mailto:${sug.authorEmail}`}
+                                              className="font-mono text-[#801824] underline underline-offset-2"
+                                            >
+                                              {sug.authorEmail}
+                                            </a>
+                                            )
+                                          </>
+                                        ) : null}
+                                      </p>
+                                    </div>
+                                    <span className="px-2 py-0.5 bg-white border border-[#EBD8CE] rounded uppercase text-[10px] font-mono">
+                                      {sug.status}
+                                    </span>
+                                  </div>
+                                  <p className="text-[#5E514C]">{sug.details}</p>
+                                  {sug.researchCitation && (
+                                    <p className="text-[#801824] font-medium">Citation: {sug.researchCitation}</p>
+                                  )}
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                    <button
+                                      type="button"
+                                      disabled={actionBusyId?.startsWith(`${sug.id}_`)}
+                                      onClick={() => void handlePromoteSuggestionAsFact(sug, 'next')}
+                                      className="px-3 py-1.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                                    >
+                                      {actionBusyId === `${sug.id}_next` ? 'Scheduling...' : 'Set as Next'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={actionBusyId?.startsWith(`${sug.id}_`)}
+                                      onClick={() => void handlePromoteSuggestionAsFact(sug, 'queue')}
+                                      className="px-3 py-1.5 bg-[#1D1716] text-white text-xs font-semibold rounded-lg hover:bg-[#362C2A] disabled:opacity-60"
+                                    >
+                                      {actionBusyId === `${sug.id}_queue` ? 'Adding...' : 'Add to Line'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={actionBusyId?.startsWith(`${sug.id}_`)}
+                                      onClick={() => void handlePromoteSuggestionAsFact(sug, 'today')}
+                                      className="px-3 py-1.5 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90 disabled:opacity-60"
+                                    >
+                                      {actionBusyId === `${sug.id}_today` ? 'Publishing...' : 'Use Today'}
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      )}
+                      </div>
+
+                      {/* Upcoming Fun Fact Queue */}
+                      <div className="bg-white border border-[#EBD8CE] rounded-2xl p-5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-serif text-xl font-semibold text-[#1D1716]">
+                              Upcoming Fun Fact Queue ({queuedFacts.length})
+                            </h3>
+                            <p className="text-[11px] text-[#5E514C]">
+                              Ordered by publish date. Setting a new fact as &ldquo;Next&rdquo; automatically moves existing queued facts forward by a day.
+                            </p>
+                          </div>
+                        </div>
+                        {queuedFacts.length === 0 ? (
+                          <p className="text-xs text-[#5E514C]">
+                            No custom fun facts are scheduled right now—the daily spotlight will rotate through the built-in fact bank.
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-[#EBD8CE] border border-[#EBD8CE] rounded-xl overflow-hidden">
+                            {queuedFacts.map((fact) => {
+                              const dateBadge =
+                                fact.activeDate === todayIso
+                                  ? 'Today'
+                                  : fact.activeDate === tomorrowIso
+                                    ? 'Tomorrow · Next'
+                                    : fact.activeDate;
+                              const creditName = fact.suggestedByName;
+                              return (
+                                <div
+                                  key={fact.id}
+                                  className="p-3.5 bg-[#FFF9F6] flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-xs"
+                                >
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="px-2 py-0.5 rounded bg-[#801824] text-white font-mono text-[10px] font-semibold">
+                                        {dateBadge}
+                                      </span>
+                                      <span className="font-mono text-[10px] text-[#5E514C]">
+                                        {fact.activeDate}
+                                      </span>
+                                      {creditName && (
+                                        <span className="px-2 py-0.5 rounded bg-[#ECFDF3] border border-[#BBF7D0] text-[#14532D] text-[10px] font-semibold">
+                                          Credit: {creditName}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="font-serif text-sm text-[#1D1716]">{fact.fact}</p>
+                                    <p className="text-[11px] text-[#5E514C]">
+                                      Source: {fact.sourceCitation}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* TAB: GENERAL VOLUNTEER HOURS (Yuvi, Vini + Exec Admin) */}
                 {activeTab === 'volunteer' && data.capabilities.canReviewVolunteerHours && (
@@ -2461,6 +2659,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                               className="w-full px-3 py-2 bg-white border border-[#EBD8CE] rounded-lg"
                             >
                               <option value="full_test_run">Full System Automated Test Run (Recommended)</option>
+                              <option value="welcome_certificate_preview">Welcome Email + PDF Certificate (Official Original)</option>
                               <option value="event_opportunity_preview">New Event Opportunity Volunteer Invite</option>
                               <option value="signup_preview">Volunteer &amp; Research Sign-Up Alert</option>
                               <option value="approval_preview">Approved Hours Email</option>
@@ -2518,7 +2717,7 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                       </div>
 
                       {testResult && (
-                        <div className="p-4 rounded-xl bg-white border border-[#EBD8CE] space-y-2 text-xs">
+                        <div className="p-4 rounded-xl bg-white border border-[#EBD8CE] space-y-3 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="font-semibold text-[#1D1716]">
                               Test Run Result for {testResult.recipientEmail}:{' '}
@@ -2538,9 +2737,25 @@ export const OfficerPortalSection: React.FC<OfficerPortalSectionProps> = ({
                           <p>
                             <strong>Subject:</strong> {testResult.previewSubject}
                           </p>
-                          <pre className="p-3 rounded-lg bg-[#FFF9F6] border border-[#EBD8CE] whitespace-pre-wrap font-sans text-[#1D1716] max-h-60 overflow-y-auto">
-                            {testResult.previewText}
-                          </pre>
+                          {testResult.previewHtml ? (
+                            <iframe
+                              title="Officer Test Email HTML Preview"
+                              sandbox=""
+                              srcDoc={testResult.previewHtml}
+                              className="w-full h-[300px] bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                            />
+                          ) : (
+                            <pre className="p-3 rounded-lg bg-[#FFF9F6] border border-[#EBD8CE] whitespace-pre-wrap font-sans text-[#1D1716] max-h-60 overflow-y-auto">
+                              {testResult.previewText}
+                            </pre>
+                          )}
+                          {testResult.attachedPdfFilename &&
+                            testResult.attachedPdfBase64 && (
+                              <PdfAttachmentPreview
+                                filename={testResult.attachedPdfFilename}
+                                base64={testResult.attachedPdfBase64}
+                              />
+                            )}
                         </div>
                       )}
                     </div>

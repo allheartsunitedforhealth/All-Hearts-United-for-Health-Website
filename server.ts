@@ -1281,13 +1281,26 @@ export async function createAppServer(): Promise<express.Express> {
       let recipientTargets: string[] = [RECIPIENT_EMAIL];
 
       if (safeChannel === 'Community Suggestions') {
+        const reqUser = await authenticateRequest(req);
+        if (!reqUser) {
+          res.status(401).json({
+            ok: false,
+            error: 'Please sign in or join as a member to submit a fun fact or suggestion.',
+          });
+          return;
+        }
+        const verifiedEmail =
+          reqUser.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reqUser.email)
+            ? reqUser.email
+            : safeSenderEmail;
+        const verifiedName = safeSenderName || reqUser.displayName || 'Community Member';
         const sugCategory = String(
           safeFields.category || 'General Suggestion'
         ) as SuggestionCategory;
         const sugTitle = String(safeFields.title || safeSubject).slice(0, 140);
         saveSuggestionRecord({
-          authorName: safeSenderName,
-          authorEmail: safeSenderEmail,
+          authorName: verifiedName,
+          authorEmail: verifiedEmail,
           category: sugCategory,
           title: sugTitle,
           details: String(safeFields.details || safeSummary).slice(0, 1600),
@@ -1298,10 +1311,19 @@ export async function createAppServer(): Promise<express.Express> {
         }
       }
 
+      const isPartnership = safeChannel === 'Partnerships';
+      const fieldLabelMap: Record<string, string> = {
+        organizationName: 'Organization',
+        whoTheyAre: 'Who they are',
+        whatTheyWantToDo: 'What they want to do',
+        howToPartner: 'How to partner',
+        emailFolder: 'Inbox Folder',
+      };
       const fieldRows = Object.entries(safeFields)
+        .filter(([k]) => !isPartnership || (k !== 'partnershipId' && k !== 'emailFolder'))
         .map(
           ([k, v]) =>
-            `<tr><td style="padding:6px 10px;border-bottom:1px solid #EBD8CE;font-weight:600;">${escapeHtml(k)}</td><td style="padding:6px 10px;border-bottom:1px solid #EBD8CE;">${escapeHtml(String(v ?? ''))}</td></tr>`
+            `<tr><td style="padding:8px 12px;border-bottom:1px solid #EBD8CE;font-weight:600;white-space:nowrap;vertical-align:top;">${escapeHtml(fieldLabelMap[k] || k)}</td><td style="padding:8px 12px;border-bottom:1px solid #EBD8CE;white-space:pre-wrap;">${escapeHtml(String(v ?? ''))}</td></tr>`
         )
         .join('');
 
@@ -1310,10 +1332,10 @@ export async function createAppServer(): Promise<express.Express> {
   <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:#801824;font-weight:700;">All Hearts United · ${escapeHtml(safeChannel)}</p>
   <h2 style="margin:0 0 12px 0;font-size:18px;">${escapeHtml(safeSubject)}</h2>
   <p style="margin:0 0 12px 0;font-size:13px;color:#5E514C;">From: <b>${escapeHtml(safeSenderName)}</b> ${safeSenderEmail ? `&lt;${escapeHtml(safeSenderEmail)}&gt;` : ''}</p>
-  <p style="margin:0 0 16px 0;font-size:14px;line-height:1.5;">${escapeHtml(safeSummary)}</p>
+  ${isPartnership ? '<p style="margin:0 0 14px 0;font-size:13px;color:#5E514C;">Hit <strong>Reply</strong> to email this partner straight back.</p>' : `<p style="margin:0 0 16px 0;font-size:14px;line-height:1.5;">${escapeHtml(safeSummary)}</p>`}
   ${
     fieldRows
-      ? `<table style="width:100%;border-collapse:collapse;background:#FFFFFF;border:1px solid #EBD8CE;font-size:12px;">${fieldRows}</table>`
+      ? `<table style="width:100%;border-collapse:collapse;background:#FFFFFF;border:1px solid #EBD8CE;font-size:13px;">${fieldRows}</table>`
       : ''
   }
   <p style="margin:16px 0 0 0;font-size:11px;color:#5E514C;">Dispatched natively from the All Hearts United website · ${escapeHtml(recipientTargets.join(', '))}</p>
@@ -1375,12 +1397,70 @@ export async function createAppServer(): Promise<express.Express> {
         }
       }
 
+      // Send automatic confirmation copy back to partner when submitting a Partnership inquiry
+      let partnerReplyEmailed = false;
+      if (
+        safeChannel === 'Partnerships' &&
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeSenderEmail) &&
+        safeSenderEmail.toLowerCase() !== RECIPIENT_EMAIL.toLowerCase()
+      ) {
+        const orgName = String(safeFields.organizationName || '').trim().slice(0, 120);
+        const whoTheyAre = String(safeFields.whoTheyAre || '').trim().slice(0, 600);
+        const whatTheyWantToDo = String(safeFields.whatTheyWantToDo || '').trim().slice(0, 600);
+        const howToPartner = String(safeFields.howToPartner || '').trim().slice(0, 600);
+        const partnerSubject = orgName
+          ? `We received your partnership inquiry — ${orgName} | All Hearts United for Health`
+          : 'We received your partnership inquiry | All Hearts United for Health';
+        const partnerText = [
+          `Hi ${safeSenderName},`,
+          '',
+          'Thank you for reaching out to partner with All Hearts United for Health! We received your message and our team will review it and email you back soon.',
+          '',
+          'Copy of what you sent:',
+          ...(orgName ? [`Organization: ${orgName}`] : []),
+          ...(whoTheyAre ? [`Who you are: ${whoTheyAre}`] : []),
+          ...(whatTheyWantToDo ? [`What you want to do: ${whatTheyWantToDo}`] : []),
+          ...(howToPartner ? [`How to partner: ${howToPartner}`] : []),
+          '',
+          'Warmly,',
+          'All Hearts United for Health Partnerships Team',
+          RECIPIENT_EMAIL,
+        ].join('\n');
+        const partnerHtml = `
+<div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:10px;color:#1D1716;line-height:1.6;">
+  <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:#801824;font-weight:700;">All Hearts United for Health · Partnerships</p>
+  <p style="margin:0 0 12px 0;font-size:14px;">Hi ${escapeHtml(safeSenderName)},</p>
+  <p style="margin:0 0 14px 0;font-size:14px;">Thank you for reaching out to partner with All Hearts United for Health! We received your message and our team will review it and get back to you soon. Feel free to reply directly to this email if you'd like to add anything.</p>
+  <div style="background:#FFFFFF;border:1px solid #EBD8CE;border-radius:8px;padding:12px 14px;font-size:13px;">
+    <p style="margin:0 0 8px 0;font-weight:700;color:#801824;">Copy of your message:</p>
+    ${orgName ? `<p style="margin:0 0 6px 0;"><b>Organization:</b> ${escapeHtml(orgName)}</p>` : ''}
+    ${whoTheyAre ? `<p style="margin:0 0 6px 0;"><b>Who you are:</b> ${escapeHtml(whoTheyAre)}</p>` : ''}
+    ${whatTheyWantToDo ? `<p style="margin:0 0 6px 0;"><b>What you want to do:</b> ${escapeHtml(whatTheyWantToDo)}</p>` : ''}
+    ${howToPartner ? `<p style="margin:0;"><b>How to partner:</b> ${escapeHtml(howToPartner)}</p>` : ''}
+  </div>
+  <p style="margin:16px 0 0 0;font-size:13px;">Warmly,<br/><strong>All Hearts United for Health</strong><br/>${escapeHtml(RECIPIENT_EMAIL)}</p>
+</div>`.trim();
+        try {
+          const pRes = await sendWebsiteEmail({
+            to: safeSenderEmail,
+            subject: partnerSubject,
+            text: partnerText,
+            html: partnerHtml,
+            replyTo: RECIPIENT_EMAIL,
+          });
+          partnerReplyEmailed = pRes.emailed;
+        } catch (partnerErr) {
+          console.warn('Partnership confirmation auto-reply skipped:', partnerErr);
+        }
+      }
+
       res.json({
         ok: true,
         deliveryStatus: result.emailed ? 'emailed' : 'queued',
         emailed: result.emailed,
         welcomeEmailed,
         welcomeEmailReason,
+        partnerReplyEmailed,
         certificateEmailed: welcomeEmailed,
         recipientEmail: result.recipientEmail,
         routedOfficers: recipientTargets,
@@ -2106,20 +2186,106 @@ export async function createAppServer(): Promise<express.Express> {
     const factText = String(req.body?.fact || '').trim();
     const sourceCitation = String(req.body?.sourceCitation || 'AHA / CDC Verified').trim();
     const category = String(req.body?.category || 'Cardiovascular Science').trim();
+    const scheduleMode: 'today' | 'next' | 'queue' =
+      req.body?.scheduleMode === 'today'
+        ? 'today'
+        : req.body?.scheduleMode === 'queue'
+          ? 'queue'
+          : 'next';
+    const suggestionId =
+      typeof req.body?.suggestionId === 'string' ? req.body.suggestionId : undefined;
+    const suggestedByName =
+      typeof req.body?.suggestedByName === 'string'
+        ? req.body.suggestedByName.trim().slice(0, 100)
+        : undefined;
+    const suggestedByEmail =
+      typeof req.body?.suggestedByEmail === 'string'
+        ? req.body.suggestedByEmail.trim().slice(0, 120)
+        : undefined;
+
     if (factText.length < 15) {
       res.status(400).json({ ok: false, error: 'Fun fact statement must be at least 15 characters.' });
       return;
     }
+
+    const linkedSuggestion = suggestionId
+      ? getSuggestions().find((s) => s.id === suggestionId)
+      : undefined;
+    const recipientEmail = suggestedByEmail || linkedSuggestion?.authorEmail || '';
+    const creditName = suggestedByName || linkedSuggestion?.authorName || 'Heart Advocate';
+
     const created = promoteFunFact({
       fact: factText,
       sourceCitation,
       category,
-      suggestionId: typeof req.body?.suggestionId === 'string' ? req.body.suggestionId : undefined,
+      suggestionId,
+      suggestedByName: suggestedByName || linkedSuggestion?.authorName,
+      suggestedByEmail: recipientEmail || undefined,
+      scheduleMode,
       officerName: user.displayName,
       officerEmail: user.email,
       officerRole: user.role,
     });
-    res.json({ ok: true, funFact: created, funFacts: getFunFacts() });
+
+    let creditEmailSent = false;
+    let creditEmailReason: string | undefined;
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      const whenLabel =
+        scheduleMode === 'today'
+          ? `today (${created.activeDate})`
+          : `on ${created.activeDate}`;
+      const creditSubject =
+        "We're featuring your Heart Fun Fact! — All Hearts United for Health";
+      const creditText = [
+        `Hi ${creditName},`,
+        '',
+        `Exciting news! We selected your research-backed fun fact to be featured in our Daily Heart Fact spotlight ${whenLabel}.`,
+        '',
+        `"${created.fact}"`,
+        `Source & Credit: ${created.sourceCitation}`,
+        '',
+        `We've credited you publicly on our website as: Suggested by ${creditName}.`,
+        '',
+        'Thank you for helping spread evidence-based heart health education with our community!',
+        '',
+        'Warmly,',
+        'All Hearts United for Health',
+      ].join('\n');
+      const creditHtml = `
+<div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:10px;color:#1D1716;line-height:1.6;">
+  <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:#801824;font-weight:700;">All Hearts United for Health · Daily Heart Fact Spotlight</p>
+  <h2 style="margin:0 0 12px 0;font-size:20px;color:#1D1716;">We&rsquo;re featuring your Heart Fun Fact!</h2>
+  <p style="margin:0 0 12px 0;font-size:14px;">Hi ${escapeHtml(creditName)},</p>
+  <p style="margin:0 0 14px 0;font-size:14px;">Thank you for submitting a heart health fact! Our team scheduled it to appear in the Daily Heart Fact spotlight <strong>${escapeHtml(whenLabel)}</strong>, with public credit to <strong>${escapeHtml(creditName)}</strong>.</p>
+  <blockquote style="margin:0 0 14px 0;padding:14px 16px;background:#FFFFFF;border-left:4px solid #801824;border-radius:6px;font-family:Georgia,serif;font-size:15px;color:#1D1716;">
+    &ldquo;${escapeHtml(created.fact)}&rdquo;
+    <footer style="margin-top:8px;font-family:Arial,sans-serif;font-size:12px;color:#5E514C;">${escapeHtml(created.sourceCitation)}</footer>
+  </blockquote>
+  <p style="margin:0;font-size:13px;">Warmly,<br/><strong>All Hearts United for Health</strong></p>
+</div>`.trim();
+      try {
+        const emailRes = await sendWebsiteEmail({
+          to: recipientEmail,
+          subject: creditSubject,
+          text: creditText,
+          html: creditHtml,
+          replyTo: RECIPIENT_EMAIL,
+        });
+        creditEmailSent = emailRes.emailed;
+        creditEmailReason = emailRes.reason;
+      } catch (err) {
+        console.warn('Fun fact credit email send skipped:', err);
+        creditEmailReason = 'send_error';
+      }
+    }
+
+    res.json({
+      ok: true,
+      funFact: created,
+      funFacts: getFunFacts(),
+      creditEmailSent,
+      creditEmailReason,
+    });
   });
 
   app.post('/api/officer/suggestions/decide', async (req, res) => {
@@ -3459,6 +3625,7 @@ export async function createAppServer(): Promise<express.Express> {
       to?: string;
       templateType?:
         | 'full_test_run'
+        | 'welcome_certificate_preview'
         | 'event_opportunity_preview'
         | 'denial_preview'
         | 'approval_preview'
@@ -3489,8 +3656,50 @@ export async function createAppServer(): Promise<express.Express> {
     let bodyText = 'This is a live test email dispatched from All Hearts United for Health.';
     let violatedRules: string[] = [];
     let approved = true;
+    let customHtml: string | null = null;
+    let testAttachments: Array<{ filename: string; content: string | Buffer; contentType?: string }> | undefined;
+    let attachedPdfFilename: string | undefined;
+    let attachedPdfBase64: string | undefined;
 
-    if (template === 'full_test_run') {
+    if (template === 'welcome_certificate_preview') {
+      subject = '[TEST] Welcome to the All Hearts United Family!';
+      summary = 'Official volunteer welcome letter signed by Pari Desai with PDF certificate attached.';
+      bodyText = [
+        `Hi ${sampleName},`,
+        '',
+        'We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.',
+        '',
+        'Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.',
+        '',
+        'With profound gratitude and appreciation for your dedicated service,',
+        '',
+        'Pari Desai',
+        'Founder & President, All Hearts United for Health',
+      ].join('\n');
+      customHtml = `
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;color:#1D1716;background:#FFFFFF;padding:24px 20px;line-height:1.65;font-size:14px;">
+  <p style="margin:0 0 16px 0;">Hi ${escapeHtml(sampleName)},</p>
+  <p style="margin:0 0 16px 0;">We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.</p>
+  <p style="margin:0 0 16px 0;">Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.</p>
+  <p style="margin:0 0 16px 0;">With profound gratitude and appreciation for your dedicated service,</p>
+  <p style="margin:0;"><strong>Pari Desai</strong><br/>Founder &amp; President, All Hearts United for Health</p>
+</div>`.trim();
+
+      const welcomeCert = buildCertificateContent({
+        templateId: 'volunteer_welcome',
+        volunteerName: sampleName,
+        dateIssued: formatCertificateDate(),
+      });
+      try {
+        const pdfAtt = await buildCertificatePdfAttachment(welcomeCert);
+        testAttachments = [pdfAtt];
+        attachedPdfFilename = pdfAtt.filename;
+        attachedPdfBase64 = pdfAtt.content.toString('base64');
+      } catch (pdfErr) {
+        console.warn('Test welcome PDF generation failed:', pdfErr);
+      }
+      approved = true;
+    } else if (template === 'full_test_run') {
       subject = `[SELF TEST RUN · ${user.displayName}] All Automated Emails Verified — All Hearts United`.slice(0, 160);
       summary = `Officer self-test run triggered by ${user.displayName} (${getOfficerRoleDisplayLabel(user.role)}).`;
       bodyText = [
@@ -3555,69 +3764,80 @@ export async function createAppServer(): Promise<express.Express> {
       approved = true;
     }
 
-    const html = buildServerReviewEmailHtml({
-      approved,
-      memberName: sampleName,
-      opportunityTitle:
-        template === 'full_test_run'
-          ? 'Automated Email System Test Run'
-          : template === 'event_opportunity_preview'
-            ? 'New Event Volunteer Invitation'
-            : template === 'custom'
-              ? 'Officer Test Dispatch'
-              : `Sample ${sampleCat} Preview`,
-      category: sampleCat,
-      hours: 1,
-      summary,
-      violatedRules,
-      personalizedBody: bodyText,
-      statusHeading:
-        template === 'full_test_run'
-          ? 'Officer Automated Email Test Run'
-          : template === 'event_opportunity_preview'
-            ? 'New Volunteer Opportunity Invitation'
-            : undefined,
-    });
+    const html =
+      customHtml ||
+      buildServerReviewEmailHtml({
+        approved,
+        memberName: sampleName,
+        opportunityTitle:
+          template === 'full_test_run'
+            ? 'Automated Email System Test Run'
+            : template === 'event_opportunity_preview'
+              ? 'New Event Volunteer Invitation'
+              : template === 'custom'
+                ? 'Officer Test Dispatch'
+                : `Sample ${sampleCat} Preview`,
+        category: sampleCat,
+        hours: 1,
+        summary,
+        violatedRules,
+        personalizedBody: bodyText,
+        statusHeading:
+          template === 'full_test_run'
+            ? 'Officer Automated Email Test Run'
+            : template === 'event_opportunity_preview'
+              ? 'New Volunteer Opportunity Invitation'
+              : undefined,
+      });
 
+    let result: { emailed: boolean; reason?: string; recipientEmail: string } = {
+      emailed: false,
+      reason: 'smtp_not_configured',
+      recipientEmail: recipient,
+    };
     try {
-      const result = await sendWebsiteEmail({
+      result = await sendWebsiteEmail({
         to: recipient,
         subject,
         text: bodyText,
         html,
         replyTo: RECIPIENT_EMAIL,
-      });
-
-      appendAuditLog({
-        officerName: user.displayName,
-        officerEmail: user.email,
-        officerRole: user.role,
-        action: 'tested_email_delivery',
-        targetType: 'system',
-        targetId: template,
-        targetTitle: `Self-test email (${template}) -> ${recipient}`,
-        summary: result.emailed ? 'Dispatched via SMTP' : `Preview compiled (${result.reason || 'smtp_not_configured'})`,
-        source: 'officer_portal',
-      });
-
-      res.json({
-        ok: true,
-        emailed: result.emailed,
-        reason: result.reason,
-        smtpConfigured: emailCfg.configured,
-        volunteerRecipientCount,
-        recipientEmail: recipient,
-        previewSubject: subject,
-        previewText: bodyText,
-        previewHtml: html,
+        attachments: testAttachments,
       });
     } catch (err) {
       console.error('Test email send error:', err);
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? `SMTP error: ${err.message}` : 'Unable to send test email via SMTP.',
-      });
+      result = {
+        emailed: false,
+        reason: err instanceof Error ? `SMTP error: ${err.message}` : 'Unable to send test email via SMTP.',
+        recipientEmail: recipient,
+      };
     }
+
+    appendAuditLog({
+      officerName: user.displayName,
+      officerEmail: user.email,
+      officerRole: user.role,
+      action: 'tested_email_delivery',
+      targetType: 'system',
+      targetId: template,
+      targetTitle: `Self-test email (${template}) -> ${recipient}`,
+      summary: result.emailed ? 'Dispatched via SMTP' : `Preview compiled (${result.reason || 'smtp_not_configured'})`,
+      source: 'officer_portal',
+    });
+
+    res.json({
+      ok: true,
+      emailed: result.emailed,
+      reason: result.reason,
+      smtpConfigured: emailCfg.configured,
+      volunteerRecipientCount,
+      recipientEmail: recipient,
+      previewSubject: subject,
+      previewText: bodyText,
+      previewHtml: html,
+      attachedPdfFilename,
+      attachedPdfBase64,
+    });
   });
 
   app.post('/api/cadence-emails', async (req, res) => {
@@ -3840,6 +4060,118 @@ export async function createAppServer(): Promise<express.Express> {
         error: err instanceof Error ? `SMTP error: ${err.message}` : 'Unable to send certificate email via SMTP.',
       });
     }
+  });
+
+  app.post('/api/admin/send-preview-email', async (req, res) => {
+    const user = await authenticateRequest(req);
+    if (!user || !canAccessExecutiveAdmin(user.role)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Executive Admin sign-in required to send practice or preview emails.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      toEmail?: string;
+      subject?: string;
+      text?: string;
+      html?: string;
+      templateId?: string;
+      isPractice?: boolean;
+      volunteerName?: string;
+      chapterName?: string;
+      leaderName?: string;
+      hours?: number | string;
+    };
+
+    const recipientEmail = String(body.toEmail || RECIPIENT_EMAIL).trim().slice(0, 120);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid recipient email address.' });
+      return;
+    }
+
+    const rawSubject = String(body.subject || 'All Hearts United for Health — Email Preview')
+      .trim()
+      .slice(0, 200);
+    const subject = body.isPractice
+      ? rawSubject.startsWith('[TEST]')
+        ? rawSubject
+        : `[TEST] ${rawSubject}`.slice(0, 210)
+      : rawSubject;
+    const text = String(body.text || '').slice(0, 40_000);
+    const html = String(body.html || '').slice(0, 80_000);
+
+    if (!text && !html) {
+      res.status(400).json({ ok: false, error: 'Email content cannot be empty.' });
+      return;
+    }
+
+    let attachments: Array<{ filename: string; content: string | Buffer; contentType?: string }> | undefined;
+    let attachedPdfFilename: string | undefined;
+    let attachedPdfBase64: string | undefined;
+
+    const certMap: Record<string, CertificateTemplateId> = {
+      cert_volunteer_welcome: 'volunteer_welcome',
+      cert_individual_hours: 'individual_hours',
+      cert_chapter_recognition: Number(body.hours) > 0 ? 'chapter_milestone' : 'chapter_welcome',
+    };
+    const mappedCertTemplate = body.templateId ? certMap[body.templateId] : undefined;
+    if (mappedCertTemplate) {
+      const cert = buildCertificateContent({
+        templateId: mappedCertTemplate,
+        volunteerName: String(body.volunteerName || 'Official Volunteer').trim().slice(0, 100),
+        chapterName: String(body.chapterName || '').trim().slice(0, 120),
+        leaderName: String(body.leaderName || '').trim().slice(0, 100),
+        hours: body.hours,
+        dateIssued: formatCertificateDate(),
+      });
+      try {
+        const pdfAtt = await buildCertificatePdfAttachment(cert);
+        attachments = [pdfAtt];
+        attachedPdfFilename = pdfAtt.filename;
+        attachedPdfBase64 = pdfAtt.content.toString('base64');
+      } catch (pdfErr) {
+        console.warn('Preview PDF generation failed; falling back to HTML attachment:', pdfErr);
+        const fallbackPayload = buildCertificateEmailPayload(cert);
+        attachments = [fallbackPayload.attachment];
+      }
+    }
+
+    let result: { emailed: boolean; reason?: string; recipientEmail: string } = {
+      emailed: false,
+      reason: 'smtp_not_configured',
+      recipientEmail,
+    };
+    try {
+      result = await sendWebsiteEmail({
+        to: recipientEmail,
+        subject,
+        text,
+        html: html || undefined,
+        replyTo: RECIPIENT_EMAIL,
+        attachments,
+      });
+    } catch (err) {
+      console.error('Preview email send error:', err);
+      result = {
+        emailed: false,
+        reason: err instanceof Error ? `SMTP error: ${err.message}` : 'Unable to send email via SMTP.',
+        recipientEmail,
+      };
+    }
+
+    res.json({
+      ok: true,
+      emailed: result.emailed,
+      reason: result.reason,
+      recipientEmail,
+      subject,
+      previewText: text,
+      previewHtml: html,
+      attachedPdfFilename,
+      attachedPdfBase64,
+    });
   });
 
   app.post('/api/auto-certificate', async (req, res) => {

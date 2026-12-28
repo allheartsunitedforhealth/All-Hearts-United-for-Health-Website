@@ -8,6 +8,7 @@
         "allheartsunited.official@gmail.com"
       ],
       "displayName": "Pari Desai",
+      "passwordHash": "653c64773cd50a96918a9ee527b31449:490a5b9183dd6003aeb5614e5a61344f6ed03520743cd78ca1da134ad855e857183181d67c25798ca7b348d8fee9d24e5927978a01c6f9f70fa533cebec754af",
       "emailVerified": true,
       "preRegistered": true,
       "memberNumber": 1,
@@ -19,7 +20,7 @@
       "signupSource": "officer_roster",
       "authProvider": "email_password",
       "createdAtIso": "2026-12-11T01:22:20.076Z",
-      "lastLoginAtIso": ""
+      "lastLoginAtIso": "2026-12-28T03:15:29.322Z"
     },
     "pre_pre_off_rithvik_shabari": {
       "id": "pre_pre_off_rithvik_shabari",
@@ -2596,6 +2597,7 @@
   },
   "events": {},
   "eventRsvps": {},
+  "sponsors": {},
   "auditLogs": [],
   "gameScores": [],
   "visitors": {

@@ -153,6 +153,19 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               </p>
               <p className="text-[11px] sm:text-xs text-[#5E514C]">
                 Source: {dailyFact.sourceCitation}
+                {dailyFact.suggestedByName &&
+                  !dailyFact.sourceCitation
+                    .toLowerCase()
+                    .includes(dailyFact.suggestedByName.toLowerCase()) &&
+                  !/suggested by/i.test(dailyFact.sourceCitation) && (
+                    <>
+                      {' '}
+                      <span aria-hidden="true">·</span>{' '}
+                      <span className="font-semibold text-[#801824]">
+                        Suggested by {dailyFact.suggestedByName}
+                      </span>
+                    </>
+                  )}
               </p>
             </div>
             <a

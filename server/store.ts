@@ -2498,36 +2498,108 @@ export function updateSuggestionDecision(params: {
   return updated;
 }
 
+function addIsoDays(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map((n) => Number(n));
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
+
 export function promoteFunFact(params: {
   fact: string;
   sourceCitation: string;
   category: string;
   suggestionId?: string;
+  suggestedByName?: string;
+  suggestedByEmail?: string;
+  scheduleMode?: 'today' | 'next' | 'queue';
   officerName: string;
   officerEmail: string;
   officerRole: OfficerRole;
 }): FunFact {
   const state = ensureLoaded();
   const nowIso = new Date().toISOString();
+  const todayIso = nowIso.slice(0, 10);
+  const tomorrowIso = addIsoDays(todayIso, 1);
+  const mode = params.scheduleMode || 'next';
+
+  const linkedSuggestion =
+    params.suggestionId && state.suggestions[params.suggestionId]
+      ? state.suggestions[params.suggestionId]
+      : undefined;
+
+  const creditName = String(
+    params.suggestedByName || linkedSuggestion?.authorName || ''
+  )
+    .trim()
+    .slice(0, 100);
+  const creditEmail = String(
+    params.suggestedByEmail || linkedSuggestion?.authorEmail || ''
+  )
+    .trim()
+    .slice(0, 120);
+
+  let targetDate = todayIso;
+  if (mode === 'next') {
+    targetDate = tomorrowIso;
+    const futureEntries = Object.values(state.funFacts)
+      .filter((f) => f.isFeatured && f.activeDate && f.activeDate >= tomorrowIso)
+      .sort((a, b) => a.activeDate.localeCompare(b.activeDate));
+    let nextCursor = tomorrowIso;
+    for (const existing of futureEntries) {
+      if (existing.activeDate === nextCursor) {
+        nextCursor = addIsoDays(nextCursor, 1);
+        state.funFacts[existing.id] = {
+          ...existing,
+          activeDate: nextCursor,
+        };
+      }
+    }
+  } else if (mode === 'queue') {
+    const usedDates = new Set(
+      Object.values(state.funFacts)
+        .filter((f) => f.isFeatured && f.activeDate && f.activeDate >= tomorrowIso)
+        .map((f) => f.activeDate)
+    );
+    let cursor = tomorrowIso;
+    let safety = 0;
+    while (usedDates.has(cursor) && safety < 365) {
+      cursor = addIsoDays(cursor, 1);
+      safety += 1;
+    }
+    targetDate = cursor;
+  }
+
+  const baseCitation = params.sourceCitation.trim().slice(0, 200);
+  const finalCitation =
+    creditName && !baseCitation.toLowerCase().includes(creditName.toLowerCase())
+      ? `${baseCitation} · Suggested by ${creditName}`.slice(0, 240)
+      : baseCitation;
+
   const entry: FunFact = {
     id: `fact_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
     fact: params.fact.trim().slice(0, 600),
-    sourceCitation: params.sourceCitation.trim().slice(0, 200),
+    sourceCitation: finalCitation,
     category: params.category.trim().slice(0, 80) || 'Cardiovascular Science',
-    activeDate: nowIso.slice(0, 10),
+    activeDate: targetDate,
     isFeatured: true,
     promotedByOfficerName: params.officerName,
+    suggestedByName: creditName || undefined,
+    suggestedByEmail: creditEmail || undefined,
   };
   state.funFacts[entry.id] = entry;
 
-  if (params.suggestionId && state.suggestions[params.suggestionId]) {
+  if (linkedSuggestion && params.suggestionId) {
     state.suggestions[params.suggestionId] = {
-      ...state.suggestions[params.suggestionId],
+      ...linkedSuggestion,
       status: 'adopted',
       reviewedByOfficerName: params.officerName,
       reviewedByOfficerEmail: normalizeOfficerEmail(params.officerEmail),
       reviewedAtIso: nowIso,
-      officerNote: 'Promoted to Live Daily Heart Fun Facts',
+      officerNote:
+        mode === 'today'
+          ? 'Promoted to Live Daily Heart Fun Facts (Today)'
+          : `Queued for Daily Heart Fun Facts on ${targetDate}`,
     };
   }
   saveState(state);
@@ -2543,14 +2615,15 @@ export function promoteFunFact(params: {
     source: 'officer_portal',
   });
 
-  return entry;
+  const { suggestedByEmail: _hidden, ...publicEntry } = entry;
+  return publicEntry;
 }
 
 export function getFunFacts(): FunFact[] {
   const state = ensureLoaded();
-  return Object.values(state.funFacts).sort((a, b) =>
-    (b.activeDate || '').localeCompare(a.activeDate || '')
-  );
+  return Object.values(state.funFacts)
+    .map(({ suggestedByEmail: _hidden, ...pub }) => pub)
+    .sort((a, b) => (a.activeDate || '').localeCompare(b.activeDate || ''));
 }
 
 export function markEventIdeaAsAdopted(params: {

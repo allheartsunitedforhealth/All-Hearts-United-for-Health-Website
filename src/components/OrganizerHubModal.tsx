@@ -27,6 +27,7 @@ import type {
   ChapterDirectoryEntry,
   CommunitySuggestion,
   EmailNotification,
+  FunFact,
   GeographicReachEntry,
   HourCategory,
   HourLog,
@@ -48,11 +49,14 @@ import {
 } from '../data/preRegisteredMembers';
 import { SEED_APPROVED_CHAPTERS, SEED_SITE_MEDIA } from '../data/seedCatalog';
 import {
+  deleteAdminRecord,
   deleteChapterEntry,
   denyHourLogWithReason,
   dispatchSystemTestRunEmail,
   fetchAdminHubData,
+  fetchFunFacts,
   fetchPreRegisteredMembersFromDb,
+  promoteFunFactViaOfficer,
   publishHourLogWork,
   runDryRunAiReview,
   saveFunFact,
@@ -89,6 +93,7 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { EmailTemplatesExplorer } from './EmailTemplatesExplorer';
 import { CertificateStudio } from './CertificateStudio';
+import { PdfAttachmentPreview } from './PdfAttachmentPreview';
 import { EditUserModal, type EditableUserDraft } from './EditUserModal';
 import type { CertificateTemplateId } from '../utils/certificates';
 
@@ -158,6 +163,9 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
   const [partnerships, setPartnerships] = useState<PartnershipRequest[]>([]);
   const [signups, setSignups] = useState<VolunteerSignup[]>([]);
   const [suggestions, setSuggestions] = useState<CommunitySuggestion[]>([]);
+  const [queuedFunFacts, setQueuedFunFacts] = useState<FunFact[]>([]);
+  const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
+  const [promotingFactKey, setPromotingFactKey] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<EmailNotification[]>([]);
   const [hourLogs, setHourLogs] = useState<HourLog[]>([]);
   const [publishedWorks, setPublishedWorks] = useState<PublishedWork[]>([]);
@@ -242,13 +250,14 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
 
   const [testEmailTo, setTestEmailTo] = useState(ADMIN_EMAIL);
   const [testEmailTemplate, setTestEmailTemplate] = useState<
+    | 'welcome_certificate_preview'
     | 'denial_preview'
     | 'approval_preview'
     | 'signup_preview'
     | 'biweekly_preview'
     | 'event_blast_preview'
     | 'custom'
-  >('denial_preview');
+  >('welcome_certificate_preview');
   const [testEmailSubject, setTestEmailSubject] = useState('AHU Health Automated Test');
   const [testEmailBody, setTestEmailBody] = useState(
     'Testing automated volunteer review and member notification delivery from All Hearts United.'
@@ -258,16 +267,21 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
     recipientEmail: string;
     previewSubject: string;
     previewText: string;
+    previewHtml?: string;
+    attachedPdfFilename?: string;
+    attachedPdfBase64?: string;
     reason?: string;
   } | null>(null);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [data, preRes, healthRes] = await Promise.all([
+      const [data, preRes, healthRes, fsFacts, apiFactsRes] = await Promise.all([
         fetchAdminHubData(),
         fetchPreRegisteredMembersFromDb(),
         fetch('/api/health').catch(() => null),
+        fetchFunFacts().catch(() => [] as FunFact[]),
+        fetch('/api/fun-facts').catch(() => null),
       ]);
       setMembers(data.members);
       setDbPreRegistered(preRes);
@@ -280,6 +294,21 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
       setChapters(data.chapters);
       setRemoteDirectoryChapters(data.chapterDirectory || []);
       setReachEntries(data.reachEntries);
+
+      const mergedFacts = new Map<string, FunFact>();
+      for (const f of fsFacts) {
+        if (f?.id) mergedFacts.set(f.id, f);
+      }
+      if (apiFactsRes && apiFactsRes.ok) {
+        const apiJson = (await apiFactsRes.json().catch(() => ({}))) as {
+          funFacts?: FunFact[];
+        };
+        for (const f of apiJson.funFacts || []) {
+          if (f?.id) mergedFacts.set(f.id, f);
+        }
+      }
+      setQueuedFunFacts(Array.from(mergedFacts.values()));
+
       if (healthRes && healthRes.ok) {
         const health = (await healthRes.json()) as {
           emailConfigured?: boolean;
@@ -649,19 +678,135 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
     `Monthly Member Report — ${report.monthLabel} — All Hearts United`
   )}&body=${encodeURIComponent(report.plainTextBody.slice(0, 1800))}`;
 
-  const handlePromoteFunFact = async (suggestion: CommunitySuggestion) => {
-    const today = new Date().toISOString().slice(0, 10);
-    await saveFunFact({
-      id: sanitizeId('fact'),
-      fact: suggestion.details.slice(0, 500),
-      sourceCitation: suggestion.researchCitation || 'Community Research Suggestion',
-      category: 'Community Research',
-      activeDate: today,
-      isFeatured: true,
-    });
-    await updateAdminRecordStatus('suggestions', suggestion.id, 'status', 'approved');
-    await Promise.all([loadData(), onRefreshPublicData()]);
-    setStatusBanner('Published suggested fact to Today’s Cardiology Fun Fact!');
+  const addIsoDaysLocal = (isoDate: string, days: number): string => {
+    const [y, m, d] = isoDate.split('-').map((n) => Number(n) || 0);
+    const dt = new Date(Date.UTC(y, Math.max(0, m - 1), d + days));
+    return dt.toISOString().slice(0, 10);
+  };
+
+  const handleDeleteAdminRecord = async (
+    collectionName: 'partnership_requests' | 'suggestions',
+    docId: string,
+    label: string
+  ) => {
+    setDeletingRecordId(docId);
+    setStatusBanner(null);
+    try {
+      await deleteAdminRecord(collectionName, docId);
+      if (collectionName === 'partnership_requests') {
+        setPartnerships((prev) => prev.filter((p) => p.id !== docId));
+      } else {
+        setSuggestions((prev) => prev.filter((s) => s.id !== docId));
+      }
+      setStatusBanner(`Deleted "${label}".`);
+      await loadData();
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error ? err.message : `Could not delete "${label}".`
+      );
+    } finally {
+      setDeletingRecordId(null);
+    }
+  };
+
+  const handlePromoteFunFact = async (
+    suggestion: CommunitySuggestion,
+    scheduleMode: 'today' | 'next' | 'queue' = 'next'
+  ) => {
+    const key = `${suggestion.id}_${scheduleMode}`;
+    setPromotingFactKey(key);
+    setStatusBanner(null);
+    const factText = `${suggestion.title}: ${suggestion.details}`.slice(0, 480);
+    const baseCitation = suggestion.researchCitation || 'Community Research Suggestion';
+    const creditName = (suggestion.authorName || '').trim();
+    const creditCitation =
+      creditName && !baseCitation.toLowerCase().includes(creditName.toLowerCase()) && !/suggested by/i.test(baseCitation)
+        ? `${baseCitation} · Suggested by ${creditName}`.slice(0, 240)
+        : baseCitation.slice(0, 240);
+
+    try {
+      let scheduledFact: Omit<FunFact, 'createdAt'> | null = null;
+      let creditEmailSent = false;
+      let creditEmailReason: string | undefined;
+
+      try {
+        const res = await promoteFunFactViaOfficer({
+          fact: factText,
+          sourceCitation: baseCitation,
+          category: 'Community Research',
+          suggestionId: suggestion.id,
+          suggestedByName: creditName || undefined,
+          suggestedByEmail: suggestion.authorEmail || undefined,
+          scheduleMode,
+        });
+        scheduledFact = {
+          id: res.funFact.id,
+          fact: res.funFact.fact,
+          sourceCitation: res.funFact.sourceCitation,
+          category: res.funFact.category,
+          activeDate: res.funFact.activeDate,
+          isFeatured: true,
+        };
+        creditEmailSent = Boolean(res.creditEmailSent);
+        creditEmailReason = res.creditEmailReason;
+      } catch {
+        // Fallback for Firebase-only Admin sessions without server cookie
+        const todayIso = new Date().toISOString().slice(0, 10);
+        let targetDate = todayIso;
+        if (scheduleMode === 'next') {
+          targetDate = addIsoDaysLocal(todayIso, 1);
+        } else if (scheduleMode === 'queue') {
+          const taken = new Set(
+            queuedFunFacts
+              .filter((f) => !f.id.startsWith('bank_fact_'))
+              .map((f) => f.activeDate)
+          );
+          let cursor = addIsoDaysLocal(todayIso, 1);
+          for (let i = 0; i < 365 && taken.has(cursor); i++) {
+            cursor = addIsoDaysLocal(cursor, 1);
+          }
+          targetDate = cursor;
+        }
+        scheduledFact = {
+          id: sanitizeId('fact'),
+          fact: factText,
+          sourceCitation: creditCitation,
+          category: 'Community Research',
+          activeDate: targetDate,
+          isFeatured: true,
+        };
+        creditEmailReason = 'server_session_unavailable';
+      }
+
+      if (scheduledFact) {
+        await saveFunFact(scheduledFact);
+      }
+      await updateAdminRecordStatus('suggestions', suggestion.id, 'status', 'approved').catch(
+        () => {}
+      );
+      await Promise.all([loadData(), onRefreshPublicData()]);
+
+      const whenLabel =
+        scheduleMode === 'today'
+          ? `for today (${scheduledFact?.activeDate})`
+          : scheduleMode === 'next'
+            ? `as the next fun fact (${scheduledFact?.activeDate})`
+            : `in the upcoming queue (${scheduledFact?.activeDate})`;
+      const emailNote = suggestion.authorEmail
+        ? creditEmailSent
+          ? ` Emailed ${suggestion.authorEmail} to let them know their fact is featured!`
+          : ` Credit email prepared for ${suggestion.authorEmail} (${creditEmailReason || 'configure SMTP to send live email'}).`
+        : '';
+      setStatusBanner(
+        `Scheduled fun fact ${whenLabel}${creditName ? ` · Credited to ${creditName}` : ''}.${emailNote}`
+      );
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error ? err.message : 'Could not schedule fun fact.'
+      );
+    } finally {
+      setPromotingFactKey(null);
+    }
   };
 
   const handleRunSystemTests = () => {
@@ -1444,24 +1589,53 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                       <p className="font-semibold text-sm text-[#1D1716]">
                         {p.organizationName} · {p.contactName} ({p.email})
                       </p>
-                      <select
-                        aria-label={`Status for ${p.organizationName}`}
-                        value={p.status}
-                        onChange={async (e) => {
-                          await updateAdminRecordStatus(
-                            'partnership_requests',
-                            p.id,
-                            'status',
-                            e.target.value
-                          );
-                          await loadData();
-                        }}
-                        className="px-2.5 py-1 text-xs bg-white border border-[#EBD8CE] rounded-md"
-                      >
-                        <option value="new">New (Partnerships)</option>
-                        <option value="contacted">Contacted</option>
-                        <option value="active">Active Partner</option>
-                      </select>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={`mailto:${encodeURIComponent(p.email)}?subject=${encodeURIComponent(
+                            `Re: Partnership Inquiry — ${p.organizationName}`
+                          )}&body=${encodeURIComponent(
+                            `Hi ${p.contactName},\n\nThank you for reaching out to partner with All Hearts United for Health!\n\nRegarding your message:\n"${p.whatTheyWantToDo}"\n\nWarmly,\nAll Hearts United for Health`
+                          )}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-[#801824] text-white hover:bg-[#63111B]"
+                        >
+                          <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Email Back</span>
+                        </a>
+                        <select
+                          aria-label={`Status for ${p.organizationName}`}
+                          value={p.status}
+                          onChange={async (e) => {
+                            await updateAdminRecordStatus(
+                              'partnership_requests',
+                              p.id,
+                              'status',
+                              e.target.value
+                            );
+                            await loadData();
+                          }}
+                          className="px-2.5 py-1 text-xs bg-white border border-[#EBD8CE] rounded-md"
+                        >
+                          <option value="new">New (Partnerships)</option>
+                          <option value="contacted">Contacted</option>
+                          <option value="active">Active Partner</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={deletingRecordId === p.id}
+                          onClick={() =>
+                            void handleDeleteAdminRecord(
+                              'partnership_requests',
+                              p.id,
+                              p.organizationName
+                            )
+                          }
+                          aria-label={`Delete partnership ${p.organizationName}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-white border border-[#801824]/30 text-[#801824] hover:bg-[#801824]/10 disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{deletingRecordId === p.id ? 'Deleting...' : 'Delete'}</span>
+                        </button>
+                      </div>
                     </div>
                     <p className="text-xs text-[#5E514C]">
                       <strong className="text-[#1D1716]">Who they are:</strong> {p.whoTheyAre}
@@ -1481,6 +1655,9 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
 
           {tab === 'signups' && (
             <div className="space-y-3">
+              <p className="text-xs bg-[#ECFDF3] border border-[#BBF7D0] text-[#14532D] px-3.5 py-2.5 rounded-xl">
+                Every volunteer &amp; research sign-up is <strong>automatically counted as a member</strong>—no manual confirmation needed.
+              </p>
               {signups.length === 0 ? (
                 <p className="text-sm text-[#5E514C]">No volunteer or research sign-ups yet.</p>
               ) : (
@@ -1500,24 +1677,10 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                         <p className="text-xs text-[#5E514C]">Notes: {s.experienceNotes}</p>
                       )}
                     </div>
-                    <select
-                      aria-label={`Notification status for ${s.fullName}`}
-                      value={s.notificationStatus}
-                      onChange={async (e) => {
-                        await updateAdminRecordStatus(
-                          'volunteer_signups',
-                          s.id,
-                          'notificationStatus',
-                          e.target.value
-                        );
-                        await loadData();
-                      }}
-                      className="px-2.5 py-1 text-xs bg-white border border-[#EBD8CE] rounded-md shrink-0"
-                    >
-                      <option value="queued">Queued</option>
-                      <option value="dispatched">Dispatched</option>
-                      <option value="reviewed">Reviewed</option>
-                    </select>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-[#ECFDF3] border border-[#BBF7D0] text-[#14532D] shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Counted as Member</span>
+                    </span>
                   </div>
                 ))
               )}
@@ -2077,44 +2240,130 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
             </div>
           )}
 
-          {tab === 'suggestions' && (
-            <div className="space-y-3">
-              {suggestions.length === 0 ? (
-                <p className="text-sm text-[#5E514C]">No community suggestions yet.</p>
-              ) : (
-                suggestions.map((sg) => (
-                  <div
-                    key={sg.id}
-                    className="p-4 border border-[#EBD8CE] rounded-xl bg-[#FFF9F6] space-y-2"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-[#1D1716]">
-                        {sg.title} · {sg.category}
-                      </p>
-                      <span className="text-xs text-[#5E514C]">
-                        By {sg.authorName} · Status: {sg.status}
-                      </span>
+          {tab === 'suggestions' && (() => {
+            const todayIso = new Date().toISOString().slice(0, 10);
+            const tomorrowIso = addIsoDaysLocal(todayIso, 1);
+            const upcomingFacts = [...queuedFunFacts]
+              .filter((f) => f.activeDate >= todayIso && !f.id.startsWith('bank_fact_'))
+              .sort((a, b) => a.activeDate.localeCompare(b.activeDate));
+
+            return (
+              <div className="space-y-5">
+                {upcomingFacts.length > 0 && (
+                  <div className="p-4 border border-[#EBD8CE] rounded-xl bg-white space-y-2.5">
+                    <p className="text-xs font-semibold text-[#1D1716]">
+                      Upcoming Fun Fact Queue ({upcomingFacts.length})
+                    </p>
+                    <div className="space-y-2">
+                      {upcomingFacts.map((fact) => {
+                        const dateLabel =
+                          fact.activeDate === todayIso
+                            ? 'Today'
+                            : fact.activeDate === tomorrowIso
+                              ? 'Tomorrow · Next'
+                              : fact.activeDate;
+                        return (
+                          <div
+                            key={fact.id}
+                            className="p-2.5 rounded-lg bg-[#FFF9F6] border border-[#EBD8CE] text-xs space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-0.5 rounded bg-[#801824] text-white font-mono text-[10px] font-semibold">
+                                {dateLabel}
+                              </span>
+                              <span className="font-mono text-[10px] text-[#5E514C]">
+                                {fact.activeDate}
+                              </span>
+                              {fact.suggestedByName && (
+                                <span className="px-2 py-0.5 rounded bg-[#ECFDF3] border border-[#BBF7D0] text-[#14532D] text-[10px] font-semibold">
+                                  Credit: {fact.suggestedByName}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[#1D1716]">{fact.fact}</p>
+                            <p className="text-[11px] text-[#5E514C]">
+                              Source: {fact.sourceCitation}
+                            </p>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <p className="text-xs text-[#5E514C]">{sg.details}</p>
-                    {sg.researchCitation && (
-                      <p className="text-xs text-[#1D1716]">
-                        Source: {sg.researchCitation}
-                      </p>
-                    )}
-                    {sg.category === 'Research-Backed Fun Fact' && sg.status !== 'approved' && (
-                      <button
-                        type="button"
-                        onClick={() => handlePromoteFunFact(sg)}
-                        className="px-3 py-1.5 bg-[#801824] text-white text-xs font-semibold rounded-lg"
-                      >
-                        Publish as Today&rsquo;s Fun Fact
-                      </button>
-                    )}
                   </div>
-                ))
-              )}
-            </div>
-          )}
+                )}
+
+                <div className="space-y-3">
+                  {suggestions.length === 0 ? (
+                    <p className="text-sm text-[#5E514C]">No community suggestions yet.</p>
+                  ) : (
+                    suggestions.map((sg) => (
+                      <div
+                        key={sg.id}
+                        className="p-4 border border-[#EBD8CE] rounded-xl bg-[#FFF9F6] space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold text-[#1D1716]">
+                              {sg.title} · {sg.category}
+                            </p>
+                            <p className="text-xs text-[#5E514C]">
+                              By <strong>{sg.authorName}</strong>
+                              {sg.authorEmail ? ` (${sg.authorEmail})` : ''} · Status: {sg.status}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={deletingRecordId === sg.id}
+                            onClick={() =>
+                              void handleDeleteAdminRecord('suggestions', sg.id, sg.title)
+                            }
+                            aria-label={`Delete suggestion ${sg.title}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-white border border-[#801824]/30 text-[#801824] hover:bg-[#801824]/10 disabled:opacity-60"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{deletingRecordId === sg.id ? 'Deleting...' : 'Delete'}</span>
+                          </button>
+                        </div>
+                        <p className="text-xs text-[#5E514C]">{sg.details}</p>
+                        {sg.researchCitation && (
+                          <p className="text-xs text-[#1D1716]">
+                            Source: {sg.researchCitation}
+                          </p>
+                        )}
+                        {sg.category === 'Research-Backed Fun Fact' && (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={promotingFactKey?.startsWith(`${sg.id}_`)}
+                              onClick={() => void handlePromoteFunFact(sg, 'next')}
+                              className="px-3 py-1.5 bg-[#801824] text-white text-xs font-semibold rounded-lg hover:bg-[#63111B] disabled:opacity-60"
+                            >
+                              {promotingFactKey === `${sg.id}_next` ? 'Scheduling...' : 'Set as Next'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={promotingFactKey?.startsWith(`${sg.id}_`)}
+                              onClick={() => void handlePromoteFunFact(sg, 'queue')}
+                              className="px-3 py-1.5 bg-[#1D1716] text-white text-xs font-semibold rounded-lg hover:bg-[#362C2A] disabled:opacity-60"
+                            >
+                              {promotingFactKey === `${sg.id}_queue` ? 'Adding...' : 'Add to Line'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={promotingFactKey?.startsWith(`${sg.id}_`)}
+                              onClick={() => void handlePromoteFunFact(sg, 'today')}
+                              className="px-3 py-1.5 bg-[#14532D] text-white text-xs font-semibold rounded-lg hover:opacity-90 disabled:opacity-60"
+                            >
+                              {promotingFactKey === `${sg.id}_today` ? 'Publishing...' : 'Use Today'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {tab === 'notifications' && (
             <div className="space-y-4">
@@ -2342,6 +2591,7 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                       onChange={(e) =>
                         setTestEmailTemplate(
                           e.target.value as
+                            | 'welcome_certificate_preview'
                             | 'denial_preview'
                             | 'approval_preview'
                             | 'signup_preview'
@@ -2352,6 +2602,7 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                       }
                       className="w-full px-3 py-1.5 text-xs bg-white border border-[#EBD8CE] rounded-lg"
                     >
+                      <option value="welcome_certificate_preview">Welcome Email + PDF Certificate (Official Original)</option>
                       <option value="denial_preview">Personalized AI Denial Email Preview</option>
                       <option value="approval_preview">Hours Verified / Approval Email Preview</option>
                       <option value="signup_preview">Unified Volunteer &amp; Research Sign-Up Alert</option>
@@ -2401,17 +2652,39 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                 </button>
 
                 {testEmailResult && (
-                  <div className="p-3.5 bg-white border border-[#EBD8CE] rounded-xl text-xs space-y-1">
-                    <p className="font-semibold text-[#1D1716]">
-                      Preview Sent/Compiled ({testEmailResult.emailed ? 'Sent via SMTP' : 'Logged Only — Add SMTP_USER/PASS to deliver'})
-                    </p>
-                    <p className="text-[#5E514C]">
-                      <strong>To:</strong> {testEmailResult.recipientEmail} ·{' '}
-                      <strong>Subject:</strong> {testEmailResult.previewSubject}
-                    </p>
-                    <p className="text-[#1D1716] whitespace-pre-line pt-1">
-                      {testEmailResult.previewText}
-                    </p>
+                  <div className="p-3.5 bg-white border border-[#EBD8CE] rounded-xl text-xs space-y-3">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-[#1D1716]">
+                        Preview Sent/Compiled (
+                        {testEmailResult.emailed
+                          ? 'Sent via SMTP'
+                          : `Preview Ready — ${testEmailResult.reason || 'SMTP not configured on host'}`}
+                        )
+                      </p>
+                      <p className="text-[#5E514C]">
+                        <strong>To:</strong> {testEmailResult.recipientEmail} ·{' '}
+                        <strong>Subject:</strong> {testEmailResult.previewSubject}
+                      </p>
+                    </div>
+                    {testEmailResult.previewHtml ? (
+                      <iframe
+                        title="Test Email HTML Preview"
+                        sandbox=""
+                        srcDoc={testEmailResult.previewHtml}
+                        className="w-full h-[280px] bg-[#FFF9F6] border border-[#EBD8CE] rounded-lg"
+                      />
+                    ) : (
+                      <p className="text-[#1D1716] whitespace-pre-line pt-1">
+                        {testEmailResult.previewText}
+                      </p>
+                    )}
+                    {testEmailResult.attachedPdfFilename &&
+                      testEmailResult.attachedPdfBase64 && (
+                        <PdfAttachmentPreview
+                          filename={testEmailResult.attachedPdfFilename}
+                          base64={testEmailResult.attachedPdfBase64}
+                        />
+                      )}
                   </div>
                 )}
               </form>

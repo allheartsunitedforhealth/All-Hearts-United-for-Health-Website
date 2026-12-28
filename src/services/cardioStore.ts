@@ -1346,11 +1346,12 @@ export async function saveFunFact(fact: Omit<FunFact, 'createdAt'>): Promise<voi
   const path = `fun_facts/${fact.id}`;
   try {
     await setDoc(doc(db, 'fun_facts', fact.id), {
-      ...fact,
+      id: fact.id,
       fact: fact.fact.trim().slice(0, 500),
       sourceCitation: fact.sourceCitation.trim().slice(0, 240),
       category: fact.category.trim().slice(0, 60),
       activeDate: fact.activeDate.trim().slice(0, 20),
+      isFeatured: Boolean(fact.isFeatured),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1422,9 +1423,11 @@ async function dispatchAutomatedNotification(params: {
   }
 
   try {
+    const authHeaders = await getAuthHeaders();
     const response = await fetch('/api/notify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
+      credentials: 'same-origin',
       body: JSON.stringify({
         channel: params.channel,
         subject,
@@ -1444,7 +1447,17 @@ async function dispatchAutomatedNotification(params: {
         welcomeEmailed: Boolean(json.welcomeEmailed),
       };
     }
+    if (response.status === 401) {
+      const errJson = (await response.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        errJson.error ||
+          'Please sign in or join as a member to submit a fun fact or suggestion.'
+      );
+    }
   } catch (err) {
+    if (err instanceof Error && /sign in|join as a member/i.test(err.message)) {
+      throw err;
+    }
     console.warn('Backend notification relay unavailable:', err);
   }
 
@@ -1870,11 +1883,15 @@ export async function submitCommunitySuggestion(params: {
   ) {
     throw new Error(TEST_VOLUNTEER_REJECT_MESSAGE);
   }
+  if (!auth.currentUser && !getServerSessionToken()) {
+    throw new Error(
+      'Please sign in or join as a member to submit a fun fact or suggestion.'
+    );
+  }
   const id = sanitizeId('sugg');
-  const path = `suggestions/${id}`;
   const payload: CommunitySuggestion = {
     id,
-    uid: auth.currentUser ? params.uid || auth.currentUser.uid : 'guest',
+    uid: auth.currentUser ? auth.currentUser.uid : params.uid,
     authorName: params.authorName.trim().slice(0, 100),
     authorEmail: params.authorEmail.trim().slice(0, 120),
     category: params.category,
@@ -1884,10 +1901,12 @@ export async function submitCommunitySuggestion(params: {
     status: 'submitted',
     createdAt: serverTimestamp(),
   };
-  try {
-    await setDoc(doc(db, 'suggestions', id), payload);
-  } catch (error) {
-    console.warn('Firestore suggestion log skipped, forwarding to server officer relay:', error);
+  if (auth.currentUser) {
+    try {
+      await setDoc(doc(db, 'suggestions', id), payload);
+    } catch (error) {
+      console.warn('Firestore suggestion log skipped, forwarding to server officer relay:', error);
+    }
   }
 
   const { deliveryStatus } = await dispatchAutomatedNotification({
@@ -1958,6 +1977,19 @@ export async function fetchAdminHubData(): Promise<{
           if (v.email) void deleteDoc(doc(db, 'member_join_events', makeMemberJoinId(v.email))).catch(() => {});
         }
       }
+      for (const d of pSnap.docs) {
+        const p = d.data() as PartnershipRequest;
+        if (
+          isSyntheticTestEmail(p.email) ||
+          isSyntheticTestVolunteerRecord({
+            email: p.email,
+            displayName: p.contactName,
+            organizationName: p.organizationName,
+          } as Parameters<typeof isSyntheticTestVolunteerRecord>[0])
+        ) {
+          void deleteDoc(doc(db, 'partnership_requests', d.id)).catch(() => {});
+        }
+      }
       for (const d of sSnap.docs) {
         const s = d.data() as CommunitySuggestion;
         if (isSyntheticTestVolunteerRecord(s)) {
@@ -1998,7 +2030,15 @@ export async function fetchAdminHubData(): Promise<{
           .filter((m) => !isSyntheticTestVolunteerRecord(m)),
         partnerships: pSnap.docs
           .map((d) => d.data() as PartnershipRequest)
-          .filter((p) => !isSyntheticTestEmail(p.email)),
+          .filter(
+            (p) =>
+              !isSyntheticTestEmail(p.email) &&
+              !isSyntheticTestVolunteerRecord({
+                email: p.email,
+                displayName: p.contactName,
+                organizationName: p.organizationName,
+              } as Parameters<typeof isSyntheticTestVolunteerRecord>[0])
+          ),
         signups: vSnap.docs
           .map((d) => d.data() as VolunteerSignup)
           .filter((v) => !isSyntheticTestVolunteerRecord(v)),
@@ -2088,6 +2128,18 @@ export async function updateAdminRecordStatus(
     await updateDoc(doc(db, collectionName, id), { [field]: value });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdminRecord(
+  collectionName: 'partnership_requests' | 'suggestions',
+  docId: string
+): Promise<void> {
+  const path = `${collectionName}/${docId}`;
+  try {
+    await deleteDoc(doc(db, collectionName, docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -2285,6 +2337,7 @@ export async function runDryRunAiReview(params: {
 
 export type FounderTestEmailTemplateType =
   | 'full_test_run'
+  | 'welcome_certificate_preview'
   | 'event_opportunity_preview'
   | 'denial_preview'
   | 'approval_preview'
@@ -2309,6 +2362,8 @@ export async function sendFounderTestEmail(params: {
   previewSubject: string;
   previewText: string;
   previewHtml: string;
+  attachedPdfFilename?: string;
+  attachedPdfBase64?: string;
 }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/test-email', {
@@ -2328,6 +2383,8 @@ export async function sendFounderTestEmail(params: {
     previewSubject?: string;
     previewText?: string;
     previewHtml?: string;
+    attachedPdfFilename?: string;
+    attachedPdfBase64?: string;
   };
   if (!res.ok) {
     throw new Error(json.error || 'Could not dispatch test email.');
@@ -2366,6 +2423,8 @@ export async function sendFounderTestEmail(params: {
     previewSubject: json.previewSubject || '[TEST EMAIL]',
     previewText: json.previewText || '',
     previewHtml: json.previewHtml || '',
+    attachedPdfFilename: json.attachedPdfFilename,
+    attachedPdfBase64: json.attachedPdfBase64,
   };
 }
 
@@ -3175,6 +3234,60 @@ export async function sendCertificateEmail(params: {
     reason: json.reason,
     recipientEmail: targetEmail,
     subject,
+  };
+}
+
+export async function sendPreviewTemplateEmail(params: {
+  toEmail: string;
+  subject: string;
+  text: string;
+  html: string;
+  templateId: string;
+  isPractice: boolean;
+  volunteerName?: string;
+  chapterName?: string;
+  leaderName?: string;
+  hours?: number;
+}): Promise<{
+  emailed: boolean;
+  reason?: string;
+  recipientEmail: string;
+  subject: string;
+  previewText?: string;
+  previewHtml?: string;
+  attachedPdfFilename?: string;
+  attachedPdfBase64?: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/send-preview-email', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    emailed?: boolean;
+    reason?: string;
+    recipientEmail?: string;
+    subject?: string;
+    previewText?: string;
+    previewHtml?: string;
+    attachedPdfFilename?: string;
+    attachedPdfBase64?: string;
+  };
+  if (!res.ok) {
+    throw new Error(json.error || 'Could not send email preview.');
+  }
+  return {
+    emailed: Boolean(json.emailed),
+    reason: json.reason,
+    recipientEmail: json.recipientEmail || params.toEmail,
+    subject: json.subject || params.subject,
+    previewText: json.previewText,
+    previewHtml: json.previewHtml,
+    attachedPdfFilename: json.attachedPdfFilename,
+    attachedPdfBase64: json.attachedPdfBase64,
   };
 }
 
@@ -4712,7 +4825,15 @@ export async function promoteFunFactViaOfficer(params: {
   sourceCitation: string;
   category: string;
   suggestionId?: string;
-}): Promise<{ funFact: FunFact; funFacts: FunFact[] }> {
+  suggestedByName?: string;
+  suggestedByEmail?: string;
+  scheduleMode?: 'today' | 'next' | 'queue';
+}): Promise<{
+  funFact: FunFact;
+  funFacts: FunFact[];
+  creditEmailSent?: boolean;
+  creditEmailReason?: string;
+}> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/officer/fun-facts/promote', {
     method: 'POST',
@@ -4725,11 +4846,18 @@ export async function promoteFunFactViaOfficer(params: {
     error?: string;
     funFact?: FunFact;
     funFacts?: FunFact[];
+    creditEmailSent?: boolean;
+    creditEmailReason?: string;
   };
   if (!res.ok || !json.funFact) {
     throw new Error(json.error || 'Could not promote fun fact.');
   }
-  return { funFact: json.funFact, funFacts: json.funFacts || [] };
+  return {
+    funFact: json.funFact,
+    funFacts: json.funFacts || [],
+    creditEmailSent: Boolean(json.creditEmailSent),
+    creditEmailReason: json.creditEmailReason,
+  };
 }
 
 export async function decideSuggestionViaOfficer(params: {

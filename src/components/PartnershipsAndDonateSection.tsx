@@ -64,7 +64,7 @@ export const PartnershipsAndDonateSection: React.FC<
       setHowToPartner('');
       setConfirmation(
         result.deliveryStatus === 'emailed'
-          ? 'Partnership proposal received and emailed directly to our "Partnerships" inbox at allheartsunited.official@gmail.com.'
+          ? 'Partnership proposal received! Your message was emailed directly to allheartsunited.official@gmail.com and a confirmation copy was sent back to your email.'
           : 'Partnership proposal saved directly to our website "Partnerships" inbox for allheartsunited.official@gmail.com.'
       );
     } catch (err) {

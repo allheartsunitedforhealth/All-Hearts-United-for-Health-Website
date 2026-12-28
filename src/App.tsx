@@ -1033,6 +1033,7 @@ export default function App() {
                 <SuggestionsSection
                   sectionNumber={fmtSec(14)}
                   user={currentUser}
+                  onOpenAuthModal={(mode) => openAuthModal(mode || 'signup')}
                   onSubmitSuggestion={(input: {
                     authorName: string;
                     authorEmail: string;
@@ -1040,12 +1041,20 @@ export default function App() {
                     title: string;
                     details: string;
                     researchCitation: string;
-                  }) =>
-                    submitCommunitySuggestion({
-                      uid: firebaseUser?.uid || 'guest',
+                  }) => {
+                    if (!currentUser) {
+                      openAuthModal('signup');
+                      return Promise.reject(
+                        new Error(
+                          'Please sign in or join as a member to submit a fun fact or suggestion.'
+                        )
+                      );
+                    }
+                    return submitCommunitySuggestion({
+                      uid: firebaseUser?.uid || currentUser.uid,
                       ...input,
-                    })
-                  }
+                    });
+                  }}
                 />
               </div>
 
@@ -1265,6 +1274,7 @@ export default function App() {
             <div className="p-4 sm:p-6 overflow-y-auto flex-1">
               <EmailTemplatesExplorer
                 isAdmin={isOfficer}
+                canSendPreview={isAdmin}
                 events={upcomingEvents}
               />
             </div>
