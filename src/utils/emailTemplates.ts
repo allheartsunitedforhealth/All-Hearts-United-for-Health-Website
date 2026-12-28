@@ -325,41 +325,42 @@ export function buildUnifiedSignupWelcomeEmail(
       : 'Event Countdown alerts paused',
   ];
 
-  const subject = `Welcome to ${ORG_FULL_NAME}! Your Volunteer & Research Preferences`;
+  const subject = 'Welcome to the All Hearts United Family!';
+  const safeName = params.fullName || 'Official Volunteer';
 
   const htmlBody = `
-<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:640px;margin:0 auto;color:#1D1716;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:12px;">
-  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">${ORG_FULL_NAME} · Free Member &amp; Volunteer Welcome</p>
-  <h2 style="margin:0 0 10px 0;font-size:20px;color:#1D1716;">You're In, ${escapeHtml(params.fullName)}!</h2>
-  <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;">
-    Thank you for joining <b>${ORG_FULL_NAME}</b> (100% free membership). Your unified Volunteer &amp; Research preferences are saved:
-  </p>
-  <div style="background:#FFFFFF;border:1px solid #EBD8CE;padding:14px 16px;border-radius:8px;margin-bottom:14px;font-size:13px;line-height:1.6;">
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;color:#1D1716;background:#FFFFFF;padding:24px 20px;line-height:1.65;font-size:14px;border:1px solid #EBD8CE;border-radius:10px;">
+  <p style="margin:0 0 16px 0;">Hi ${escapeHtml(safeName)},</p>
+  <p style="margin:0 0 16px 0;">We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.</p>
+  <p style="margin:0 0 16px 0;">Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.</p>
+  <p style="margin:0 0 16px 0;">With profound gratitude and appreciation for your dedicated service,</p>
+  <p style="margin:0 0 20px 0;"><strong>Pari Desai</strong><br/>Founder &amp; President, All Hearts United for Health</p>
+  <div style="background:#FFF9F6;border:1px solid #EBD8CE;padding:14px 16px;border-radius:8px;font-size:13px;line-height:1.6;color:#1D1716;">
+    <p style="margin:0 0 8px 0;font-weight:700;color:#801824;">Your Volunteer &amp; Research Preferences:</p>
     <p style="margin:0 0 6px 0;"><b>Selected Activities:</b> ${escapeHtml(activitiesLabel)}</p>
     <p style="margin:0 0 6px 0;"><b>Location Recorded:</b> ${escapeHtml(params.location)}</p>
     <p style="margin:0 0 6px 0;"><b>Schedule &amp; Remote Flexibility:</b> ${REMOTE_ANYTIME_ACTIVITIES.length} of ${ACTIVITY_ALLOTMENTS.length} activities work 100% remotely with no time constraints (${escapeHtml(params.availability || 'Anytime / Remote')}).</p>
     <p style="margin:0;"><b>Email Updates:</b> ${escapeHtml(cadenceLines.join(' · '))}</p>
   </div>
-  <p style="margin:0 0 12px 0;font-size:13px;line-height:1.6;color:#5E514C;">
-    Ready to start? Browse the ${ACTIVITY_ALLOTMENTS.length}-slide Volunteer &amp; Research Playbook on our website (making get-well cards, Canva graphics, PSA videos, research essays, or AED mapping) and submit finished work inside the Member Portal anytime!
-  </p>
-  <p style="margin:0;font-size:12px;color:#5E514C;">
-    Warmly,<br/>
-    <b>${FOUNDER_NAME}</b> &amp; the ${ORG_FULL_NAME} Team · ${ADMIN_EMAIL}
-  </p>
 </div>`.trim();
 
   const plainTextBody = [
-    `Hi ${params.fullName},`,
+    `Hi ${safeName},`,
     '',
-    `Welcome to ${ORG_FULL_NAME}! Your free Volunteer & Research sign-up is confirmed.`,
+    'We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.',
+    '',
+    'Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.',
+    '',
+    'With profound gratitude and appreciation for your dedicated service,',
+    '',
+    'Pari Desai',
+    'Founder & President, All Hearts United for Health',
+    '',
+    '--- Your Volunteer & Research Preferences ---',
     `Selected Activities: ${activitiesLabel}`,
     `Location: ${params.location}`,
     `Flexibility: ${REMOTE_ANYTIME_ACTIVITIES.length} of ${ACTIVITY_ALLOTMENTS.length} activities work 100% remotely with no time constraints (${params.availability || 'Anytime / Remote'}).`,
     `Email Cadence: ${cadenceLines.join(' | ')}`,
-    '',
-    `Start anytime using the Playbook and Member Project Portal!`,
-    `${FOUNDER_NAME} — ${ORG_FULL_NAME} (${ADMIN_EMAIL})`,
   ].join('\n');
 
   return {

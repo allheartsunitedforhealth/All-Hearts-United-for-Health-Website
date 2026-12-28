@@ -9,6 +9,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import {
   buildCertificateContent,
   buildCertificateEmailPayload,
+  detectNewlyReachedGoalOrMilestones,
   formatCertificateDate,
   type CertificateTemplateId,
 } from './src/utils/certificates.ts';
@@ -544,6 +545,92 @@ async function sendAutomatedWelcomeEmail(params: {
     recipientEmail: welcomeRes.recipientEmail,
     subject,
     founderNotified,
+  };
+}
+
+async function maybeAutoEmailMilestoneCertificate(params: {
+  recipientEmail: string;
+  memberName: string;
+  memberUid?: string;
+  submissionId: string;
+  wasAlreadyVerified: boolean;
+}): Promise<{
+  triggered: boolean;
+  emailed: boolean;
+  reason?: string;
+  hoursAwarded?: number;
+  triggerReason?: 'goal_reached' | 'milestone_reached' | 'goal_and_milestone_reached' | null;
+}> {
+  const safeEmail = params.recipientEmail.trim().toLowerCase();
+  if (params.wasAlreadyVerified || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail)) {
+    return { triggered: false, emailed: false };
+  }
+
+  const allSubs = getAllSubmissions();
+  let prevVerified = 0;
+  let nextVerified = 0;
+  for (const s of allSubs) {
+    const sEmail = (s.memberEmail || s.submitterEmail || '').trim().toLowerCase();
+    const matchesMember =
+      (sEmail && sEmail === safeEmail) || (params.memberUid && s.uid && s.uid === params.memberUid);
+    if (!matchesMember || s.status !== 'verified') continue;
+    const hrs = Number(s.hours) || 0;
+    nextVerified += hrs;
+    if (s.id !== params.submissionId) {
+      prevVerified += hrs;
+    }
+  }
+  prevVerified = Math.round(prevVerified * 100) / 100;
+  nextVerified = Math.round(nextVerified * 100) / 100;
+
+  const storedUser = findStoredUserByEmail(safeEmail);
+  const trigger = detectNewlyReachedGoalOrMilestones({
+    prevVerifiedHours: prevVerified,
+    nextVerifiedHours: nextVerified,
+    goalHours: storedUser?.goalHours,
+  });
+
+  if (!trigger.shouldIssueIndividualCertificate || !trigger.reason) {
+    return { triggered: false, emailed: false };
+  }
+
+  const cert = buildCertificateContent({
+    templateId: 'individual_hours',
+    volunteerName: params.memberName || storedUser?.displayName || 'Official Volunteer',
+    hours: trigger.awardedHoursDisplay,
+    dateIssued: formatCertificateDate(),
+  });
+  const reasonLine =
+    trigger.reason === 'goal_and_milestone_reached'
+      ? `Congratulations on reaching both your service goal and an official milestone (${cert.resolvedVariables['{{Hours}}']} verified hours)!`
+      : trigger.reason === 'milestone_reached'
+        ? `Congratulations on reaching the ${cert.resolvedVariables['{{Hours}}']}-hour verified service milestone!`
+        : `Congratulations on reaching your personal service goal of ${cert.resolvedVariables['{{Hours}}']} verified hours!`;
+
+  const emailPayload = buildCertificateEmailPayload(cert, { triggerNote: reasonLine });
+  let certAttachment: { filename: string; content: string | Buffer; contentType: string } =
+    emailPayload.attachment;
+  try {
+    certAttachment = await buildCertificatePdfAttachment(cert);
+  } catch (pdfErr) {
+    console.warn('Milestone PDF certificate generation failed; falling back to HTML:', pdfErr);
+  }
+
+  const sendRes = await sendWebsiteEmail({
+    to: safeEmail,
+    subject: emailPayload.subject,
+    text: emailPayload.text,
+    html: emailPayload.html,
+    replyTo: RECIPIENT_EMAIL,
+    attachments: [certAttachment],
+  });
+
+  return {
+    triggered: true,
+    emailed: sendRes.emailed,
+    reason: sendRes.reason,
+    hoursAwarded: trigger.awardedHoursDisplay,
+    triggerReason: trigger.reason,
   };
 }
 
@@ -1414,31 +1501,36 @@ export async function createAppServer(): Promise<express.Express> {
         const partnerText = [
           `Hi ${safeSenderName},`,
           '',
-          'Thank you for reaching out to partner with All Hearts United for Health! We received your message and our team will review it and email you back soon.',
+          'We are so incredibly grateful that you reached out to partner with the All Hearts United for Health family! Your willingness to collaborate and share your mission with us means so much, and we are deeply honored to explore how we can work together to save lives, prevent heart disease, and promote cardiovascular wellness.',
           '',
-          'Copy of what you sent:',
+          'We have received your message and will personally review it and follow up with you soon. Please feel free to reply directly to this email anytime if there is anything else you would like to share.',
+          '',
+          'Here is a copy of what you sent us:',
           ...(orgName ? [`Organization: ${orgName}`] : []),
           ...(whoTheyAre ? [`Who you are: ${whoTheyAre}`] : []),
           ...(whatTheyWantToDo ? [`What you want to do: ${whatTheyWantToDo}`] : []),
           ...(howToPartner ? [`How to partner: ${howToPartner}`] : []),
           '',
-          'Warmly,',
-          'All Hearts United for Health Partnerships Team',
+          'With profound gratitude and appreciation,',
+          '',
+          'Pari Desai',
+          'Founder & President, All Hearts United for Health',
           RECIPIENT_EMAIL,
         ].join('\n');
         const partnerHtml = `
-<div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:10px;color:#1D1716;line-height:1.6;">
-  <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:#801824;font-weight:700;">All Hearts United for Health · Partnerships</p>
-  <p style="margin:0 0 12px 0;font-size:14px;">Hi ${escapeHtml(safeSenderName)},</p>
-  <p style="margin:0 0 14px 0;font-size:14px;">Thank you for reaching out to partner with All Hearts United for Health! We received your message and our team will review it and get back to you soon. Feel free to reply directly to this email if you'd like to add anything.</p>
-  <div style="background:#FFFFFF;border:1px solid #EBD8CE;border-radius:8px;padding:12px 14px;font-size:13px;">
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;color:#1D1716;background:#FFFFFF;padding:24px 20px;line-height:1.65;font-size:14px;">
+  <p style="margin:0 0 16px 0;">Hi ${escapeHtml(safeSenderName)},</p>
+  <p style="margin:0 0 16px 0;">We are so incredibly grateful that you reached out to partner with the All Hearts United for Health family! Your willingness to collaborate and share your mission with us means so much, and we are deeply honored to explore how we can work together to save lives, prevent heart disease, and promote cardiovascular wellness.</p>
+  <p style="margin:0 0 16px 0;">We have received your message and will personally review it and follow up with you soon. Please feel free to reply directly to this email anytime if there is anything else you would like to share.</p>
+  <div style="background:#FFF9F6;border:1px solid #EBD8CE;border-radius:8px;padding:12px 14px;font-size:13px;margin:0 0 16px 0;">
     <p style="margin:0 0 8px 0;font-weight:700;color:#801824;">Copy of your message:</p>
     ${orgName ? `<p style="margin:0 0 6px 0;"><b>Organization:</b> ${escapeHtml(orgName)}</p>` : ''}
     ${whoTheyAre ? `<p style="margin:0 0 6px 0;"><b>Who you are:</b> ${escapeHtml(whoTheyAre)}</p>` : ''}
     ${whatTheyWantToDo ? `<p style="margin:0 0 6px 0;"><b>What you want to do:</b> ${escapeHtml(whatTheyWantToDo)}</p>` : ''}
     ${howToPartner ? `<p style="margin:0;"><b>How to partner:</b> ${escapeHtml(howToPartner)}</p>` : ''}
   </div>
-  <p style="margin:16px 0 0 0;font-size:13px;">Warmly,<br/><strong>All Hearts United for Health</strong><br/>${escapeHtml(RECIPIENT_EMAIL)}</p>
+  <p style="margin:0 0 16px 0;">With profound gratitude and appreciation,</p>
+  <p style="margin:0;"><strong>Pari Desai</strong><br/>Founder &amp; President, All Hearts United for Health</p>
 </div>`.trim();
         try {
           const pRes = await sendWebsiteEmail({
@@ -1895,6 +1987,7 @@ export async function createAppServer(): Promise<express.Express> {
         : submission.suggestedDenialReasons?.[0] ||
           `Denied via one-click officer email action by ${officerName}.`;
 
+    const wasAlreadyVerified = submission.status === 'verified';
     const updated = applySubmissionOfficerDecision({
       submissionId: submission.id,
       decision: payload.decision,
@@ -1930,6 +2023,16 @@ export async function createAppServer(): Promise<express.Express> {
         html: notifyHtml,
         replyTo: RECIPIENT_EMAIL,
       }).catch((err) => console.warn('Outcome member email error:', err));
+
+      if (approved) {
+        void maybeAutoEmailMilestoneCertificate({
+          recipientEmail: emailTarget,
+          memberName: sub.memberName,
+          memberUid: sub.uid,
+          submissionId: sub.id,
+          wasAlreadyVerified,
+        }).catch((err) => console.warn('Milestone certificate email skipped:', err));
+      }
     }
 
     const isApprove = payload.decision === 'verified';
@@ -2086,6 +2189,7 @@ export async function createAppServer(): Promise<express.Express> {
       parsedAwardedHours = Math.round(n * 100) / 100;
     }
 
+    const wasAlreadyVerified = submission.status === 'verified';
     const updated = applySubmissionOfficerDecision({
       submissionId,
       decision,
@@ -2102,6 +2206,13 @@ export async function createAppServer(): Promise<express.Express> {
     });
 
     const outcomeEmailTarget = updated?.submission.memberEmail || updated?.submission.submitterEmail || '';
+    let certificateTriggered: {
+      triggered: boolean;
+      emailed: boolean;
+      reason?: string;
+      hoursAwarded?: number;
+      triggerReason?: 'goal_reached' | 'milestone_reached' | 'goal_and_milestone_reached' | null;
+    } | null = null;
     if (updated && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(outcomeEmailTarget)) {
       const sub = updated.submission;
       const approved = sub.status === 'verified';
@@ -2130,9 +2241,28 @@ export async function createAppServer(): Promise<express.Express> {
         html: notifyHtml,
         replyTo: RECIPIENT_EMAIL,
       }).catch((err) => console.warn('Member outcome email skipped:', err));
+
+      if (approved) {
+        try {
+          certificateTriggered = await maybeAutoEmailMilestoneCertificate({
+            recipientEmail: outcomeEmailTarget,
+            memberName: sub.memberName,
+            memberUid: sub.uid,
+            submissionId: sub.id,
+            wasAlreadyVerified,
+          });
+        } catch (err) {
+          console.warn('Milestone certificate email skipped:', err);
+        }
+      }
     }
 
-    res.json({ ok: true, submission: updated?.submission, audit: updated?.audit });
+    res.json({
+      ok: true,
+      submission: updated?.submission,
+      audit: updated?.audit,
+      certificateTriggered: certificateTriggered?.triggered ? certificateTriggered : null,
+    });
   });
 
   app.post('/api/officer/publish-work', async (req, res) => {
@@ -2239,29 +2369,29 @@ export async function createAppServer(): Promise<express.Express> {
       const creditText = [
         `Hi ${creditName},`,
         '',
-        `Exciting news! We selected your research-backed fun fact to be featured in our Daily Heart Fact spotlight ${whenLabel}.`,
+        `We are so incredibly happy to let you know that we chose your research-backed fun fact to be featured in our Daily Heart Fact spotlight ${whenLabel}! Your willingness to share thoughtful, evidence-based heart health knowledge is a beautiful gift to our community, and we are deeply honored to spotlight your contribution.`,
         '',
         `"${created.fact}"`,
         `Source & Credit: ${created.sourceCitation}`,
         '',
-        `We've credited you publicly on our website as: Suggested by ${creditName}.`,
+        `We have proudly credited you on our website as: Suggested by ${creditName}. We cannot wait for our community to learn from you and watch your impact grow!`,
         '',
-        'Thank you for helping spread evidence-based heart health education with our community!',
+        'With profound gratitude and appreciation for your dedicated service,',
         '',
-        'Warmly,',
-        'All Hearts United for Health',
+        'Pari Desai',
+        'Founder & President, All Hearts United for Health',
       ].join('\n');
       const creditHtml = `
-<div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:10px;color:#1D1716;line-height:1.6;">
-  <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:#801824;font-weight:700;">All Hearts United for Health · Daily Heart Fact Spotlight</p>
-  <h2 style="margin:0 0 12px 0;font-size:20px;color:#1D1716;">We&rsquo;re featuring your Heart Fun Fact!</h2>
-  <p style="margin:0 0 12px 0;font-size:14px;">Hi ${escapeHtml(creditName)},</p>
-  <p style="margin:0 0 14px 0;font-size:14px;">Thank you for submitting a heart health fact! Our team scheduled it to appear in the Daily Heart Fact spotlight <strong>${escapeHtml(whenLabel)}</strong>, with public credit to <strong>${escapeHtml(creditName)}</strong>.</p>
-  <blockquote style="margin:0 0 14px 0;padding:14px 16px;background:#FFFFFF;border-left:4px solid #801824;border-radius:6px;font-family:Georgia,serif;font-size:15px;color:#1D1716;">
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;color:#1D1716;background:#FFFFFF;padding:24px 20px;line-height:1.65;font-size:14px;">
+  <p style="margin:0 0 16px 0;">Hi ${escapeHtml(creditName)},</p>
+  <p style="margin:0 0 16px 0;">We are so incredibly happy to let you know that we chose your research-backed fun fact to be featured in our Daily Heart Fact spotlight <strong>${escapeHtml(whenLabel)}</strong>! Your willingness to share thoughtful, evidence-based heart health knowledge is a beautiful gift to our community, and we are deeply honored to spotlight your contribution.</p>
+  <blockquote style="margin:0 0 16px 0;padding:14px 16px;background:#FFF9F6;border-left:4px solid #801824;border-radius:6px;font-family:Georgia,serif;font-size:15px;color:#1D1716;">
     &ldquo;${escapeHtml(created.fact)}&rdquo;
-    <footer style="margin-top:8px;font-family:Arial,sans-serif;font-size:12px;color:#5E514C;">${escapeHtml(created.sourceCitation)}</footer>
+    <footer style="margin-top:8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#5E514C;">${escapeHtml(created.sourceCitation)}</footer>
   </blockquote>
-  <p style="margin:0;font-size:13px;">Warmly,<br/><strong>All Hearts United for Health</strong></p>
+  <p style="margin:0 0 16px 0;">We have proudly credited you on our website as <strong>Suggested by ${escapeHtml(creditName)}</strong>. We cannot wait for our community to learn from you and watch your impact grow!</p>
+  <p style="margin:0 0 16px 0;">With profound gratitude and appreciation for your dedicated service,</p>
+  <p style="margin:0;"><strong>Pari Desai</strong><br/>Founder &amp; President, All Hearts United for Health</p>
 </div>`.trim();
       try {
         const emailRes = await sendWebsiteEmail({
@@ -4037,6 +4167,23 @@ export async function createAppServer(): Promise<express.Express> {
     }
 
     try {
+      if (templateId === 'volunteer_welcome') {
+        const welcomeRes = await sendAutomatedWelcomeEmail({
+          recipientEmail,
+          memberName: String(body.volunteerName || 'Official Volunteer').trim().slice(0, 100),
+          sourceLabel: 'Official Welcome Certificate',
+          notifyFounder: false,
+        });
+        res.json({
+          ok: true,
+          emailed: welcomeRes.emailed,
+          reason: welcomeRes.reason,
+          recipientEmail,
+          subject: welcomeRes.subject,
+        });
+        return;
+      }
+
       const result = await sendWebsiteEmail({
         to: recipientEmail,
         subject: emailPayload.subject,
@@ -4112,6 +4259,7 @@ export async function createAppServer(): Promise<express.Express> {
     let attachedPdfBase64: string | undefined;
 
     const certMap: Record<string, CertificateTemplateId> = {
+      signup_member_welcome: 'volunteer_welcome',
       cert_volunteer_welcome: 'volunteer_welcome',
       cert_individual_hours: 'individual_hours',
       cert_chapter_recognition: Number(body.hours) > 0 ? 'chapter_milestone' : 'chapter_welcome',
@@ -4244,12 +4392,12 @@ export async function createAppServer(): Promise<express.Express> {
     const emailPayload = buildCertificateEmailPayload(cert, { triggerNote });
 
     try {
-      if (templateId === 'volunteer_welcome' && body.triggerReason === 'new_member_join') {
+      if (templateId === 'volunteer_welcome') {
         const welcomeRes = await sendAutomatedWelcomeEmail({
           recipientEmail: user.email,
           memberName: volunteerName,
           sourceLabel: user.authProvider === 'google' ? 'Google Sign-In' : 'Website Sign-Up',
-          notifyFounder: true,
+          notifyFounder: body.triggerReason === 'new_member_join',
         });
         res.json({
           ok: true,

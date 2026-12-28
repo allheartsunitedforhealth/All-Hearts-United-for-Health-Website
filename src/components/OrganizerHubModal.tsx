@@ -1594,7 +1594,7 @@ export const OrganizerHubModal: React.FC<OrganizerHubModalProps> = ({
                           href={`mailto:${encodeURIComponent(p.email)}?subject=${encodeURIComponent(
                             `Re: Partnership Inquiry — ${p.organizationName}`
                           )}&body=${encodeURIComponent(
-                            `Hi ${p.contactName},\n\nThank you for reaching out to partner with All Hearts United for Health!\n\nRegarding your message:\n"${p.whatTheyWantToDo}"\n\nWarmly,\nAll Hearts United for Health`
+                            `Hi ${p.contactName},\n\nWe are so incredibly grateful that you reached out to partner with the All Hearts United for Health family! Your willingness to collaborate and share your mission with us means so much.\n\nRegarding your message:\n"${p.whatTheyWantToDo}"\n\nWith profound gratitude and appreciation,\n\nPari Desai\nFounder & President, All Hearts United for Health`
                           )}`}
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-[#801824] text-white hover:bg-[#63111B]"
                         >
