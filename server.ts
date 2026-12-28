@@ -12,6 +12,7 @@ import {
   formatCertificateDate,
   type CertificateTemplateId,
 } from './src/utils/certificates.ts';
+import { buildCertificatePdfAttachment } from './server/certificatePdf.ts';
 import type {
   AiReviewVerdict,
   AppSessionUser,
@@ -378,7 +379,7 @@ async function sendWebsiteEmail(params: {
   text: string;
   html?: string;
   replyTo?: string;
-  attachments?: Array<{ filename: string; content: string; contentType?: string }>;
+  attachments?: Array<{ filename: string; content: string | Buffer; contentType?: string }>;
 }): Promise<{ emailed: boolean; reason?: string; recipientEmail: string }> {
   const toList = Array.isArray(params.to)
     ? params.to.map((e) => e.trim()).filter(Boolean)
@@ -465,44 +466,36 @@ async function sendAutomatedWelcomeEmail(params: {
     dateIssued: formatCertificateDate(),
   });
   const welcomeCertPayload = buildCertificateEmailPayload(welcomeCert);
+  let certAttachment: { filename: string; content: string | Buffer; contentType: string } =
+    welcomeCertPayload.attachment;
+  try {
+    certAttachment = await buildCertificatePdfAttachment(welcomeCert);
+  } catch (pdfErr) {
+    console.warn('PDF certificate generation failed; falling back to printable HTML:', pdfErr);
+  }
 
-  const subject =
-    'Welcome to All Hearts United for Health! Your Official Welcome Certificate & Preferences';
+  const subject = 'Welcome to the All Hearts United Family!';
 
   const welcomeHtml = `
-<div style="font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:660px;margin:0 auto;color:#1D1716;background:#FFF9F6;padding:24px;border:1px solid #EBD8CE;border-radius:12px;">
-  <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#801824;font-weight:700;">All Hearts United for Health · Free Member &amp; Volunteer Welcome</p>
-  <h2 style="margin:0 0 10px 0;font-size:20px;color:#1D1716;">Welcome, ${escapeHtml(safeName)}!</h2>
-  <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;">Your free All Hearts United for Health membership is confirmed—and your <strong>Official Volunteer Welcome</strong> certificate is enclosed below and attached as a printable sheet.</p>
-  <div style="background:#FFFFFF;border:1px solid #EBD8CE;padding:14px 16px;border-radius:8px;margin-bottom:14px;font-size:13px;line-height:1.6;">
-    <p style="margin:0 0 6px 0;"><b>Selected Activities:</b> ${escapeHtml(chosenLabel)}</p>
-    ${safeLocation ? `<p style="margin:0 0 6px 0;"><b>Location:</b> ${escapeHtml(safeLocation)}</p>` : ''}
-    <p style="margin:0 0 6px 0;"><b>Remote &amp; Flexibility:</b> ${REMOTE_ACTIVITY_COUNT} of ${TOTAL_ACTIVITY_COUNT} activities work 100% remotely with zero time constraints (${escapeHtml(availLabel)}).</p>
-    <p style="margin:0;"><b>Automated Reminders:</b> Biweekly Activity Digest (${biweeklyOn ? 'Enabled' : 'Paused'}) · Event Countdowns (${eventOn ? 'Enabled' : 'Paused'})</p>
-  </div>
-  <div style="background:#F6EBDC;border:4px solid #4E2E1D;border-radius:10px;padding:6px;margin-bottom:14px;">
-    <div style="background:#FBF4E8;border:1.5px solid #9E734B;border-radius:6px;padding:18px;text-align:center;">
-      <p style="margin:0 0 4px 0;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#6E4427;font-weight:700;">${escapeHtml(welcomeCert.badgeTitle)}</p>
-      <p style="margin:0 0 6px 0;font-size:12px;text-transform:uppercase;letter-spacing:1.1px;color:#6D4C37;font-weight:600;">${escapeHtml(welcomeCert.leadIn)}</p>
-      <p style="margin:0 0 10px 0;font-family:Georgia,serif;font-size:26px;font-weight:700;color:#4A2816;border-bottom:2px solid #8B5E3C;display:inline-block;padding-bottom:4px;">${escapeHtml(welcomeCert.primaryRecipient)}</p>
-      <p style="margin:6px 0 6px 0;font-size:13px;line-height:1.6;color:#382216;">${escapeHtml(welcomeCert.bodyText)}</p>
-      ${welcomeCert.secondaryText ? `<p style="margin:0 0 10px 0;font-size:12px;line-height:1.5;color:#5E4231;">${escapeHtml(welcomeCert.secondaryText)}</p>` : ''}
-      <p style="margin:10px 0 0 0;font-size:12px;color:#6D4C37;"><strong>${escapeHtml(welcomeCert.dateLabel)}:</strong> ${escapeHtml(welcomeCert.dateIssued)} · <strong>${escapeHtml(welcomeCert.signatureLine)}</strong></p>
-    </div>
-  </div>
-  <p style="margin:0;font-size:12px;color:#5E514C;">Open the attached printable certificate (${escapeHtml(welcomeCertPayload.attachment.filename)}) in any browser to print or save as PDF.</p>
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;color:#1D1716;background:#FFFFFF;padding:24px 20px;line-height:1.65;font-size:14px;">
+  <p style="margin:0 0 16px 0;">Hi ${escapeHtml(safeName)},</p>
+  <p style="margin:0 0 16px 0;">We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.</p>
+  <p style="margin:0 0 16px 0;">Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.</p>
+  <p style="margin:0 0 16px 0;">With profound gratitude and appreciation for your dedicated service,</p>
+  <p style="margin:0;"><strong>Pari Desai</strong><br/>Founder &amp; President, All Hearts United for Health</p>
 </div>`.trim();
 
   const welcomeText = [
     `Hi ${safeName},`,
     '',
-    'Welcome to All Hearts United for Health! Your free membership and Volunteer & Research access are confirmed.',
-    `Selected Activities: ${chosenLabel}`,
-    ...(safeLocation ? [`Location: ${safeLocation}`] : []),
-    `Flexibility: ${REMOTE_ACTIVITY_COUNT} of ${TOTAL_ACTIVITY_COUNT} activities work 100% remotely with no time constraints (${availLabel}).`,
-    `Automated Reminders: Biweekly Activity Digest (${biweeklyOn ? 'Enabled' : 'Paused'}) · Event Countdowns (${eventOn ? 'Enabled' : 'Paused'})`,
+    'We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.',
     '',
-    welcomeCert.renderedPlainText,
+    'Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.',
+    '',
+    'With profound gratitude and appreciation for your dedicated service,',
+    '',
+    'Pari Desai',
+    'Founder & President, All Hearts United for Health',
   ].join('\n');
 
   const welcomeRes = await sendWebsiteEmail({
@@ -511,7 +504,7 @@ async function sendAutomatedWelcomeEmail(params: {
     text: welcomeText,
     html: welcomeHtml,
     replyTo: RECIPIENT_EMAIL,
-    attachments: [welcomeCertPayload.attachment],
+    attachments: [certAttachment],
   });
 
   let founderNotified = false;
@@ -862,9 +855,15 @@ export async function createAppServer(): Promise<express.Express> {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '12mb' }));
 
-  const uploadsDir = path.resolve(__dirname, 'public/uploads');
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
+  const uploadsDir = process.env.VERCEL
+    ? '/tmp/ahu-uploads'
+    : path.resolve(__dirname, 'public/uploads');
+  try {
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+  } catch (err) {
+    console.warn('Unable to create uploads directory:', err);
   }
   app.use('/uploads', express.static(uploadsDir));
 
@@ -3809,6 +3808,13 @@ export async function createAppServer(): Promise<express.Express> {
       dateIssued: String(body.dateIssued || '').trim().slice(0, 60),
     });
     const emailPayload = buildCertificateEmailPayload(cert);
+    let certAttachment: { filename: string; content: string | Buffer; contentType: string } =
+      emailPayload.attachment;
+    try {
+      certAttachment = await buildCertificatePdfAttachment(cert);
+    } catch (pdfErr) {
+      console.warn('PDF certificate generation failed; falling back to printable HTML:', pdfErr);
+    }
 
     try {
       const result = await sendWebsiteEmail({
@@ -3817,7 +3823,7 @@ export async function createAppServer(): Promise<express.Express> {
         text: emailPayload.text,
         html: emailPayload.html,
         replyTo: RECIPIENT_EMAIL,
-        attachments: [emailPayload.attachment],
+        attachments: [certAttachment],
       });
 
       res.json({
@@ -3923,6 +3929,14 @@ export async function createAppServer(): Promise<express.Express> {
         return;
       }
 
+      let certAttachment: { filename: string; content: string | Buffer; contentType: string } =
+        emailPayload.attachment;
+      try {
+        certAttachment = await buildCertificatePdfAttachment(cert);
+      } catch (pdfErr) {
+        console.warn('PDF certificate generation failed; falling back to printable HTML:', pdfErr);
+      }
+
       const result = await sendWebsiteEmail({
         to: user.email,
         cc: templateId === 'individual_hours' ? RECIPIENT_EMAIL : undefined,
@@ -3930,7 +3944,7 @@ export async function createAppServer(): Promise<express.Express> {
         text: emailPayload.text,
         html: emailPayload.html,
         replyTo: RECIPIENT_EMAIL,
-        attachments: [emailPayload.attachment],
+        attachments: [certAttachment],
       });
 
       res.json({

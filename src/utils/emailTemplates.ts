@@ -987,7 +987,7 @@ export const EMAIL_TEMPLATE_CATALOG: EmailCatalogDefinition[] = [
     audience: 'New Member / Volunteer',
     cadence: 'Immediate on Member Join or Unified Sign-Up',
     triggerCondition:
-      'Automatically emails the original verbatim "Official Volunteer Welcome" certificate (inline card + printable HTML attachment) as soon as a new member joins with Google or submits the unified Volunteer & Research sign-up.',
+      'Automatically emails the heartfelt "Welcome to the All Hearts United Family!" letter signed by Pari Desai with the Official Volunteer Welcome PDF certificate attached as soon as a new member signs up.',
     variables: [
       { key: '{{VolunteerName}}', description: 'Volunteer full name', exampleValue: 'Jane Doe' },
       { key: '{{Date Issued}}', description: 'Formatted issue date', exampleValue: formatCertificateDate() },
@@ -1001,15 +1001,40 @@ export const EMAIL_TEMPLATE_CATALOG: EmailCatalogDefinition[] = [
         volunteerName: vars.memberName,
         dateIssued: formatCertificateDate(),
       });
-      const payload = buildCertificateEmailPayload(cert, {
-        triggerNote:
-          'Welcome to All Hearts United for Health! Here is your Official Volunteer Welcome certificate.',
-      });
+      const safeName = vars.memberName || 'Official Volunteer';
+      const plainTextBody = [
+        `Hi ${safeName},`,
+        '',
+        'We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.',
+        '',
+        'Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.',
+        '',
+        'With profound gratitude and appreciation for your dedicated service,',
+        '',
+        'Pari Desai',
+        'Founder & President, All Hearts United for Health',
+        '',
+        '--- Attached PDF Certificate Preview ---',
+        cert.renderedPlainText,
+      ].join('\n');
+      const safeNameHtml = safeName
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+      const htmlBody = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;color:#1D1716;background:#FFFFFF;padding:24px 20px;line-height:1.65;font-size:14px;border:1px solid #EBD8CE;border-radius:10px;">
+  <p style="margin:0 0 16px 0;">Hi ${safeNameHtml},</p>
+  <p style="margin:0 0 16px 0;">We are so incredibly happy to officially welcome you to the All Hearts United for Health family! Your decision to offer your valuable time and talents is a beautiful gift, and we are deeply honored that you have chosen to dedicate your unique spirit to our shared mission. By joining our ranks, you are becoming an integral part of a passionate, nationwide network dedicated to saving lives, preventing heart disease, and promoting cardiovascular wellness. We cannot wait to see how you make your mark and watch your impact grow within our community.</p>
+  <p style="margin:0 0 16px 0;">Attached to this email you will find your Official Welcome Certificate to mark the beginning of your journey with us.</p>
+  <p style="margin:0 0 16px 0;">With profound gratitude and appreciation for your dedicated service,</p>
+  <p style="margin:0 0 16px 0;"><strong>Pari Desai</strong><br/>Founder &amp; President, All Hearts United for Health</p>
+  <p style="margin:0;padding:10px 12px;background:#FBF4E8;border:1px solid #C7A680;border-radius:8px;font-size:12px;color:#5E4231;">📎 Attachment: <strong>${cert.suggestedFileBase}.pdf</strong> (Official Volunteer Welcome Certificate)</p>
+</div>`;
       return {
         recipient: vars.memberEmail,
-        subject: payload.subject,
-        plainTextBody: payload.text,
-        htmlBody: payload.html,
+        subject: 'Welcome to the All Hearts United Family!',
+        plainTextBody,
+        htmlBody,
         resolvedVariables: cert.resolvedVariables,
       };
     },

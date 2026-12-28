@@ -69,7 +69,9 @@ const __dirname = path.dirname(__filename);
 const DATA_DIR = path.resolve(__dirname, '../data');
 function getStorePath(): string {
   const override = String(process.env.AHU_STORE_PATH || '').trim();
-  return override ? path.resolve(override) : path.join(DATA_DIR, 'ahu-state.json');
+  if (override) return path.resolve(override);
+  if (process.env.VERCEL) return '/tmp/ahu-state.json';
+  return path.join(DATA_DIR, 'ahu-state.json');
 }
 
 let inMemorySigningSecret: string | null = null;
